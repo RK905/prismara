@@ -4,6 +4,9 @@ import {
   ITEMS,
   MAP_LABELS,
   QUESTS,
+  SHOPS,
+  bagRoomFor,
+  buyPrice,
   equipBlocker,
   gearTotals,
   objectiveLabel,
@@ -11,6 +14,7 @@ import {
   questBlocker,
   questProgress,
   questReady,
+  sellPrice,
   statsFor,
   turnInNpc,
   type ClassId,
@@ -95,7 +99,7 @@ function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: It
           </span>
         );
       })}
-      {item.heal ? <span>Restores {item.heal} HP</span> : null}
+      {item.heal && !item.description.includes("Restores") ? <span>Restores {item.heal} HP</span> : null}
       {item.classId && <span className={blocker === "Wrong class" ? "req bad" : "req"}>{CLASSES[item.classId].name} only</span>}
       {item.level && <span className={blocker?.startsWith("Requires") ? "req bad" : "req"}>Requires level {item.level}</span>}
       {item.description}
@@ -122,6 +126,9 @@ export function GameView() {
   const toast = useStore((s) => s.toast);
   const loot = useStore((s) => s.loot);
   const quests = useStore((s) => s.quests);
+  const shopId = useStore((s) => s.shop);
+  const shop = shopId ? SHOPS[shopId] : undefined;
+  const [shopHover, setShopHover] = useState<string | null>(null);
   const [showQuests, setShowQuests] = useState(false);
   const look = useStore((s) => s.characters.find((c) => c.id === s.selectedCharacterId)?.appearance);
   const [vitals, setVitals] = useState({
@@ -177,6 +184,7 @@ export function GameView() {
         setShowInv(false);
         setShowQuests(false);
         useStore.getState().setDialogue(null);
+        useStore.getState().setShop(null);
       }
       if (e.code === "Enter") {
         e.preventDefault();
@@ -312,7 +320,7 @@ export function GameView() {
         </div>
 
         {/* ── interaction prompt ───────────────────────── */}
-        {hud.prompt && !dialogue && (
+        {hud.prompt && !dialogue && !shop && (
           <div className="interact-prompt">
             <kbd>E</kbd> {hud.prompt}
           </div>
@@ -442,7 +450,7 @@ export function GameView() {
         )}
 
         {/* ── quest tracker ────────────────────────────── */}
-        {active.length > 0 && !showInv && !showQuests && (
+        {active.length > 0 && !showInv && !showQuests && !shop && (
           <div className="quest-tracker">
             {active.slice(0, 3).map((q) => {
               const prog = questProgress(q, quests[q.id], inventory);
@@ -466,7 +474,7 @@ export function GameView() {
         )}
 
         {/* ── quest log ────────────────────────────────── */}
-        {showQuests && (
+        {showQuests && !shop && (
           <div className="bag-window quest-log">
             <div className="win-title">
               Quests
@@ -530,7 +538,7 @@ export function GameView() {
         </div>
 
         {/* ── character & bag ──────────────────────────── */}
-        {showInv && (
+        {showInv && !shop && (
           <div className="bag-window">
             <div className="win-title">
               Character
@@ -619,6 +627,98 @@ export function GameView() {
           </div>
         )}
 
+        {/* ── shop ─────────────────────────────────────── */}
+        {shop && (
+          <div className="bag-window shop-window">
+            <div className="win-title">
+              {shop.name}
+              <button className="win-close" onClick={() => useStore.getState().setShop(null)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            <div className="shop-cols">
+              <div>
+                <div className="shop-head">For sale</div>
+                <div className="shop-list">
+                  {shop.stock
+                    .map((id) => ITEMS[id])
+                    .filter((item) => item && (!item.classId || item.classId === vitals.classId))
+                    .map((item) => {
+                      const price = buyPrice(item);
+                      const room = bagRoomFor(inventory, item.id);
+                      const blocker = item.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
+                      const buy = (qty: number) => worldRef.current?.send({ type: "shop_buy", npcId: shop.npcId, itemId: item.id, qty });
+                      return (
+                        <div key={item.id} className={`shop-row r-${item.rarity} ${shopHover === item.id ? "on" : ""}`} onMouseEnter={() => setShopHover(item.id)}>
+                          <span className="shop-icon">
+                            <ItemIcon item={item} size={26} />
+                          </span>
+                          <span className="shop-text">
+                            <b>{item.name}</b>
+                            <small className={blocker ? "bad" : ""}>{blocker ?? (item.slot ? item.slot : item.type)}</small>
+                          </span>
+                          <span className={`shop-price ${shards < price ? "bad" : ""}`}>
+                            <i className="shard-gem" /> {price}
+                          </span>
+                          {item.stackable && (
+                            <button className="shop-buy" disabled={shards < price * 10 || room < 10} onClick={() => buy(10)}>
+                              ×10
+                            </button>
+                          )}
+                          <button className="shop-buy main" disabled={shards < price || room < 1} onClick={() => buy(1)}>
+                            Buy
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+              <div>
+                <div className="shop-head">
+                  Your bag <small>Click to sell · Shift-click sells the stack</small>
+                </div>
+                <div className="bag-grid">
+                  {Array.from({ length: Math.max(BAG_SLOTS, inventory.length) }, (_, i) => {
+                    const slot = inventory[i];
+                    const item = slot ? ITEMS[slot.itemId] : undefined;
+                    if (!slot || !item) return <div key={i} className="bag-slot empty" />;
+                    const each = sellPrice(item);
+                    return (
+                      <button
+                        key={`${slot.itemId}-${i}`}
+                        className={`bag-slot r-${item.rarity}`}
+                        onClick={(e) => worldRef.current?.send({ type: "shop_sell", npcId: shop.npcId, slot: i, qty: e.shiftKey ? slot.qty : 1 })}
+                      >
+                        <ItemIcon item={item} size={30} />
+                        {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
+                        <ItemTip item={item} action={`Sells for ${each} shard${each === 1 ? "" : "s"}${slot.qty > 1 ? " each" : ""}`} />
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="bag-footer">
+                  <i className="shard-gem" /> {shards.toLocaleString()} shards
+                  <span className="bag-count">{inventory.length} / 40</span>
+                </div>
+                {(() => {
+                  const item = shopHover ? ITEMS[shopHover] : undefined;
+                  if (!item) return <div className="shop-detail empty">Point at an item to see its details.</div>;
+                  const worn = item.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
+                  return (
+                    <div className="shop-detail">
+                      <ItemTip
+                        item={item}
+                        versus={item.slot ? (worn ?? null) : undefined}
+                        blocker={item.slot ? equipBlocker(item, vitals.classId, vitals.level) : null}
+                      />
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ── dialogue ─────────────────────────────────── */}
         {dialogue && (
           <div className="dialogue">
@@ -659,8 +759,19 @@ export function GameView() {
                   </button>
                 </>
               ) : (
-                <button className="btn" onClick={() => useStore.getState().setDialogue(null)}>
+                <button className={`btn ${dialogue.shop ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
                   Farewell
+                </button>
+              )}
+              {dialogue.shop && page === dialogue.lines.length - 1 && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    useStore.getState().setShop(dialogue.shop!);
+                    useStore.getState().setDialogue(null);
+                  }}
+                >
+                  Browse wares
                 </button>
               )}
             </div>

@@ -370,7 +370,7 @@ export class World {
       useStore.getState().pushLoot({ name: def?.name ?? msg.itemId, qty: msg.qty, rarity: def?.rarity ?? "common" });
     });
     room.onMessage("chat", (msg) => useStore.getState().pushChat(msg));
-    room.onMessage("npc_dialogue", (msg) => useStore.getState().setDialogue({ name: msg.name, lines: msg.lines, quest: msg.quest }));
+    room.onMessage("npc_dialogue", (msg) => useStore.getState().setDialogue({ name: msg.name, lines: msg.lines, quest: msg.quest, shop: msg.shop }));
     room.onMessage("quests", (msg: { state: QuestState; accepted?: string; completed?: string }) => {
       const store = useStore.getState();
       store.setQuests(msg.state);

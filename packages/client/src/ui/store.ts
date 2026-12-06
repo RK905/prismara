@@ -26,7 +26,10 @@ interface AppState {
   shards: number;
   chat: ChatMessage[];
   mapId: MapId;
-  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" } } | null;
+  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string } | null;
+  /** NPC id of the shop being browsed. */
+  shop: string | null;
+  setShop: (npcId: string | null) => void;
   quests: QuestState;
   setQuests: (q: QuestState) => void;
   party: string[];
@@ -62,6 +65,8 @@ export const useStore = create<AppState>((set) => ({
   chat: [],
   mapId: "solhaven",
   dialogue: null,
+  shop: null,
+  setShop: (shop) => set({ shop }),
   quests: {},
   setQuests: (quests) => set({ quests }),
   party: [],

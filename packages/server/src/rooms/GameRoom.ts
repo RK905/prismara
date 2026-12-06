@@ -35,6 +35,10 @@ import {
   isSolidAt,
   equipBlocker,
   QUESTS,
+  SHOPS,
+  bagRoomFor,
+  buyPrice,
+  sellPrice,
   npcQuest,
   questBlocker,
   questReady,
@@ -403,6 +407,12 @@ export class GameRoom extends Room<WorldState> {
       case "quest_turn_in":
         this.handleQuestTurnIn(client, player, internal, msg.questId);
         break;
+      case "shop_buy":
+        this.handleShopBuy(client, player, internal, msg.npcId, msg.itemId, msg.qty);
+        break;
+      case "shop_sell":
+        this.handleShopSell(client, player, internal, msg.npcId, msg.slot, msg.qty);
+        break;
       case "respawn":
         if (player.dead) this.respawnPlayer(player, internal);
         break;
@@ -657,6 +667,52 @@ export class GameRoom extends Room<WorldState> {
     void this.persistPlayer(client.sessionId);
   }
 
+  /** The shop run by this NPC, if the player is standing at it. */
+  private shopAt(client: Client, player: PlayerState, npcId: string) {
+    const shop = SHOPS[npcId];
+    if (!shop) return null;
+    if (!this.nearNpc(player, npcId)) {
+      client.send("notice", { text: "You're too far from the shop" });
+      return null;
+    }
+    return shop;
+  }
+
+  private handleShopBuy(client: Client, player: PlayerState, internal: InternalPlayer, npcId: string, itemId: string, rawQty: number) {
+    const shop = this.shopAt(client, player, npcId);
+    const def = ITEMS[itemId];
+    if (!shop || !def || !shop.stock.includes(itemId)) return;
+    const qty = Math.floor(Number(rawQty));
+    if (!(qty >= 1) || qty > (def.stackable ? def.maxStack : 1)) return;
+    const cost = buyPrice(def) * qty;
+    if (player.shards < cost) {
+      client.send("notice", { text: "Not enough shards" });
+      return;
+    }
+    if (bagRoomFor(internal.inventory, itemId) < qty || !this.addItem(internal, itemId, qty)) {
+      client.send("notice", { text: "Your bag is full" });
+      return;
+    }
+    player.shards -= cost;
+    client.send("loot", { itemId, qty });
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+    void this.persistPlayer(client.sessionId);
+  }
+
+  private handleShopSell(client: Client, player: PlayerState, internal: InternalPlayer, npcId: string, slot: number, rawQty: number) {
+    if (!this.shopAt(client, player, npcId)) return;
+    const stack = Number.isInteger(slot) ? internal.inventory[slot] : undefined;
+    const def = stack && ITEMS[stack.itemId];
+    if (!stack || !def) return;
+    const qty = Math.floor(Number(rawQty));
+    if (!(qty >= 1) || qty > stack.qty) return;
+    stack.qty -= qty;
+    if (stack.qty <= 0) internal.inventory.splice(slot, 1);
+    player.shards += sellPrice(def) * qty;
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+    void this.persistPlayer(client.sessionId);
+  }
+
   private spawnDrop(itemId: string, qty: number, x: number, y: number, z: number) {
     const id = `drop_${++this.dropSeq}`;
     const d = new DropState();
@@ -744,6 +800,7 @@ export class GameRoom extends Room<WorldState> {
       role: npc.role,
       lines,
       quest: q && nq.status !== "waiting" ? { id: q.id, action: nq.status === "turnin" ? "turn_in" : "accept" } : undefined,
+      shop: SHOPS[npc.id] ? npc.id : undefined,
     });
   }
 
