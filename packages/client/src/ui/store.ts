@@ -29,6 +29,10 @@ interface AppState {
   dialogue: { name: string; lines: string[] } | null;
   party: string[];
   dead: boolean;
+  banner: { mapId: MapId; at: number } | null;
+  toast: { text: string; at: number } | null;
+  showBanner: (mapId: MapId) => void;
+  showToast: (text: string) => void;
   setAuth: (token: string, email: string) => void;
   setCharacters: (chars: AppState["characters"]) => void;
   setScreen: (s: AppState["screen"]) => void;
@@ -56,6 +60,10 @@ export const useStore = create<AppState>((set) => ({
   dialogue: null,
   party: [],
   dead: false,
+  banner: null,
+  toast: null,
+  showBanner: (mapId) => set({ banner: { mapId, at: Date.now() } }),
+  showToast: (text) => set({ toast: { text, at: Date.now() } }),
   setAuth: (token, email) => {
     localStorage.setItem("prismara_token", token);
     localStorage.setItem("prismara_email", email);

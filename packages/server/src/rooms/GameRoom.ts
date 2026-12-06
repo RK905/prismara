@@ -234,8 +234,12 @@ export class GameRoom extends Room<WorldState> {
     player.classId = classId;
     player.level = character.level;
     player.x = this.map.spawn.x;
-    player.y = this.map.spawn.y;
     player.z = this.map.spawn.z;
+    // stand on whatever ground is actually there, never inside it
+    let sy = Math.floor(this.map.spawn.y);
+    while (sy < this.map.size.y - 2 && isSolidAt(this.map, player.x, sy, player.z)) sy++;
+    while (sy > 0 && !isSolidAt(this.map, player.x, sy - 0.5, player.z)) sy--;
+    player.y = sy + 0.01;
     player.hp = stats.maxHp + hpBonus;
     player.maxHp = stats.maxHp + hpBonus;
     player.sp = MAX_SP;
@@ -508,6 +512,18 @@ export class GameRoom extends Room<WorldState> {
     });
 
     this.broadcast("combat", { events, casterId: sessionId, skillId: skill.id, x: origin.x, y: origin.y, z: origin.z });
+  }
+
+  /** Height a walker at (x, z) near `fromY` stands at: steps up small ledges, drops into dips. */
+  private groundY(x: number, z: number, fromY: number): number {
+    let y = Math.floor(fromY);
+    let up = 0;
+    while (up < 3 && y < this.map.size.y - 2 && isSolidAt(this.map, x, y + 0.5, z)) {
+      y++;
+      up++;
+    }
+    while (y > 0 && !isSolidAt(this.map, x, y - 0.5, z)) y--;
+    return y;
   }
 
   private killMob(mobId: string, killerSessionId: string) {
@@ -906,8 +922,12 @@ export class GameRoom extends Room<WorldState> {
     player.sp = MAX_SP;
     player.ep = MAX_EP;
     player.x = this.map.spawn.x;
-    player.y = this.map.spawn.y;
     player.z = this.map.spawn.z;
+    // stand on whatever ground is actually there, never inside it
+    let sy = Math.floor(this.map.spawn.y);
+    while (sy < this.map.size.y - 2 && isSolidAt(this.map, player.x, sy, player.z)) sy++;
+    while (sy > 0 && !isSolidAt(this.map, player.x, sy - 0.5, player.z)) sy--;
+    player.y = sy + 0.01;
     player.anim = 0;
     void internal;
   }
@@ -980,6 +1000,7 @@ export class GameRoom extends Room<WorldState> {
           const speed = mob.isBoss ? 3.2 : 2.6;
           mob.x += (dx / len) * speed * dt;
           mob.z += (dz / len) * speed * dt;
+          mob.y = this.groundY(mob.x, mob.z, mob.y);
         }
 
         // Boss telegraphs
@@ -1036,6 +1057,7 @@ export class GameRoom extends Room<WorldState> {
           const tz = mi.home.z + Math.sin(ang) * mi.wander * Math.random();
           mob.x += (tx - mob.x) * 0.15;
           mob.z += (tz - mob.z) * 0.15;
+          mob.y = this.groundY(mob.x, mob.z, mob.y);
         }
       }
 

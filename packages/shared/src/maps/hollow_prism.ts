@@ -17,12 +17,12 @@ export function buildHollowPrism(): MapDef {
 
   // Entrance corridor
   fillBox(map, 5, 2, 2, 11, 6, 18, 16);
-  fillBox(map, 6, 2, 3, 10, 5, 17, 0);
+  fillBox(map, 6, 2, 3, 10, 6, 17, 0); // open to the sky so the camera can see in
   fillBox(map, 6, 1, 3, 10, 1, 17, 13);
 
   // Trash room
   fillBox(map, 4, 2, 18, 20, 8, 30, 16);
-  fillBox(map, 5, 2, 19, 19, 7, 29, 0);
+  fillBox(map, 5, 2, 19, 19, 8, 29, 0);
   fillBox(map, 5, 1, 19, 19, 1, 29, 3);
 
   // Pillars
@@ -41,7 +41,11 @@ export function buildHollowPrism(): MapDef {
 
   // Boss arena
   fillBox(map, 6, 2, 36, 30, 10, 46, 16);
-  fillBox(map, 7, 2, 37, 29, 9, 45, 0);
+  fillBox(map, 7, 2, 37, 29, 10, 45, 0);
+  // Doorways: corridor -> trash room, bridge -> boss arena
+  fillBox(map, 7, 2, 18, 9, 4, 18, 0);
+  fillBox(map, 11, 2, 36, 13, 4, 36, 0);
+  fillBox(map, 10, 1, 36, 14, 1, 36, 17);
   fillBox(map, 7, 1, 37, 29, 1, 45, 7);
   // Center altar
   fillBox(map, 17, 2, 40, 20, 3, 43, 15);
@@ -62,7 +66,7 @@ export function buildHollowPrism(): MapDef {
       position: { x: 8, y: 2, z: 3 },
       radius: 2,
       spawnOnArrival: { x: 50, y: 2, z: 32 },
-      label: "Exit to Solhaven",
+      label: "Solhaven",
     },
   ];
   fillBox(map, 7, 2, 2, 9, 4, 2, 17);
@@ -71,7 +75,7 @@ export function buildHollowPrism(): MapDef {
     {
       id: "trash_1",
       type: "prism_mite",
-      position: { x: 8, y: 2, z: 22 },
+      position: { x: 11, y: 2, z: 22 },
       wander: 3,
       respawnMs: 999999,
       level: 6,
@@ -110,7 +114,7 @@ export function buildHollowPrism(): MapDef {
     {
       id: "boss_warden",
       type: "hollow_warden",
-      position: { x: 18.5, y: 2, z: 41.5 },
+      position: { x: 18.5, y: 2, z: 38.5 },
       wander: 2,
       respawnMs: 999999,
       level: 10,

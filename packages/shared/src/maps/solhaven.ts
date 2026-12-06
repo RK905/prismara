@@ -162,6 +162,6 @@ export function buildSolhaven(): MapDef {
     },
   ];
 
-  map.spawn = { x: 32, y: 2.1, z: 32 };
+  map.spawn = { x: 32.5, y: 2.1, z: 38.5 }; // plaza, facing the Prism monument
   return map;
 }

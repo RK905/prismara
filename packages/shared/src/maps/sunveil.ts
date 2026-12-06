@@ -12,16 +12,29 @@ function noise2(x: number, z: number): number {
   return n - Math.floor(n);
 }
 
+/** Smooth value noise: the hash sampled on a lattice and blended, so hills roll instead of spiking. */
+function smooth2(x: number, z: number): number {
+  const x0 = Math.floor(x);
+  const z0 = Math.floor(z);
+  const fx = x - x0;
+  const fz = z - z0;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sz = fz * fz * (3 - 2 * fz);
+  const a = noise2(x0, z0);
+  const b = noise2(x0 + 1, z0);
+  const c = noise2(x0, z0 + 1);
+  const d = noise2(x0 + 1, z0 + 1);
+  return a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz;
+}
+
 export function buildSunveil(): MapDef {
   const map = createEmptyMap("sunveil", "Sunveil Meadows", 80, 28, 80, { x: 40, y: 4, z: 60 }, false);
 
   // Heightmap terrain
   for (let z = 0; z < 80; z++) {
     for (let x = 0; x < 80; x++) {
-      const h =
-        2 +
-        Math.floor(noise2(x * 0.08, z * 0.08) * 3) +
-        Math.floor(noise2(x * 0.2, z * 0.2) * 2);
+      // gentle rolling meadow: broad terraces a block high, walkable everywhere
+      const h = 2 + Math.round(smooth2(x / 16, z / 16) * 2.4 + smooth2(x / 7 + 40, z / 7 + 40) * 0.7 - 0.5);
       for (let y = 0; y <= h; y++) {
         let id = 2; // dirt
         if (y === h) id = 1; // grass
@@ -34,18 +47,19 @@ export function buildSunveil(): MapDef {
   }
 
   // Crystal outcrop center
-  fillBox(map, 36, 4, 36, 44, 4, 44, 7);
+  fillBox(map, 36, 3, 36, 44, 4, 44, 7);
+  fillBox(map, 36, 5, 36, 44, 8, 44, 0);
   fillBox(map, 38, 5, 38, 42, 8, 42, 17);
   fillBox(map, 39, 9, 39, 41, 11, 41, 15);
 
   // Ruined tower
-  fillBox(map, 60, 3, 20, 66, 10, 26, 16);
+  fillBox(map, 60, 2, 20, 66, 10, 26, 16);
   fillBox(map, 61, 3, 21, 65, 9, 25, 0);
   fillBox(map, 62, 3, 20, 63, 5, 20, 0);
 
   // Pond
   fillBox(map, 15, 2, 50, 24, 2, 58, 12);
-  fillBox(map, 15, 3, 50, 24, 3, 58, 0);
+  fillBox(map, 15, 3, 50, 24, 8, 58, 0);
 
   // Trees scattered
   for (let i = 0; i < 40; i++) {
@@ -67,24 +81,28 @@ export function buildSunveil(): MapDef {
 
   // Path from south spawn toward crystal
   for (let z = 45; z < 75; z++) {
+    // level the three path columns to the centre one so the road has no stray steps
     const y = highestSolidY(map, 40, z);
-    setVoxel(map, 39, y, z, 13);
-    setVoxel(map, 40, y, z, 13);
-    setVoxel(map, 41, y, z, 13);
+    for (const x of [39, 40, 41]) {
+      for (let yy = 1; yy <= y; yy++) if (getSafe(map, x, yy, z) === 0) setVoxel(map, x, yy, z, 2);
+      for (let yy = y + 1; yy <= y + 6; yy++) setVoxel(map, x, yy, z, 0);
+      setVoxel(map, x, y, z, 13);
+    }
   }
 
+  const portalY = highestSolidY(map, 40, 73) + 1;
   map.portals = [
     {
       id: "to_solhaven",
       from: "sunveil",
       to: "solhaven",
-      position: { x: 40, y: 3, z: 74 },
+      position: { x: 40, y: portalY, z: 74 },
       radius: 2.5,
       spawnOnArrival: { x: 32, y: 2, z: 10 },
-      label: "Return to Solhaven",
+      label: "Solhaven",
     },
   ];
-  fillBox(map, 39, 3, 74, 41, 5, 74, 17);
+  fillBox(map, 39, 2, 74, 41, portalY + 2, 74, 17);
 
   const spawnPoints: { type: string; x: number; z: number; level: number; elite?: boolean }[] = [
     { type: "cube_slime", x: 25, z: 55, level: 1 },
@@ -103,7 +121,10 @@ export function buildSunveil(): MapDef {
   ];
 
   map.spawns = spawnPoints.map((s, i) => {
-    const y = highestSolidY(map, s.x, s.z) + 1;
+    // ground level, not the top of a tree that happens to stand here
+    let gy = highestSolidY(map, s.x, s.z);
+    while (gy > 0 && [4, 5, 11].includes(getSafe(map, s.x, gy, s.z))) gy--;
+    const y = gy + 1;
     const base = mobStats(s.type, s.level);
     return {
       id: `spawn_${i}`,

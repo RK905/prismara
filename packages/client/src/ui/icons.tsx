@@ -1,0 +1,129 @@
+import type { ReactElement } from "react";
+import type { ItemType } from "@prismara/shared";
+
+/** Small hand-drawn glyph set for skills and items (24×24 viewBox). */
+const GLYPHS: Record<string, ReactElement> = {
+  sword: (
+    <>
+      <path d="M17.5 3.5 21 3l-.5 3.5-9.8 9.8-3-3z" fill="#f4f8ff" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="m6.2 12.8 5 5M4 20l3.5-3.5" stroke="#24183a" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="m6.2 12.8 5 5" stroke="#ffd23f" strokeWidth="1.2" strokeLinecap="round" />
+    </>
+  ),
+  crescent: (
+    <path d="M20 5c-6 0-12 4-14 13 3-5 8-8 14-8-2-1-3-3 0-5z" fill="#cfe6ff" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+  ),
+  shield: (
+    <path d="M12 2.8 19.5 5.5V11c0 5-3.3 8.5-7.5 10.2C7.8 19.5 4.5 16 4.5 11V5.5z" fill="#9fd0ff" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+  ),
+  burst: (
+    <path d="m12 2 2.2 5.6L20 6l-3 5 4 3.6-5.5.6L15 21l-3-4.5L9 21l-.5-5.8L3 14.6 7 11 4 6l5.8 1.6z" fill="#ffd23f" stroke="#24183a" strokeWidth="1.3" strokeLinejoin="round" />
+  ),
+  dash: (
+    <>
+      <path d="M4 8h9M2 12h12M4 16h9" stroke="#f4f8ff" strokeWidth="2" strokeLinecap="round" />
+      <path d="m14 6 6 6-6 6z" fill="#f4f8ff" stroke="#24183a" strokeWidth="1.3" strokeLinejoin="round" />
+    </>
+  ),
+  flame: (
+    <path d="M12 2.5c1 3.5 6 6 6 11a6 6 0 0 1-12 0c0-2.6 1.6-4.2 2.6-5.2.2 2 1 3 2 3.4-.6-3.4.4-6.6 1.4-9.2z" fill="#ff9a3d" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+  ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4.6" fill="#ffd23f" stroke="#24183a" strokeWidth="1.4" />
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="#ffd23f" strokeWidth="2" strokeLinecap="round" />
+    </>
+  ),
+  prism: (
+    <path d="m12 2.5 7 9.5-7 9.5-7-9.5z" fill="#c9a8ff" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+  ),
+  sparkle: (
+    <path d="M12 2c.8 4.6 3.4 7.2 8 8-4.6.8-7.2 3.4-8 8-.8-4.6-3.4-7.2-8-8 4.6-.8 7.2-3.4 8-8z" fill="#e9dcff" stroke="#24183a" strokeWidth="1.3" strokeLinejoin="round" />
+  ),
+  arrow: (
+    <>
+      <path d="M4 20 18 6" stroke="#f4f8ff" strokeWidth="2" strokeLinecap="round" />
+      <path d="m20 4-6.5 1.5 5 5z" fill="#f4f8ff" stroke="#24183a" strokeWidth="1.2" strokeLinejoin="round" />
+      <path d="M4 20l1-4M4 20l4-1" stroke="#7dffb0" strokeWidth="2" strokeLinecap="round" />
+    </>
+  ),
+  volley: (
+    <>
+      <path d="M5 4v12M12 3v13M19 4v12" stroke="#f4f8ff" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="m2.5 15 2.5 5 2.5-5zM9.5 15l2.5 5 2.5-5zM16.5 15l2.5 5 2.5-5z" fill="#7dffb0" stroke="#24183a" strokeWidth="1.1" strokeLinejoin="round" />
+    </>
+  ),
+  trap: (
+    <>
+      <circle cx="12" cy="13" r="7.5" fill="none" stroke="#f4f8ff" strokeWidth="2" strokeDasharray="3 2" />
+      <circle cx="12" cy="13" r="3" fill="#7dffb0" stroke="#24183a" strokeWidth="1.3" />
+    </>
+  ),
+  swirl: (
+    <path d="M12 12c0-2 2.5-2.5 3.5-1 1.6 2.4-1 6-4.5 5.5-4-.6-5.6-5.4-3-8.6 3.2-3.8 9.6-2.6 11 2" fill="none" stroke="#f4f8ff" strokeWidth="2.2" strokeLinecap="round" />
+  ),
+  potion: (
+    <>
+      <path d="M9.5 3h5v4.5l4 5.5a5 5 0 0 1-4 8h-5a5 5 0 0 1-4-8l4-5.5z" fill="#ff6b8a" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M8.5 13h7" stroke="#ffd0dc" strokeWidth="1.6" strokeLinecap="round" />
+    </>
+  ),
+  gem: (
+    <path d="M6 4h12l3.5 5L12 21 2.5 9z" fill="#8fe3ff" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+  ),
+  cube: (
+    <>
+      <path d="m12 2.5 8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3z" fill="#c9955a" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M3.5 7.3 12 12l8.5-4.7M12 12v9.5" stroke="#24183a" strokeWidth="1.2" />
+    </>
+  ),
+  chair: (
+    <path d="M7 3h10v9H7zM5 12h14v3H5zM6 15v6M18 15v6" fill="#c9955a" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+  ),
+  armor: (
+    <path d="M8 3h8l4 3-2 4-1-1v12H7V9l-1 1-2-4z" fill="#9fd0ff" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+  ),
+};
+
+const SKILL_GLYPH: Record<string, string> = {
+  bw_slash: "sword",
+  bw_cleave: "crescent",
+  bw_guard: "shield",
+  bw_smash: "burst",
+  bw_dash: "dash",
+  em_bolt: "flame",
+  em_nova: "sun",
+  em_beam: "prism",
+  em_ward: "shield",
+  em_blink: "sparkle",
+  pf_shot: "arrow",
+  pf_volley: "volley",
+  pf_pierce: "arrow",
+  pf_trap: "trap",
+  pf_roll: "swirl",
+};
+
+const ITEM_GLYPH: Record<ItemType, string> = {
+  weapon: "sword",
+  armor: "armor",
+  consumable: "potion",
+  material: "gem",
+  furniture: "chair",
+  block: "cube",
+};
+
+export function Glyph({ name, size = 24 }: { name: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      {GLYPHS[name] ?? GLYPHS.sparkle}
+    </svg>
+  );
+}
+
+export function SkillIcon({ id, size }: { id: string; size?: number }) {
+  return <Glyph name={SKILL_GLYPH[id] ?? "sparkle"} size={size} />;
+}
+
+export function ItemIcon({ type, size }: { type: ItemType | undefined; size?: number }) {
+  return <Glyph name={type ? ITEM_GLYPH[type] : "gem"} size={size} />;
+}

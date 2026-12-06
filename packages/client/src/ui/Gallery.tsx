@@ -1,0 +1,73 @@
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import type { ClassId } from "@prismara/shared";
+import { CLASSES } from "@prismara/shared";
+import { animateCharacter, createCharacterMesh, triggerAttack } from "../game/characters";
+
+/** Dev-only contact sheet (open /#gallery): every hair style, three angles. */
+export function Gallery() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current!;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#bfe3ff");
+    const aspect = window.innerWidth / window.innerHeight;
+    const h = 6.6;
+    const camera = new THREE.OrthographicCamera((-h * aspect) / 2, (h * aspect) / 2, h / 2, -h / 2, 0.1, 50);
+    const params = new URLSearchParams(location.hash.split("?")[1] ?? "");
+    const run = params.get("anim") === "run";
+    // ?z=<zoom>&x=<col>&y=<row> frames one part of the sheet
+    const z = Number(params.get("z") ?? 1);
+    camera.zoom = z;
+    const cx = params.has("x") ? (Number(params.get("x")) - 2.5) * 1.5 : 0;
+    const cy = params.has("y") ? 2.5 - Number(params.get("y")) * 2.1 : 0.6;
+    camera.position.set(cx, cy, 10);
+    camera.lookAt(cx, cy, 0);
+    camera.updateProjectionMatrix();
+    const classes: ClassId[] = ["bladewarden", "embermage", "pathfinder"];
+    const all: THREE.Group[] = [];
+    const angles = [0, 0.7, Math.PI];
+    angles.forEach((angle, row) => {
+      for (let i = 0; i < 6; i++) {
+        const c = createCharacterMesh({
+          classId: classes[i % 3],
+          skin: i,
+          hair: i,
+          hairColor: [5, 0, 2, 4, 1, 6][i],
+          eyes: i + 6 * (i % 3),
+          outfit: i,
+        });
+        c.position.set((i - 2.5) * 1.5, 1.7 - row * 2.1, 0);
+        c.rotation.y = angle;
+        scene.add(c);
+        all.push(c);
+      }
+    });
+    let raf = 0;
+    const clock = new THREE.Clock();
+    const tick = () => {
+      const t = clock.getElapsedTime();
+      // ?skill=<0-4>&u=<0..1> freezes every character at that point of the attack
+      const skill = params.get("skill");
+      all.forEach((c, i) => {
+        if (skill != null) {
+          const cls = classes[i % 3];
+          triggerAttack(c, CLASSES[cls].skills[Number(skill)].id, 0);
+          const a = c.userData.attack as { dur: number };
+          animateCharacter(c, 0, Number(params.get("u") ?? 0.5) * a.dur);
+        } else animateCharacter(c, run ? 1 : 0, t);
+      });
+      renderer.render(scene, camera);
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => {
+      cancelAnimationFrame(raf);
+      renderer.dispose();
+    };
+  }, []);
+  return <canvas ref={ref} style={{ width: "100vw", height: "100vh", display: "block" }} />;
+}

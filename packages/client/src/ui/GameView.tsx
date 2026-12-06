@@ -1,7 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CLASSES, ITEMS, MAP_LABELS, type ClassId } from "@prismara/shared";
-import { World } from "../game/World";
+import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
+import { World, type HudInfo } from "../game/World";
 import { useStore } from "./store";
+import { ItemIcon, SkillIcon } from "./icons";
+
+const MAP_SUBTITLES: Record<string, string> = {
+  solhaven: "Town of the Prism Core",
+  sunveil: "Field · Recommended Lv 1–8",
+  housing: "Your Homestead",
+  hollow_prism: "Dungeon · Party of up to 4",
+};
+
+const CHANNELS = [
+  { id: "global", label: "All" },
+  { id: "proximity", label: "Near" },
+  { id: "party", label: "Party" },
+] as const;
+
+const BAG_SLOTS = 24;
 
 export function GameView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -17,6 +34,9 @@ export function GameView() {
   const dialogue = useStore((s) => s.dialogue);
   const party = useStore((s) => s.party);
   const dead = useStore((s) => s.dead);
+  const banner = useStore((s) => s.banner);
+  const toast = useStore((s) => s.toast);
+  const look = useStore((s) => s.characters.find((c) => c.id === s.selectedCharacterId)?.appearance);
   const [vitals, setVitals] = useState({
     hp: 100,
     maxHp: 100,
@@ -26,10 +46,15 @@ export function GameView() {
     name: "",
     classId: "bladewarden" as ClassId,
   });
+  const [hud, setHud] = useState<HudInfo>({ prompt: null, target: null, xp: 0, xpNext: 1, cooldowns: [], x: 0, z: 0 });
   const [chatText, setChatText] = useState("");
-  const [showInv, setShowInv] = useState(true);
-  const [channel, setChannel] = useState<"global" | "proximity" | "party">("global");
+  const [showInv, setShowInv] = useState(false);
+  const [showKeys, setShowKeys] = useState(true);
+  const [page, setPage] = useState(0);
+  const portraitRef = useRef<HTMLCanvasElement>(null);
+  const [channel, setChannel] = useState<(typeof CHANNELS)[number]["id"]>("global");
   const chatEnd = useRef<HTMLDivElement>(null);
+  const chatInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -37,14 +62,12 @@ export function GameView() {
     if (!canvas || !minimap) return;
     const world = new World(canvas, minimap);
     worldRef.current = world;
+    if (import.meta.env.DEV) (window as any).__world = world;
     void world.connect(token, characterId, "solhaven");
-    const id = setInterval(() => setVitals(world.getLocalVitals()), 100);
-    const onResize = () => {
-      canvas.style.width = "100%";
-      canvas.style.height = "100%";
-      window.dispatchEvent(new Event("resize"));
-    };
-    onResize();
+    const id = setInterval(() => {
+      setVitals(world.getLocalVitals());
+      setHud(world.getHudInfo());
+    }, 60);
     return () => {
       clearInterval(id);
       world.dispose();
@@ -52,166 +75,374 @@ export function GameView() {
   }, [token, characterId]);
 
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ behavior: "smooth" });
+    chatEnd.current?.scrollIntoView({ block: "end" });
   }, [chat]);
 
+  useEffect(() => setPage(0), [dialogue]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (document.activeElement?.tagName === "INPUT") return;
+      if (e.code === "KeyI" || e.code === "KeyB") setShowInv((v) => !v);
+      if (e.code === "KeyH") setShowKeys((v) => !v);
+      if (e.code === "Escape") {
+        setShowInv(false);
+        useStore.getState().setDialogue(null);
+      }
+      if (e.code === "Enter") {
+        e.preventDefault();
+        chatInput.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    const canvas = portraitRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const s = canvas.width;
+    paintFace(ctx, s, s, { eyes: look?.eyes ?? 0, hairColor: look?.hairColor ?? 0 });
+    const face = ctx.getImageData(0, 0, s, s);
+    ctx.clearRect(0, 0, s, s);
+    const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
+    ctx.fillStyle = hex(SKIN_TONES[(look?.skin ?? 0) % SKIN_TONES.length]);
+    ctx.fillRect(0, 0, s, s);
+    const tmp = document.createElement("canvas");
+    tmp.width = tmp.height = s;
+    tmp.getContext("2d")!.putImageData(face, 0, 0);
+    // zoom in on the face, then lay a simple fringe over the forehead
+    ctx.drawImage(tmp, s * 0.12, s * 0.2, s * 0.76, s * 0.76, 0, 0, s, s);
+    ctx.fillStyle = hex(HAIR_COLORS[(look?.hairColor ?? 0) % HAIR_COLORS.length]);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(s, 0);
+    ctx.lineTo(s, s * 0.3);
+    for (let i = 5; i >= 0; i--) {
+      ctx.quadraticCurveTo((i + 0.5) * (s / 6), s * (i % 2 ? 0.2 : 0.14), i * (s / 6), s * (i % 2 ? 0.34 : 0.28));
+    }
+    ctx.closePath();
+    ctx.fill();
+  }, [look]);
+
   const skills = useMemo(() => CLASSES[vitals.classId]?.skills || [], [vitals.classId]);
+  const epSegments = Math.floor(vitals.ep / 20);
+  const hpPct = Math.max(0, Math.min(100, (vitals.hp / Math.max(1, vitals.maxHp)) * 100));
+  const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpNext)) * 100));
 
   function sendChat() {
     const text = chatText.trim();
-    if (!text) return;
-    worldRef.current?.send({ type: "chat", channel, text });
+    if (text) worldRef.current?.send({ type: "chat", channel, text });
     setChatText("");
+    chatInput.current?.blur();
   }
 
+  const bannerVisible = banner && Date.now() - banner.at < 3600;
+  const toastVisible = toast && Date.now() - toast.at < 2600;
+
   return (
-    <div className="game-root">
+    <div className={`game-root ${dead ? "is-dead" : ""}`}>
       <canvas ref={canvasRef} />
       <div className="hud">
-        <div className="hint">
-          Click to look · WASD move · Space jump · 1-5 skills · E talk/portal · F/G build · I inventory
-        </div>
-
-        <div className="top-left">
-          <div className="map-name">{MAP_LABELS[mapId] || mapId}</div>
-          <div>
-            {vitals.name} · Lv {vitals.level} {CLASSES[vitals.classId]?.name}
+        {/* ── player frame ─────────────────────────────── */}
+        <div className="player-frame">
+          <div className="portrait">
+            <canvas ref={portraitRef} width={112} height={112} />
+            <span className="lv-badge">
+              <small>Lv</small>
+              {vitals.level}
+            </span>
           </div>
-          <div style={{ color: "var(--sun)" }}>{shards} Shards</div>
+          <div className="pf-body">
+            <div className="pf-name">{vitals.name || "Corebound"}</div>
+            <div className="pf-class" style={{ color: CLASSES[vitals.classId]?.color }}>
+              {CLASSES[vitals.classId]?.name}
+            </div>
+            <div className="pf-shards">
+              <i className="shard-gem" /> {shards.toLocaleString()}
+            </div>
+          </div>
           {party.length > 0 && (
-            <div style={{ marginTop: 6, color: "var(--mint)", fontSize: "0.85rem" }}>
-              Party: {party.join(", ")}
+            <div className="party-list">
+              {party.map((p) => (
+                <div key={p} className="party-member">
+                  {p}
+                </div>
+              ))}
             </div>
           )}
         </div>
 
-        <div className="minimap">
-          <canvas ref={minimapRef} width={140} height={140} />
-        </div>
+        {/* ── target frame ─────────────────────────────── */}
+        {hud.target && (
+          <div className={`target-frame ${hud.target.boss ? "boss" : ""}`}>
+            <div className="tf-name">
+              <span className="tf-lv">Lv.{hud.target.level}</span> {hud.target.name}
+              {hud.target.elite && <span className="tf-tag">Elite</span>}
+              {hud.target.boss && <span className="tf-tag boss">Boss</span>}
+            </div>
+            <div className="tf-bar">
+              <span style={{ width: `${(hud.target.hp / Math.max(1, hud.target.maxHp)) * 100}%` }} />
+              <b>
+                {Math.ceil(hud.target.hp).toLocaleString()} / {Math.ceil(hud.target.maxHp).toLocaleString()}
+              </b>
+            </div>
+          </div>
+        )}
 
-        <div className="bars">
-          <div className="bar hp">
-            <span style={{ width: `${(vitals.hp / vitals.maxHp) * 100}%` }} />
+        {/* ── minimap ──────────────────────────────────── */}
+        <div className="map-cluster">
+          <div className="map-ribbon">{MAP_LABELS[mapId] || mapId}</div>
+          <div className="minimap">
+            <canvas ref={minimapRef} width={360} height={360} />
+            <span className="compass">N</span>
           </div>
-          <div className="bar sp">
-            <span style={{ width: `${vitals.sp}%` }} />
+          <div className="map-coords">
+            {Math.floor(hud.x)}, {Math.floor(hud.z)}
           </div>
-          <div className="bar ep">
-            <span style={{ width: `${(vitals.ep / 120) * 100}%` }} />
-          </div>
-        </div>
-
-        <div className="hotbar">
-          {skills.map((s, i) => (
-            <button
-              key={s.id}
-              className="hotkey"
-              onClick={() => worldRef.current?.castSkill(i)}
-              title={s.description}
-            >
-              <div>{s.name}</div>
-              <small>{i + 1}</small>
+          <div className="menu-row">
+            <button className={`menu-btn ${showInv ? "on" : ""}`} onClick={() => setShowInv((v) => !v)} title="Bag (I)">
+              <ItemIcon type="armor" size={22} />
+              <kbd>I</kbd>
             </button>
-          ))}
+            <button className={`menu-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)">
+              <span className="q">?</span>
+              <kbd>H</kbd>
+            </button>
+          </div>
         </div>
 
+        {/* ── interaction prompt ───────────────────────── */}
+        {hud.prompt && !dialogue && (
+          <div className="interact-prompt">
+            <kbd>E</kbd> {hud.prompt}
+          </div>
+        )}
+
+        {/* ── action bar ───────────────────────────────── */}
+        <div className="action-dock">
+          <div className="orb hp" title="Health">
+            <div className="orb-fill" style={{ height: `${hpPct}%` }} />
+            <div className="orb-gloss" />
+            <div className="orb-text">
+              <b>{Math.ceil(vitals.hp)}</b>
+              <small>/{Math.ceil(vitals.maxHp)}</small>
+            </div>
+          </div>
+
+          <div className="skill-cluster">
+            <div className="ep-row" title="Energy">
+              {Array.from({ length: 6 }, (_, i) => (
+                <i key={i} className={i < epSegments ? "on" : ""} />
+              ))}
+            </div>
+            <div className="hotbar">
+              {skills.map((s, i) => {
+                const cd = hud.cooldowns[i] ?? 0;
+                const remaining = (cd * s.cooldownMs) / 1000;
+                const lacking = s.spCost > vitals.sp || s.epCost > vitals.ep;
+                return (
+                  <button
+                    key={s.id}
+                    className={`hotkey ${s.kind} ${lacking ? "lacking" : ""} ${cd > 0 ? "cooling" : ""}`}
+                    onClick={() => worldRef.current?.castSkill(i)}
+                  >
+                    <span className="hk-icon">
+                      <SkillIcon id={s.id} size={30} />
+                    </span>
+                    {cd > 0 && (
+                      <span className="hk-cd" style={{ ["--cd" as string]: `${cd * 360}deg` }}>
+                        {remaining >= 1 ? Math.ceil(remaining) : ""}
+                      </span>
+                    )}
+                    <kbd>{i + 1}</kbd>
+                    {(s.spCost > 0 || s.epCost > 0) && (
+                      <span className="hk-cost">{s.spCost > 0 ? s.spCost : s.epCost}</span>
+                    )}
+                    <span className="tip">
+                      <strong>{s.name}</strong>
+                      <em>
+                        {s.spCost > 0 && `${s.spCost} SP · `}
+                        {s.epCost > 0 && `${s.epCost} EP · `}
+                        {(s.cooldownMs / 1000).toFixed(1)}s cooldown
+                      </em>
+                      {s.description}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="orb sp" title="Spirit">
+            <div className="orb-fill" style={{ height: `${Math.max(0, Math.min(100, vitals.sp))}%` }} />
+            <div className="orb-gloss" />
+            <div className="orb-text">
+              <b>{Math.floor(vitals.sp)}</b>
+              <small>SP</small>
+            </div>
+          </div>
+        </div>
+
+        <div className="xp-bar" title="Experience">
+          <span style={{ width: `${xpPct}%` }} />
+          <b>
+            EXP {xpPct.toFixed(1)}%
+          </b>
+        </div>
+
+        {/* ── chat ─────────────────────────────────────── */}
         <div className="chat-panel">
+          <div className="chat-tabs">
+            {CHANNELS.map((c) => (
+              <button key={c.id} className={channel === c.id ? "on" : ""} onClick={() => setChannel(c.id)}>
+                {c.label}
+              </button>
+            ))}
+          </div>
           <div className="chat-log">
             {chat.map((m, i) => (
-              <div key={i}>
-                <span className="from">[{m.channel}] {m.from}: </span>
-                {m.text}
+              <div key={i} className={`line ch-${m.channel}`}>
+                <span className="from">{m.from}</span>
+                <span className="msg">{m.text}</span>
               </div>
             ))}
             <div ref={chatEnd} />
           </div>
           <div className="chat-input">
-            <select
-              value={channel}
-              onChange={(e) => setChannel(e.target.value as typeof channel)}
-              style={{ background: "transparent", color: "var(--text)", border: 0, paddingLeft: 8 }}
-            >
-              <option value="global">Global</option>
-              <option value="proximity">Near</option>
-              <option value="party">Party</option>
-            </select>
             <input
+              ref={chatInput}
               value={chatText}
               onChange={(e) => setChatText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") sendChat();
+                if (e.key === "Escape") chatInput.current?.blur();
                 e.stopPropagation();
               }}
-              placeholder="Say something..."
+              placeholder="Press Enter to chat…"
             />
-            <button onClick={sendChat}>Send</button>
           </div>
         </div>
 
-        {showInv && (
-          <div className="side-panel">
-            <h3>
-              Inventory{" "}
-              <button
-                style={{ float: "right", border: 0, background: "transparent", color: "var(--muted)", cursor: "pointer" }}
-                onClick={() => setShowInv(false)}
-              >
-                Hide
-              </button>
-            </h3>
-            <div style={{ fontSize: "0.8rem", color: "var(--muted)", marginBottom: 8 }}>
-              Equipped: {Object.entries(equipment)
-                .filter(([, v]) => v)
-                .map(([k, v]) => `${k}:${ITEMS[v!]?.name || v}`)
-                .join(" · ") || "none"}
-            </div>
-            {inventory.map((slot, i) => (
-              <div className="inv-slot" key={`${slot.itemId}-${i}`}>
-                <span>
-                  {ITEMS[slot.itemId]?.name || slot.itemId} ×{slot.qty}
-                </span>
-                <span>
-                  {ITEMS[slot.itemId]?.type === "consumable" && (
-                    <button onClick={() => worldRef.current?.send({ type: "use_item", slot: i })}>Use</button>
-                  )}
-                  {ITEMS[slot.itemId]?.slot && (
-                    <button onClick={() => worldRef.current?.send({ type: "equip", slot: i })}>Equip</button>
-                  )}
-                </span>
+        {/* ── key legend ───────────────────────────────── */}
+        {showKeys && (
+          <div className="key-legend">
+            <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
+            <div><kbd>Space</kbd> Jump</div>
+            <div><kbd>Drag</kbd> Rotate camera</div>
+            <div><kbd>Wheel</kbd> Zoom</div>
+            <div><kbd>1</kbd>–<kbd>5</kbd> Skills</div>
+            <div><kbd>E</kbd> Talk / Travel</div>
+            <div><kbd>I</kbd> Bag</div>
+            {mapId === "housing" && (
+              <div>
+                <kbd>F</kbd>/<kbd>G</kbd> Place / Break
               </div>
-            ))}
+            )}
           </div>
         )}
 
-        {!showInv && (
-          <button
-            className="btn"
-            style={{ position: "absolute", top: 170, right: 16, width: "auto" }}
-            onClick={() => setShowInv(true)}
-          >
-            Inventory (I)
-          </button>
+        {/* ── bag ──────────────────────────────────────── */}
+        {showInv && (
+          <div className="bag-window">
+            <div className="win-title">
+              Inventory
+              <button className="win-close" onClick={() => setShowInv(false)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            <div className="equip-row">
+              {(["weapon", "head", "chest", "legs", "accessory"] as const).map((slot) => {
+                const id = equipment[slot];
+                const item = id ? ITEMS[id] : undefined;
+                return (
+                  <div key={slot} className={`equip-slot ${item ? `r-${item.rarity}` : ""}`} title={item?.name || slot}>
+                    {item ? <ItemIcon type={item.type} size={26} /> : <span className="slot-name">{slot}</span>}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="bag-grid">
+              {Array.from({ length: Math.max(BAG_SLOTS, inventory.length) }, (_, i) => {
+                const slot = inventory[i];
+                const item = slot ? ITEMS[slot.itemId] : undefined;
+                if (!slot) return <div key={i} className="bag-slot empty" />;
+                const canUse = item?.type === "consumable";
+                const canEquip = !!item?.slot;
+                return (
+                  <button
+                    key={`${slot.itemId}-${i}`}
+                    className={`bag-slot r-${item?.rarity ?? "common"}`}
+                    onClick={() => {
+                      if (canUse) worldRef.current?.send({ type: "use_item", slot: i });
+                      else if (canEquip) worldRef.current?.send({ type: "equip", slot: i });
+                    }}
+                  >
+                    <ItemIcon type={item?.type} size={30} />
+                    {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
+                    <span className="tip">
+                      <strong className={`r-${item?.rarity}`}>{item?.name || slot.itemId}</strong>
+                      <em>
+                        {item?.rarity} {item?.type}
+                      </em>
+                      {item?.atk ? <span>ATK +{item.atk}</span> : null}
+                      {item?.def ? <span>DEF +{item.def}</span> : null}
+                      {item?.heal ? <span>Restores {item.heal} HP</span> : null}
+                      {item?.description}
+                      {(canUse || canEquip) && <i>Click to {canUse ? "use" : "equip"}</i>}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="bag-footer">
+              <i className="shard-gem" /> {shards.toLocaleString()} shards
+            </div>
+          </div>
         )}
 
+        {/* ── dialogue ─────────────────────────────────── */}
         {dialogue && (
           <div className="dialogue">
-            <strong>{dialogue.name}</strong>
-            {dialogue.lines.map((line, i) => (
-              <p key={i} style={{ margin: "8px 0", color: "var(--muted)" }}>
-                {line}
-              </p>
-            ))}
-            <button className="btn" onClick={() => useStore.getState().setDialogue(null)}>
-              Close
-            </button>
+            <div className="dlg-name">{dialogue.name}</div>
+            <p key={page}>{dialogue.lines[page]}</p>
+            <div className="dlg-actions">
+              <span className="dlg-page">
+                {page + 1} / {dialogue.lines.length}
+              </span>
+              {page < dialogue.lines.length - 1 ? (
+                <button className="btn" onClick={() => setPage((p) => p + 1)}>
+                  Next ▸
+                </button>
+              ) : (
+                <button className="btn" onClick={() => useStore.getState().setDialogue(null)}>
+                  Farewell
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {bannerVisible && (
+          <div className="map-banner" key={banner!.at}>
+            <small>{MAP_SUBTITLES[banner!.mapId] ?? ""}</small>
+            <h1>{MAP_LABELS[banner!.mapId] || banner!.mapId}</h1>
+          </div>
+        )}
+
+        {toastVisible && (
+          <div className="toast" key={toast!.at}>
+            {toast!.text}
           </div>
         )}
 
         {dead && (
           <div className="death-overlay">
-            <div className="panel">
-              <h2>Crushed by a prism tombstone</h2>
-              <p style={{ color: "var(--muted)" }}>Press R or click to respawn at the shrine.</p>
+            <div className="death-card">
+              <h2>You were knocked out</h2>
+              <p>Your Prism Core will carry you back to the shrine.</p>
               <button
                 className="btn"
                 onClick={() => {
@@ -219,7 +450,7 @@ export function GameView() {
                   useStore.getState().setDead(false);
                 }}
               >
-                Respawn
+                Revive <kbd>R</kbd>
               </button>
             </div>
           </div>
@@ -227,14 +458,4 @@ export function GameView() {
       </div>
     </div>
   );
-}
-
-// Toggle inventory with I
-if (typeof window !== "undefined") {
-  window.addEventListener("keydown", (e) => {
-    if (e.code === "KeyI") {
-      const el = document.querySelector(".side-panel");
-      if (el) (el as HTMLElement).style.display = (el as HTMLElement).style.display === "none" ? "" : "none";
-    }
-  });
 }

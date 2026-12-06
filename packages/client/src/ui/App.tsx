@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
-import { CLASS_LABELS, type ClassId, type Appearance } from "@prismara/shared";
+import { CLASS_LABELS, MAX_CHARS_PER_ACCOUNT, type ClassId, type Appearance } from "@prismara/shared";
+import { EYE_COLORS, EYE_SHAPES, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, eyeColorOf, eyeShapeOf } from "../game/characters";
 import { createCharacter, fetchMe, login, register } from "../net/api";
 import { useStore } from "./store";
 import { GameView } from "./GameView";
+import { CharacterPreview } from "./CharacterPreview";
+import { Gallery } from "./Gallery";
 
 export function App() {
   const screen = useStore((s) => s.screen);
@@ -17,6 +20,7 @@ export function App() {
       .catch(() => useStore.getState().logout());
   }, [token, setCharacters]);
 
+  if (import.meta.env.DEV && location.hash.startsWith("#gallery")) return <Gallery />;
   if (screen === "game") return <GameView />;
   if (screen === "create") return <CreateScreen />;
   if (screen === "chars") return <CharsScreen />;
@@ -81,30 +85,107 @@ function CharsScreen() {
   const setScreen = useStore((s) => s.setScreen);
   const logout = useStore((s) => s.logout);
   const email = useStore((s) => s.email);
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const picked = characters.find((c) => c.id === pickedId) ?? characters[0];
+  const emptySlots = Math.max(0, MAX_CHARS_PER_ACCOUNT - characters.length);
 
   return (
-    <div className="chars-shell">
-      <div className="panel" style={{ width: "min(480px, 100%)" }}>
-        <h2>Characters</h2>
-        <p style={{ color: "var(--muted)", marginTop: 0 }}>{email}</p>
-        <div className="char-list">
-          {characters.length === 0 && <p style={{ color: "var(--muted)" }}>No characters yet.</p>}
+    <div className="lobby">
+      <div className="lobby-stage">
+        {picked ? (
+          <>
+            <CharacterPreview classId={picked.classId} appearance={{ ...DEFAULT_LOOK, ...picked.appearance }} />
+            <div className="stage-name">
+              <small>
+                Lv.{picked.level} {CLASS_LABELS[picked.classId]}
+              </small>
+              {picked.name}
+            </div>
+          </>
+        ) : (
+          <div className="stage-empty">Create your first Corebound to begin.</div>
+        )}
+        <div className="stage-hint">Drag to turn</div>
+      </div>
+
+      <aside className="lobby-panel">
+        <header>
+          <h2>Select Character</h2>
+          <span>{email}</span>
+        </header>
+        <div className="slot-list">
           {characters.map((c) => (
-            <button key={c.id} className="char-card" onClick={() => selectCharacter(c.id)}>
-              <strong>{c.name}</strong>
-              <div style={{ color: "var(--muted)", fontSize: "0.9rem" }}>
-                {CLASS_LABELS[c.classId]} · Lv {c.level}
-              </div>
+            <button
+              key={c.id}
+              className={`slot ${picked?.id === c.id ? "on" : ""}`}
+              onClick={() => setPickedId(c.id)}
+              onDoubleClick={() => selectCharacter(c.id)}
+            >
+              <span className={`slot-emblem cls-${c.classId}`}>{CLASS_LABELS[c.classId][0]}</span>
+              <span className="slot-body">
+                <strong>{c.name}</strong>
+                <em>{CLASS_LABELS[c.classId]}</em>
+              </span>
+              <span className="slot-lv">
+                <small>Lv</small>
+                {c.level}
+              </span>
+            </button>
+          ))}
+          {Array.from({ length: emptySlots }, (_, i) => (
+            <button key={`empty-${i}`} className="slot empty" onClick={() => setScreen("create")}>
+              + Create new character
             </button>
           ))}
         </div>
-        <button className="btn" onClick={() => setScreen("create")}>
-          Create character
-        </button>
-        <button className="btn secondary" onClick={logout}>
-          Logout
-        </button>
-      </div>
+        <footer>
+          <button className="btn icon secondary" onClick={logout} title="Log out">
+            ⎋
+          </button>
+          <button className="btn" disabled={!picked} onClick={() => picked && selectCharacter(picked.id)}>
+            Start
+          </button>
+        </footer>
+      </aside>
+    </div>
+  );
+}
+
+const DEFAULT_LOOK: Appearance = { skin: 0, hair: 0, hairColor: 0, eyes: 0, outfit: 0 };
+const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
+
+const CLASS_INFO: { id: ClassId; role: string; blurb: string }[] = [
+  { id: "bladewarden", role: "Melee · Tank", blurb: "Sword and shield. Guards allies, shatters foes." },
+  { id: "embermage", role: "Ranged · Magic", blurb: "Bolts, novas and a blink through ash." },
+  { id: "pathfinder", role: "Ranged · Agile", blurb: "Quick shots, volleys and a trail roll." },
+];
+
+function Swatches({
+  colors,
+  value,
+  onPick,
+  label,
+}: {
+  colors: (number | [number, number])[];
+  value: number;
+  onPick: (i: number) => void;
+  label: string;
+}) {
+  return (
+    <div className="swatches" role="radiogroup" aria-label={label}>
+      {colors.map((c, i) => (
+        <button
+          key={i}
+          role="radio"
+          aria-checked={value === i}
+          aria-label={`${label} ${i + 1}`}
+          className={value === i ? "on" : ""}
+          style={{
+            background: Array.isArray(c) ? `linear-gradient(135deg, ${hex(c[0])} 50%, ${hex(c[1])} 50%)` : hex(c),
+          }}
+          onClick={() => onPick(i)}
+        />
+      ))}
     </div>
   );
 }
@@ -116,27 +197,33 @@ function CreateScreen() {
   const selectCharacter = useStore((s) => s.selectCharacter);
   const [name, setName] = useState("");
   const [classId, setClassId] = useState<ClassId>("bladewarden");
-  const [appearance, setAppearance] = useState<Appearance>({
-    skin: 0,
-    hair: 0,
-    hairColor: 0,
-    eyes: 0,
-    outfit: 0,
-  });
+  const [look, setLook] = useState<Appearance>({ skin: 0, hair: 0, hairColor: 5, eyes: 0, outfit: 0 });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const set = (patch: Partial<Appearance>) => setLook((l) => ({ ...l, ...patch }));
+  const eyeColor = eyeColorOf(look.eyes);
+  const eyeShape = eyeShapeOf(look.eyes);
 
-  const classes: { id: ClassId; blurb: string }[] = [
-    { id: "bladewarden", blurb: "Melee tank/DPS — sword, guard, shatter smash" },
-    { id: "embermage", blurb: "Ranged magic — bolts, nova, ash blink" },
-    { id: "pathfinder", blurb: "Ranged physical — shots, volley, trail roll" },
-  ];
+  function randomize() {
+    const r = (n: number) => Math.floor(Math.random() * n);
+    setLook({
+      skin: r(SKIN_TONES.length),
+      hair: r(HAIR_STYLES.length),
+      hairColor: r(HAIR_COLORS.length),
+      eyes: r(EYE_COLORS.length) + 6 * r(EYE_SHAPES.length),
+      outfit: r(OUTFITS.length),
+    });
+  }
 
   async function create() {
+    if (!name.trim()) {
+      setError("Give your character a name first.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const data = await createCharacter(token, { name, classId, appearance });
+      const data = await createCharacter(token, { name: name.trim(), classId, appearance: look });
       const me = await fetchMe(token);
       setCharacters(me.characters);
       selectCharacter(data.character.id);
@@ -148,54 +235,97 @@ function CreateScreen() {
   }
 
   return (
-    <div className="chars-shell">
-      <div className="panel" style={{ width: "min(520px, 100%)" }}>
-        <h2>Create Corebound</h2>
-        <div className="field">
-          <label>Name</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ashveil" />
+    <div className="lobby">
+      <div className="lobby-stage">
+        <CharacterPreview classId={classId} appearance={look} />
+        <div className="stage-name">
+          <small>{CLASS_LABELS[classId]}</small>
+          {name || "Corebound"}
         </div>
-        <div className="class-grid">
-          {classes.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className={`class-opt ${classId === c.id ? "active" : ""}`}
-              onClick={() => setClassId(c.id)}
-            >
-              <strong>{CLASS_LABELS[c.id]}</strong>
-              <div style={{ color: "var(--muted)", fontSize: "0.85rem" }}>{c.blurb}</div>
-            </button>
-          ))}
-        </div>
-        <div className="field">
-          <label>Hair style ({appearance.hair})</label>
-          <input
-            type="range"
-            min={0}
-            max={5}
-            value={appearance.hair}
-            onChange={(e) => setAppearance({ ...appearance, hair: Number(e.target.value) })}
-          />
-        </div>
-        <div className="field">
-          <label>Outfit tint ({appearance.outfit})</label>
-          <input
-            type="range"
-            min={0}
-            max={5}
-            value={appearance.outfit}
-            onChange={(e) => setAppearance({ ...appearance, outfit: Number(e.target.value) })}
-          />
+        <div className="stage-hint">Drag to turn</div>
+      </div>
+
+      <aside className="lobby-panel">
+        <header>
+          <h2>Customize Character</h2>
+        </header>
+        <div className="custom-scroll">
+          <section>
+            <h3>Name</h3>
+            <input className="name-input" value={name} maxLength={16} onChange={(e) => setName(e.target.value)} placeholder="Enter a name" />
+          </section>
+
+          <section>
+            <h3>Class</h3>
+            <div className="class-row">
+              {CLASS_INFO.map((c) => (
+                <button key={c.id} className={`class-card cls-${c.id} ${classId === c.id ? "on" : ""}`} onClick={() => setClassId(c.id)}>
+                  <strong>{CLASS_LABELS[c.id]}</strong>
+                  <em>{c.role}</em>
+                </button>
+              ))}
+            </div>
+            <p className="class-blurb">{CLASS_INFO.find((c) => c.id === classId)!.blurb}</p>
+          </section>
+
+          <section>
+            <h3>
+              Hair <span>{HAIR_STYLES[look.hair]}</span>
+            </h3>
+            <div className="chip-row">
+              {HAIR_STYLES.map((h, i) => (
+                <button key={h} className={look.hair === i ? "on" : ""} onClick={() => set({ hair: i })}>
+                  {h}
+                </button>
+              ))}
+            </div>
+            <Swatches label="Hair colour" colors={HAIR_COLORS} value={look.hairColor} onPick={(i) => set({ hairColor: i })} />
+          </section>
+
+          <section>
+            <h3>
+              Face <span>{EYE_SHAPES[eyeShape]}</span>
+            </h3>
+            <div className="chip-row">
+              {EYE_SHAPES.map((h, i) => (
+                <button key={h} className={eyeShape === i ? "on" : ""} onClick={() => set({ eyes: eyeColor + 6 * i })}>
+                  {h}
+                </button>
+              ))}
+            </div>
+            <Swatches label="Eye colour" colors={EYE_COLORS} value={eyeColor} onPick={(i) => set({ eyes: i + 6 * eyeShape })} />
+          </section>
+
+          <section>
+            <h3>Skin</h3>
+            <Swatches label="Skin tone" colors={SKIN_TONES} value={look.skin} onPick={(i) => set({ skin: i })} />
+          </section>
+
+          <section>
+            <h3>
+              Outfit <span>{OUTFITS[look.outfit].name}</span>
+            </h3>
+            <Swatches
+              label="Outfit"
+              colors={OUTFITS.map((o) => [o.top, o.bottom] as [number, number])}
+              value={look.outfit}
+              onPick={(i) => set({ outfit: i })}
+            />
+          </section>
         </div>
         {error && <div className="error">{error}</div>}
-        <button className="btn" disabled={busy} onClick={() => void create()}>
-          Enter Prismara
-        </button>
-        <button className="btn secondary" onClick={() => setScreen("chars")}>
-          Back
-        </button>
-      </div>
+        <footer>
+          <button className="btn icon secondary" onClick={randomize} title="Randomize">
+            ⚄
+          </button>
+          <button className="btn" disabled={busy} onClick={() => void create()}>
+            Create
+          </button>
+          <button className="btn icon secondary" onClick={() => setScreen("chars")} title="Back">
+            ↩
+          </button>
+        </footer>
+      </aside>
     </div>
   );
 }
