@@ -1,5 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CLASSES, ITEMS, MAP_LABELS, equipBlocker, gearTotals, statsFor, type ClassId, type ItemDef } from "@prismara/shared";
+import {
+  CLASSES,
+  ITEMS,
+  MAP_LABELS,
+  QUESTS,
+  equipBlocker,
+  gearTotals,
+  objectiveLabel,
+  objectiveTarget,
+  questBlocker,
+  questProgress,
+  questReady,
+  statsFor,
+  turnInNpc,
+  type ClassId,
+  type ItemDef,
+  type QuestDef,
+} from "@prismara/shared";
 import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
 import { useStore } from "./store";
@@ -19,6 +36,28 @@ const CHANNELS = [
 ] as const;
 
 const BAG_SLOTS = 24;
+const NPC_NAMES: Record<string, string> = { mira: "Mira the Guide", borin: "Borin the Vendor", selene: "Selene of the Board" };
+
+function RewardList({ quest, classId }: { quest: QuestDef; classId: ClassId }) {
+  const r = quest.rewards;
+  const items = [...(r.items ?? [])];
+  const ci = r.classItem?.[classId];
+  if (ci) items.push({ itemId: ci, qty: 1 });
+  return (
+    <div className="rewards">
+      <span className="rw xp">{r.xp} EXP</span>
+      <span className="rw shards">
+        <i className="shard-gem" /> {r.shards}
+      </span>
+      {items.map((it) => (
+        <span key={it.itemId} className={`rw item r-${ITEMS[it.itemId]?.rarity ?? "common"}`}>
+          <ItemIcon item={ITEMS[it.itemId]} size={16} /> {ITEMS[it.itemId]?.name ?? it.itemId}
+          {it.qty > 1 && ` ×${it.qty}`}
+        </span>
+      ))}
+    </div>
+  );
+}
 const EQUIP_SLOTS = ["weapon", "head", "chest", "legs", "accessory"] as const;
 
 function Stat({ label, base, bonus }: { label: string; base: number; bonus: number }) {
@@ -82,6 +121,8 @@ export function GameView() {
   const banner = useStore((s) => s.banner);
   const toast = useStore((s) => s.toast);
   const loot = useStore((s) => s.loot);
+  const quests = useStore((s) => s.quests);
+  const [showQuests, setShowQuests] = useState(false);
   const look = useStore((s) => s.characters.find((c) => c.id === s.selectedCharacterId)?.appearance);
   const [vitals, setVitals] = useState({
     hp: 100,
@@ -131,8 +172,10 @@ export function GameView() {
       if (document.activeElement?.tagName === "INPUT") return;
       if (e.code === "KeyI" || e.code === "KeyB") setShowInv((v) => !v);
       if (e.code === "KeyH") setShowKeys((v) => !v);
+      if (e.code === "KeyL" || e.code === "KeyJ") setShowQuests((v) => !v);
       if (e.code === "Escape") {
         setShowInv(false);
+        setShowQuests(false);
         useStore.getState().setDialogue(null);
       }
       if (e.code === "Enter") {
@@ -187,6 +230,9 @@ export function GameView() {
 
   const bannerVisible = banner && Date.now() - banner.at < 3600;
   const toastVisible = toast && Date.now() - toast.at < 2600;
+  const dlgQuest = dialogue?.quest ? QUESTS[dialogue.quest.id] : undefined;
+  const active = Object.values(QUESTS).filter((q) => quests[q.id]?.status === "active");
+  const doneCount = Object.values(quests).filter((e) => e.status === "done").length;
   const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotals(equipment) };
 
   return (
@@ -253,6 +299,10 @@ export function GameView() {
             <button className={`menu-btn ${showInv ? "on" : ""}`} onClick={() => setShowInv((v) => !v)} title="Bag (I)">
               <ItemIcon type="armor" size={22} />
               <kbd>I</kbd>
+            </button>
+            <button className={`menu-btn ${showQuests ? "on" : ""}`} onClick={() => setShowQuests((v) => !v)} title="Quests (L)">
+              <span className="q">!</span>
+              <kbd>L</kbd>
             </button>
             <button className={`menu-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)">
               <span className="q">?</span>
@@ -391,6 +441,82 @@ export function GameView() {
           </div>
         )}
 
+        {/* ── quest tracker ────────────────────────────── */}
+        {active.length > 0 && !showInv && !showQuests && (
+          <div className="quest-tracker">
+            {active.slice(0, 3).map((q) => {
+              const prog = questProgress(q, quests[q.id], inventory);
+              const ready = questReady(q, quests[q.id], inventory);
+              return (
+                <div key={q.id} className={`qt ${ready ? "ready" : ""}`}>
+                  <b>{q.name}</b>
+                  {ready ? (
+                    <span className="qt-return">Return to {NPC_NAMES[turnInNpc(q)] ?? "the quest giver"}</span>
+                  ) : (
+                    q.objectives.map((o, i) => (
+                      <span key={i} className={prog[i] >= objectiveTarget(o) ? "done" : ""}>
+                        {objectiveLabel(o)} {objectiveTarget(o) > 1 && `${prog[i]}/${objectiveTarget(o)}`}
+                      </span>
+                    ))
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ── quest log ────────────────────────────────── */}
+        {showQuests && (
+          <div className="bag-window quest-log">
+            <div className="win-title">
+              Quests
+              <button className="win-close" onClick={() => setShowQuests(false)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            <div className="ql-scroll custom-scroll">
+              {active.length === 0 && <p className="ql-empty">No active quests. Look for a gold ! above someone's head in Solhaven.</p>}
+              {active.map((q) => {
+                const prog = questProgress(q, quests[q.id], inventory);
+                const ready = questReady(q, quests[q.id], inventory);
+                return (
+                  <div key={q.id} className={`ql-quest ${ready ? "ready" : ""}`}>
+                    <div className="ql-head">
+                      <b>{q.name}</b>
+                      <small>Lv.{q.level}</small>
+                    </div>
+                    <p>{q.summary}</p>
+                    {q.objectives.map((o, i) => (
+                      <div key={i} className={`ql-obj ${prog[i] >= objectiveTarget(o) ? "done" : ""}`}>
+                        <span>{objectiveLabel(o)}</span>
+                        <b>
+                          {prog[i]}/{objectiveTarget(o)}
+                        </b>
+                      </div>
+                    ))}
+                    {ready && <div className="ql-return">Return to {NPC_NAMES[turnInNpc(q)]}</div>}
+                    <RewardList quest={q} classId={vitals.classId} />
+                  </div>
+                );
+              })}
+              {Object.values(QUESTS)
+                .filter((q) => !quests[q.id] && (!q.requires || quests[q.requires]?.status === "done"))
+                .map((q) => (
+                  <div key={q.id} className="ql-quest avail">
+                    <div className="ql-head">
+                      <b>{q.name}</b>
+                      <small className={questBlocker(q, quests, vitals.level) ? "bad" : ""}>Lv.{q.level}</small>
+                    </div>
+                    <p>Available from {NPC_NAMES[q.giver]}.</p>
+                  </div>
+                ))}
+            </div>
+            <div className="bag-footer">
+              {doneCount} of {Object.keys(QUESTS).length} completed
+            </div>
+          </div>
+        )}
+
         {/* ── loot feed ────────────────────────────────── */}
         <div className="loot-feed">
           {loot
@@ -498,6 +624,15 @@ export function GameView() {
           <div className="dialogue">
             <div className="dlg-name">{dialogue.name}</div>
             <p key={page}>{dialogue.lines[page]}</p>
+            {dlgQuest && page === dialogue.lines.length - 1 && (
+              <div className="dlg-quest">
+                <b>
+                  {dialogue.quest!.action === "accept" ? "Quest" : "Rewards"}: {dlgQuest.name}
+                </b>
+                {dialogue.quest!.action === "accept" && <span>{dlgQuest.summary}</span>}
+                <RewardList quest={dlgQuest} classId={vitals.classId} />
+              </div>
+            )}
             <div className="dlg-actions">
               <span className="dlg-page">
                 {page + 1} / {dialogue.lines.length}
@@ -506,6 +641,23 @@ export function GameView() {
                 <button className="btn" onClick={() => setPage((p) => p + 1)}>
                   Next ▸
                 </button>
+              ) : dlgQuest ? (
+                <>
+                  {dialogue.quest!.action === "accept" && (
+                    <button className="btn ghost" onClick={() => useStore.getState().setDialogue(null)}>
+                      Not now
+                    </button>
+                  )}
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      worldRef.current?.send({ type: dialogue.quest!.action === "accept" ? "quest_accept" : "quest_turn_in", questId: dlgQuest.id });
+                      useStore.getState().setDialogue(null);
+                    }}
+                  >
+                    {dialogue.quest!.action === "accept" ? "Accept quest" : "Complete quest"}
+                  </button>
+                </>
               ) : (
                 <button className="btn" onClick={() => useStore.getState().setDialogue(null)}>
                   Farewell

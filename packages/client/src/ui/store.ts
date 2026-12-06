@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Appearance, ClassId, Equipment, InventorySlot, MapId } from "@prismara/shared";
+import type { QuestState, Appearance, ClassId, Equipment, InventorySlot, MapId } from "@prismara/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -26,7 +26,9 @@ interface AppState {
   shards: number;
   chat: ChatMessage[];
   mapId: MapId;
-  dialogue: { name: string; lines: string[] } | null;
+  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" } } | null;
+  quests: QuestState;
+  setQuests: (q: QuestState) => void;
   party: string[];
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
@@ -60,6 +62,8 @@ export const useStore = create<AppState>((set) => ({
   chat: [],
   mapId: "solhaven",
   dialogue: null,
+  quests: {},
+  setQuests: (quests) => set({ quests }),
   party: [],
   dead: false,
   banner: null,
