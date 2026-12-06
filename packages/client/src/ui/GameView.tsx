@@ -1,7 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CLASSES,
+  ENCHANT_MATERIAL,
   ITEMS,
+  LFG_ACTIVITIES,
+  MAX_ENCHANT,
+  MAX_SKILL_RANK,
+  MOUNTS,
+  enchantBlocker,
+  enchantBonus,
+  enchantCost,
+  gearTotalsEnchanted,
+  rankUpPreview,
+  rankedSkill,
+  skillPointsFree,
+  skillRank,
+  skillUpgradeBlocker,
   MAP_LABELS,
   QUESTS,
   SHOPS,
@@ -19,6 +33,7 @@ import {
   statsFor,
   turnInNpc,
   type ClassId,
+  type EquipSlot,
   type ItemDef,
   type QuestDef,
 } from "@prismara/shared";
@@ -32,6 +47,9 @@ const MAP_SUBTITLES: Record<string, string> = {
   sunveil: "Field · Recommended Lv 1–8",
   housing: "Your Homestead",
   hollow_prism: "Dungeon · Party of up to 4",
+  emberfall: "Field · Recommended Lv 8–14",
+  frostmere: "Field · Recommended Lv 14–20",
+  cinder_vault: "Dungeon · Recommended Lv 12+ · Party of up to 4",
 };
 
 const CHANNELS = [
@@ -130,6 +148,15 @@ export function GameView() {
   const shopId = useStore((s) => s.shop);
   const shop = shopId ? SHOPS[shopId] : undefined;
   const [shopHover, setShopHover] = useState<string | null>(null);
+  const progress = useStore((s) => s.progress);
+  const lfg = useStore((s) => s.lfg);
+  const partyInvite = useStore((s) => s.partyInvite);
+  const [showSkills, setShowSkills] = useState(false);
+  const [showParty, setShowParty] = useState(false);
+  const [enchantSlot, setEnchantSlot] = useState<EquipSlot | null>(null);
+  const [lfgActivity, setLfgActivity] = useState<string>(LFG_ACTIVITIES[0]);
+  const [lfgNote, setLfgNote] = useState("");
+  const [inviteName, setInviteName] = useState("");
   const [showQuests, setShowQuests] = useState(false);
   const look = useStore((s) => s.characters.find((c) => c.id === s.selectedCharacterId)?.appearance);
   const [vitals, setVitals] = useState({
@@ -175,15 +202,28 @@ export function GameView() {
 
   useEffect(() => setPage(0), [dialogue]);
 
+  // the party finder refreshes itself while it is open
+  useEffect(() => {
+    if (!showParty) return;
+    const pull = () => worldRef.current?.send({ type: "lfg_list" });
+    pull();
+    const id = setInterval(pull, 8000);
+    return () => clearInterval(id);
+  }, [showParty]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (document.activeElement?.tagName === "INPUT") return;
       if (e.code === "KeyI" || e.code === "KeyB") setShowInv((v) => !v);
       if (e.code === "KeyH") setShowKeys((v) => !v);
       if (e.code === "KeyL" || e.code === "KeyJ") setShowQuests((v) => !v);
+      if (e.code === "KeyK") setShowSkills((v) => !v);
+      if (e.code === "KeyO") setShowParty((v) => !v);
       if (e.code === "Escape") {
         setShowInv(false);
         setShowQuests(false);
+        setShowSkills(false);
+        setShowParty(false);
         useStore.getState().setDialogue(null);
         useStore.getState().setShop(null);
       }
@@ -225,7 +265,12 @@ export function GameView() {
     ctx.fill();
   }, [look]);
 
-  const skills = useMemo(() => CLASSES[vitals.classId]?.skills || [], [vitals.classId]);
+  const skills = useMemo(
+    () => (CLASSES[vitals.classId]?.skills || []).map((s) => rankedSkill(s, progress.skillRanks[s.id] || 0)),
+    [vitals.classId, progress.skillRanks]
+  );
+  const freePoints = skillPointsFree(vitals.level, progress.skillRanks);
+  const myListing = lfg.find((l) => l.name === vitals.name);
   const epSegments = Math.floor(vitals.ep / 20);
   const hpPct = Math.max(0, Math.min(100, (vitals.hp / Math.max(1, vitals.maxHp)) * 100));
   const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpNext)) * 100));
@@ -244,7 +289,7 @@ export function GameView() {
   const dlgQuest = dialogue?.quest ? QUESTS[dialogue.quest.id] : undefined;
   const active = Object.values(QUESTS).filter((q) => quests[q.id]?.status === "active");
   const doneCount = Object.values(quests).filter((e) => e.status === "done").length;
-  const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotals(equipment) };
+  const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotalsEnchanted(equipment, progress.enchants) };
 
   return (
     <div className={`game-root ${dead ? "is-dead" : ""}`}>
@@ -314,6 +359,20 @@ export function GameView() {
             <button className={`menu-btn ${showQuests ? "on" : ""}`} onClick={() => setShowQuests((v) => !v)} title="Quests (L)">
               <span className="q">!</span>
               <kbd>L</kbd>
+            </button>
+            <button className={`menu-btn ${showSkills ? "on" : ""}`} onClick={() => setShowSkills((v) => !v)} title="Skills (K)">
+              <SkillIcon id={CLASSES[vitals.classId].skills[1].id} size={22} />
+              {freePoints > 0 && <span className="menu-badge">{freePoints}</span>}
+              <kbd>K</kbd>
+            </button>
+            <button className={`menu-btn ${showParty ? "on" : ""}`} onClick={() => setShowParty((v) => !v)} title="Party finder (O)">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+                <circle cx="8" cy="8" r="3.4" />
+                <circle cx="16.5" cy="9" r="2.8" />
+                <path d="M2 19c0-3.3 2.7-6 6-6s6 2.7 6 6v1H2zM15 20v-1c0-1.7-.6-3.300-1.600-4.500.7-.300 1.400-.500 2.100-.500 2.800 0 5 2.200 5 5v1z" />
+              </svg>
+              {partyInvite && <span className="menu-badge">!</span>}
+              <kbd>O</kbd>
             </button>
             <button className={`menu-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)">
               <span className="q">?</span>
@@ -446,7 +505,7 @@ export function GameView() {
         </div>
 
         {/* ── key legend ───────────────────────────────── */}
-        {showKeys && !showInv && (
+        {showKeys && !showInv && !showSkills && !showParty && (
           <div className="key-legend">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
             <div><kbd>Space</kbd> Jump</div>
@@ -454,7 +513,12 @@ export function GameView() {
             <div><kbd>Wheel</kbd> Zoom</div>
             <div><kbd>1</kbd>–<kbd>5</kbd> Skills</div>
             <div><kbd>E</kbd> Talk / Travel</div>
-            <div><kbd>I</kbd> Bag</div>
+            <div><kbd>I</kbd> Bag <kbd>K</kbd> Skills <kbd>O</kbd> Party</div>
+            {progress.mounts.length > 0 && (
+              <div>
+                <kbd>V</kbd> Mount
+              </div>
+            )}
             {mapId === "housing" && (
               <div>
                 <kbd>F</kbd>/<kbd>G</kbd> Place / Break
@@ -464,7 +528,7 @@ export function GameView() {
         )}
 
         {/* ── quest tracker ────────────────────────────── */}
-        {active.length > 0 && !showInv && !showQuests && !shop && (
+        {active.length > 0 && !showInv && !showQuests && !showSkills && !showParty && !shop && (
           <div className="quest-tracker">
             {active.slice(0, 3).map((q) => {
               const prog = questProgress(q, quests[q.id], inventory);
@@ -488,7 +552,7 @@ export function GameView() {
         )}
 
         {/* ── quest log ────────────────────────────────── */}
-        {showQuests && !shop && (
+        {showQuests && !shop && !showSkills && !showParty && (
           <div className="bag-window quest-log">
             <div className="win-title">
               Quests
@@ -552,7 +616,7 @@ export function GameView() {
         </div>
 
         {/* ── character & bag ──────────────────────────── */}
-        {showInv && !shop && (
+        {showInv && !shop && !showSkills && !showParty && (
           <div className="bag-window">
             <div className="win-title">
               Character
@@ -565,22 +629,35 @@ export function GameView() {
                 {EQUIP_SLOTS.map((slot) => {
                   const id = equipment[slot];
                   const item = id ? ITEMS[id] : undefined;
+                  const ench = progress.enchants[slot] || 0;
                   return (
-                    <button
-                      key={slot}
-                      className={`equip-slot ${item ? `filled r-${item.rarity}` : ""}`}
-                      disabled={!item}
-                      onClick={() => worldRef.current?.send({ type: "unequip", equipSlot: slot })}
-                    >
-                      <span className="equip-icon">
-                        {item ? <ItemIcon item={item} size={26} /> : <SlotIcon slot={slot} classId={vitals.classId} size={22} />}
-                      </span>
-                      <span className="equip-text">
-                        <small>{slot}</small>
-                        <b>{item?.name ?? "Empty"}</b>
-                      </span>
-                      {item && <ItemTip item={item} action="Click to unequip" />}
-                    </button>
+                    <div key={slot} className="equip-row">
+                      <button
+                        className={`equip-slot ${item ? `filled r-${item.rarity}` : ""}`}
+                        disabled={!item}
+                        onClick={() => worldRef.current?.send({ type: "unequip", equipSlot: slot })}
+                      >
+                        <span className="equip-icon">
+                          {item ? <ItemIcon item={item} size={26} /> : <SlotIcon slot={slot} classId={vitals.classId} size={22} />}
+                        </span>
+                        <span className="equip-text">
+                          <small>
+                            {slot}
+                            {ench > 0 && <i className="ench">+{ench}</i>}
+                          </small>
+                          <b>{item?.name ?? "Empty"}</b>
+                        </span>
+                        {item && <ItemTip item={item} action="Click to unequip" />}
+                      </button>
+                      <button
+                        className={`enchant-btn ${enchantSlot === slot ? "on" : ""}`}
+                        disabled={!item}
+                        title="Enchant this slot"
+                        onClick={() => setEnchantSlot((v) => (v === slot ? null : slot))}
+                      >
+                        ✦
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -600,12 +677,62 @@ export function GameView() {
                 </div>
               </div>
             </div>
+            {enchantSlot &&
+              (() => {
+                const item = ITEMS[equipment[enchantSlot] ?? ""];
+                const level = progress.enchants[enchantSlot] || 0;
+                const maxed = level >= MAX_ENCHANT;
+                const cost = enchantCost(level);
+                const blocker = enchantBlocker(enchantSlot, equipment, progress.enchants, shards, inventory);
+                const cores = inventory.reduce((n, s) => (s.itemId === ENCHANT_MATERIAL ? n + s.qty : n), 0);
+                const now = enchantBonus(item, level);
+                const next = enchantBonus(item, level + 1);
+                const gains = (["atk", "def", "hp"] as const).filter((k) => next[k] > now[k]).map((k) => `${k.toUpperCase()} +${next[k] - now[k]}`);
+                return (
+                  <div className="enchant-panel">
+                    <div className="enchant-head">
+                      <b>
+                        Enchant {enchantSlot} slot <i className="ench">+{level}</i>
+                        {!maxed && <> → <i className="ench">+{level + 1}</i></>}
+                      </b>
+                      <small>The enchant belongs to the slot, so it stays when you change gear.</small>
+                      <button className="shop-buy" onClick={() => setEnchantSlot(null)}>
+                        Back to bag
+                      </button>
+                    </div>
+                    {maxed ? (
+                      <span className="enchant-note">This slot is fully enchanted.</span>
+                    ) : (
+                      <div className="enchant-row">
+                        <span className={shards < cost.shards ? "bad" : ""}>
+                          <i className="shard-gem" /> {cost.shards}
+                        </span>
+                        <span className={cores < cost.cores ? "bad" : ""}>
+                          <ItemIcon item={ITEMS[ENCHANT_MATERIAL]} size={16} /> {cores}/{cost.cores} Shard Cores
+                        </span>
+                        <span className="gain">{gains.join(" · ") || "No stats to raise"}</span>
+                        <button
+                          className="shop-buy main"
+                          disabled={!!blocker || mapId !== "solhaven"}
+                          onClick={() => worldRef.current?.send({ type: "enchant", equipSlot: enchantSlot })}
+                        >
+                          Enchant
+                        </button>
+                      </div>
+                    )}
+                    {!maxed && (mapId !== "solhaven" || blocker) && (
+                      <span className="enchant-note bad">{mapId !== "solhaven" ? "Enchanting is only possible in town" : blocker}</span>
+                    )}
+                  </div>
+                );
+              })()}
+            {!enchantSlot && (
             <div className="bag-grid">
               {Array.from({ length: Math.max(BAG_SLOTS, inventory.length) }, (_, i) => {
                 const slot = inventory[i];
                 const item = slot ? ITEMS[slot.itemId] : undefined;
                 if (!slot) return <div key={i} className="bag-slot empty" />;
-                const canUse = item?.type === "consumable";
+                const canUse = item?.type === "consumable" || item?.type === "mount";
                 const blocker = item?.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
                 const canEquip = !!item?.slot && !blocker;
                 const worn = item?.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
@@ -625,18 +752,181 @@ export function GameView() {
                         item={item}
                         versus={item.slot ? (worn ?? null) : undefined}
                         blocker={blocker}
-                        action={canUse ? "Click to use" : canEquip ? "Click to equip" : undefined}
+                        action={item.type === "mount" ? "Click to learn this mount" : canUse ? "Click to use" : canEquip ? "Click to equip" : undefined}
                       />
                     )}
                   </button>
                 );
               })}
             </div>
+            )}
             <div className="bag-footer">
               <i className="shard-gem" /> {shards.toLocaleString()} shards
               <span className="bag-count">
                 {inventory.length} / 40
               </span>
+            </div>
+          </div>
+        )}
+
+        {/* ── skills ───────────────────────────────────── */}
+        {showSkills && !shop && (
+          <div className="bag-window skills-window">
+            <div className="win-title">
+              Skills
+              <span className={`sk-points ${freePoints > 0 ? "has" : ""}`}>
+                {freePoints} point{freePoints === 1 ? "" : "s"}
+              </span>
+              <button className="win-close" onClick={() => setShowSkills(false)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            <div className="sk-list">
+              {(CLASSES[vitals.classId]?.skills || []).map((base, i) => {
+                const extra = progress.skillRanks[base.id] || 0;
+                const rank = skillRank(progress.skillRanks, base.id);
+                const blocker = skillUpgradeBlocker(vitals.classId, base.id, vitals.level, progress.skillRanks);
+                const locked = vitals.level < base.unlockLevel;
+                const preview = rank < MAX_SKILL_RANK ? rankUpPreview(base, extra) : [];
+                return (
+                  <div key={base.id} className={`sk-row ${locked ? "locked" : ""}`}>
+                    <span className={`sk-icon ${base.kind}`}>
+                      <SkillIcon id={base.id} size={28} />
+                      <kbd>{i + 1}</kbd>
+                    </span>
+                    <span className="sk-text">
+                      <b>{base.name}</b>
+                      <span className="sk-pips">
+                        {Array.from({ length: MAX_SKILL_RANK }, (_, p) => (
+                          <i key={p} className={p < rank && !locked ? "on" : ""} />
+                        ))}
+                        <small>{locked ? `Unlocks at level ${base.unlockLevel}` : `Rank ${rank}`}</small>
+                      </span>
+                      <span className="sk-desc">{base.description}</span>
+                      {!locked && preview.length > 0 && <span className="sk-next">Next: {preview.join(" · ")}</span>}
+                    </span>
+                    <button
+                      className="shop-buy main"
+                      disabled={!!blocker}
+                      title={blocker ?? "Spend 1 skill point"}
+                      onClick={() => worldRef.current?.send({ type: "skill_upgrade", skillId: base.id })}
+                    >
+                      {rank >= MAX_SKILL_RANK ? "Max" : "Upgrade"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="sk-foot">You earn 1 skill point per level. Each rank adds damage or effect and trims the cooldown.</div>
+          </div>
+        )}
+
+        {/* ── party finder ─────────────────────────────── */}
+        {showParty && !shop && (
+          <div className="bag-window party-window">
+            <div className="win-title">
+              Party Finder
+              <button className="win-close" onClick={() => setShowParty(false)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            {partyInvite && (
+              <div className="pf-invite">
+                <span>
+                  <b>{partyInvite}</b> invited you to a party
+                </span>
+                <button className="shop-buy main" onClick={() => worldRef.current?.acceptParty()}>
+                  Accept
+                </button>
+                <button
+                  className="shop-buy"
+                  onClick={() => {
+                    worldRef.current?.send({ type: "party_decline" });
+                    useStore.getState().setPartyInvite(null);
+                  }}
+                >
+                  Decline
+                </button>
+              </div>
+            )}
+            <div className="pf-section">
+              <div className="shop-head">
+                Your party <small>{party.length ? `${party.length} / 4` : "You are not in a party"}</small>
+              </div>
+              {party.length > 0 && (
+                <div className="pf-members">
+                  {party.map((p) => (
+                    <span key={p}>{p}</span>
+                  ))}
+                  <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "party_leave" })}>
+                    Leave
+                  </button>
+                </div>
+              )}
+              <div className="pf-form">
+                <input value={inviteName} onChange={(e) => setInviteName(e.target.value)} placeholder="Invite by name (same area)" maxLength={24} />
+                <button
+                  className="shop-buy"
+                  disabled={!inviteName.trim()}
+                  onClick={() => {
+                    worldRef.current?.send({ type: "party_invite", targetName: inviteName.trim() });
+                    setInviteName("");
+                  }}
+                >
+                  Invite
+                </button>
+              </div>
+            </div>
+            <div className="pf-section">
+              <div className="shop-head">
+                Looking for group <small>Listings last 15 minutes</small>
+              </div>
+              <div className="pf-form">
+                <select value={lfgActivity} onChange={(e) => setLfgActivity(e.target.value)}>
+                  {LFG_ACTIVITIES.map((a) => (
+                    <option key={a}>{a}</option>
+                  ))}
+                </select>
+                <input value={lfgNote} onChange={(e) => setLfgNote(e.target.value)} placeholder="Note (optional)" maxLength={80} />
+                <button className="shop-buy main" onClick={() => worldRef.current?.send({ type: "lfg_post", activity: lfgActivity, note: lfgNote })}>
+                  {myListing ? "Update" : "Post"}
+                </button>
+                {myListing && (
+                  <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "lfg_remove" })}>
+                    Remove
+                  </button>
+                )}
+              </div>
+              <div className="pf-list">
+                {lfg.length === 0 && <p className="ql-empty">Nobody is looking for a group right now. Post a listing to be the first.</p>}
+                {lfg.map((l) => {
+                  const mine = l.name === vitals.name;
+                  const here = l.mapId === mapId;
+                  return (
+                    <div key={l.characterId} className={`pf-row ${mine ? "mine" : ""}`}>
+                      <span className="pf-who">
+                        <b>{l.name}</b>
+                        <small>
+                          Lv.{l.level} {CLASSES[l.classId]?.name}
+                        </small>
+                      </span>
+                      <span className="pf-what">
+                        <b>{l.activity}</b>
+                        <small>{l.note || (MAP_LABELS[l.mapId as keyof typeof MAP_LABELS] ? `In ${MAP_LABELS[l.mapId as keyof typeof MAP_LABELS]}` : "")}</small>
+                      </span>
+                      {mine ? (
+                        <small className="pf-tag">Your listing</small>
+                      ) : here ? (
+                        <button className="shop-buy main" onClick={() => worldRef.current?.send({ type: "party_invite", targetName: l.name })}>
+                          Invite
+                        </button>
+                      ) : (
+                        <small className="pf-tag">In {MAP_LABELS[l.mapId as keyof typeof MAP_LABELS] ?? "another area"}</small>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}

@@ -25,6 +25,7 @@ export class PlayerState extends Schema {
   weapon: string = "";
   partyId: string = "";
   anim: number = 0;
+  mount: string = "";
 }
 defineTypes(PlayerState, {
   id: "string",
@@ -51,6 +52,7 @@ defineTypes(PlayerState, {
   weapon: "string",
   partyId: "string",
   anim: "number",
+  mount: "string",
 });
 
 export class MobState extends Schema {

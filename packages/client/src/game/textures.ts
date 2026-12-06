@@ -431,12 +431,49 @@ function painter(id: number, face: FaceKind): (ctx: CanvasRenderingContext2D, r:
       return (c, r) => leaves(c, r, "#2f8f45", "#5cc26a", "#1c5f2e");
     case 19:
       return (c, r) => cloth(c, r);
+    case 20: // snow
+      return (c, r) => {
+        c.fillStyle = "#f3f8ff";
+        c.fillRect(0, 0, SIZE, SIZE);
+        blotches(c, r, "#dbe8f8", 9, 12, 28, 0.55);
+        for (let i = 0; i < 40; i++) {
+          c.fillStyle = "rgba(255,255,255,0.9)";
+          c.fillRect(r() * SIZE, r() * SIZE, 2, 2);
+        }
+      };
+    case 21: // ice
+      return (c, r) => crystal(c, r, "#e2f6ff", "#86c4f0");
+    case 22: // basalt
+      return (c, r) => stone(c, r, "#3b3339", "rgba(255,120,60,0.22)");
+    case 23: // magma
+      return (c, r) => {
+        c.fillStyle = "#ff7a1e";
+        c.fillRect(0, 0, SIZE, SIZE);
+        blotches(c, r, "#ffd24a", 9, 8, 22, 0.8);
+        blotches(c, r, "#5a2416", 7, 8, 20, 0.75);
+        swirls(c, r, "#fff1a8", 6, 0.5);
+      };
+    case 24: // ember leaves
+      return (c, r) => leaves(c, r, "#d9662a", "#ffb04a", "#9a3a1c");
+    case 25: // frosted needles
+      return (c, r) => leaves(c, r, "#bfe6ee", "#f4fdff", "#86bccb");
+    case 26: // ash ground
+      return (c, r) => {
+        c.fillStyle = "#70676a";
+        c.fillRect(0, 0, SIZE, SIZE);
+        blotches(c, r, "#857b7c", 10, 10, 26, 0.5);
+        blotches(c, r, "#554c50", 8, 8, 20, 0.45);
+        for (let i = 0; i < 50; i++) {
+          c.fillStyle = r() > 0.6 ? "rgba(255,150,80,0.5)" : "rgba(40,32,36,0.5)";
+          c.fillRect(r() * SIZE, r() * SIZE, 2, 2);
+        }
+      };
     default:
       return (c, r) => stone(c, r, "#b0a8c0", "rgba(0,0,0,0.2)");
   }
 }
 
-const NO_BEVEL = new Set([5, 105, 18]);
+const NO_BEVEL = new Set([5, 105, 18, 24, 25]);
 
 export function blockTexture(id: number, face: FaceKind): THREE.CanvasTexture {
   // Faces that look identical share a texture.

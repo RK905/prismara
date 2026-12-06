@@ -16,6 +16,11 @@ import {
   PLAYER_JUMP_VELOCITY,
   PLAYER_SPEED,
   isSolidAt,
+  MOB_NAMES,
+  MOUNTS,
+  MOUNT_LEVEL,
+  normalizeProgress,
+  rankedSkill,
   skillUnlocked,
   skillsUnlockedAt,
   xpToNext,
@@ -26,8 +31,8 @@ import {
 } from "@prismara/shared";
 import { gameServerUrl } from "../net/api";
 import { useStore } from "../ui/store";
-import { animateCharacter, createCharacterMesh, createMobMesh, makeNameTag, triggerAttack, type AttackStyle } from "./characters";
-import { BORDER, buildTerrain, disposeGroup, terrainUniforms, type TerrainHandle, type Theme } from "./terrain";
+import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, makeNameTag, triggerAttack, type AttackStyle } from "./characters";
+import { BORDER, buildTerrain, disposeGroup, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
 import { spriteTexture } from "./textures";
 
 type DamageFloater = {
@@ -48,20 +53,32 @@ export interface HudInfo {
   z: number;
 }
 
-const MOB_NAMES: Record<string, string> = {
-  meadow_sprout: "Meadow Sprout",
-  prism_mite: "Prism Mite",
-  sunveil_brute: "Sunveil Brute",
-  hollow_warden: "Hollow Warden",
-};
 
 const mobName = (type: string) =>
   MOB_NAMES[type] ?? type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
-const SKY: Record<Theme, { top: string; horizon: string; bottom: string; fog: [number, number] }> = {
-  meadow: { top: "#3f8fff", horizon: "#cfeeff", bottom: "#e9f7ff", fog: [38, 95] },
-  cavern: { top: "#1a1240", horizon: "#6a4fa8", bottom: "#2a1f4a", fog: [22, 70] },
+interface Look {
+  top: string;
+  horizon: string;
+  bottom: string;
+  fog: [number, number];
+  hemi: [number, number, number];
+  sun: [number, number];
+  motes: number;
+  bloom: number;
+  clouds: boolean;
+}
+
+const SKY: Record<Biome, Look> = {
+  meadow: { top: "#3f8fff", horizon: "#cfeeff", bottom: "#e9f7ff", fog: [38, 95], hemi: [0xd8efff, 0x6f8f4a, 1.55], sun: [0xfff0d2, 2.3], motes: 0xfff3b8, bloom: 0.32, clouds: true },
+  cavern: { top: "#1a1240", horizon: "#6a4fa8", bottom: "#2a1f4a", fog: [22, 70], hemi: [0xb7a4ff, 0x2a1f4a, 1.2], sun: [0xd8c8ff, 1.4], motes: 0xb89cff, bloom: 0.55, clouds: false },
+  ember: { top: "#5a2a3a", horizon: "#ffb27a", bottom: "#ffd9b0", fog: [34, 88], hemi: [0xffd9c0, 0x5a3a34, 1.45], sun: [0xffc48a, 2.2], motes: 0xff9a4a, bloom: 0.5, clouds: false },
+  frost: { top: "#6fa8e8", horizon: "#e6f4ff", bottom: "#f6fbff", fog: [30, 82], hemi: [0xe6f3ff, 0x9fb4c8, 1.7], sun: [0xf2f8ff, 2.0], motes: 0xffffff, bloom: 0.38, clouds: true },
+  forge: { top: "#1c0c10", horizon: "#a8442a", bottom: "#2c1414", fog: [20, 66], hemi: [0xffb08a, 0x3a1a16, 1.15], sun: [0xffc8a0, 1.4], motes: 0xff8a3a, bloom: 0.62, clouds: false },
 };
+
+/** How far a rider sits above the ground. */
+const RIDE_HEIGHT = 0.5;
 
 /** Half-width of the player for wall collision. Must stay above the camera's side probes. */
 const BODY_RADIUS = 0.3;
@@ -102,6 +119,7 @@ export class World {
   dragMoved = 0;
 
   playerMeshes = new Map<string, THREE.Group>();
+  mountMeshes = new Map<string, THREE.Group>();
   mobMeshes = new Map<string, THREE.Group>();
   dropMeshes = new Map<string, THREE.Group>();
   floaters: DamageFloater[] = [];
@@ -236,7 +254,7 @@ export class World {
     return pts;
   }
 
-  private applyTheme(theme: Theme) {
+  private applyTheme(theme: Biome) {
     const s = SKY[theme];
     const u = (this.sky.material as THREE.ShaderMaterial).uniforms;
     u.top.value.set(s.top);
@@ -246,26 +264,16 @@ export class World {
     fog.color.set(s.horizon);
     fog.near = s.fog[0];
     fog.far = s.fog[1];
-    if (theme === "cavern") {
-      this.hemi.color.set(0xb7a4ff);
-      this.hemi.groundColor.set(0x2a1f4a);
-      this.hemi.intensity = 1.2;
-      this.sun.color.set(0xd8c8ff);
-      this.sun.intensity = 1.4;
-      (this.motes.material as THREE.PointsMaterial).color.set(0xb89cff);
-      this.bloom.strength = 0.55;
-    } else {
-      this.hemi.color.set(0xd8efff);
-      this.hemi.groundColor.set(0x6f8f4a);
-      this.hemi.intensity = 1.55;
-      this.sun.color.set(0xfff0d2);
-      this.sun.intensity = 2.3;
-      (this.motes.material as THREE.PointsMaterial).color.set(0xfff3b8);
-      this.bloom.strength = 0.32;
-    }
+    this.hemi.color.set(s.hemi[0]);
+    this.hemi.groundColor.set(s.hemi[1]);
+    this.hemi.intensity = s.hemi[2];
+    this.sun.color.set(s.sun[0]);
+    this.sun.intensity = s.sun[1];
+    (this.motes.material as THREE.PointsMaterial).color.set(s.motes);
+    this.bloom.strength = s.bloom;
     // clouds
     this.clouds.clear();
-    if (theme === "meadow" && this.map) {
+    if (s.clouds && this.map) {
       const tex = spriteTexture("cloud");
       for (let i = 0; i < 14; i++) {
         const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.9, fog: false, depthWrite: false }));
@@ -300,6 +308,7 @@ export class World {
       6: [240, 214, 140], 7: [140, 200, 255], 8: [216, 76, 76], 9: [204, 156, 96], 10: [150, 154, 166],
       11: [255, 130, 180], 12: [70, 180, 255], 13: [226, 196, 138], 14: [196, 110, 80], 15: [255, 210, 90],
       16: [84, 70, 110], 17: [200, 230, 255], 18: [48, 130, 70], 19: [240, 236, 230],
+      20: [238, 245, 255], 21: [160, 212, 248], 22: [70, 60, 66], 23: [255, 130, 40], 24: [220, 110, 50], 25: [190, 228, 238], 26: [118, 108, 112],
     };
     const { x: sx, y: sy, z: sz } = this.map.size;
     const img = ctx.createImageData(sx, sz);
@@ -362,7 +371,7 @@ export class World {
       };
       this.rebuildTerrain();
       this.faceOpenSpace();
-      this.applyTheme(this.terrain!.theme);
+      this.applyTheme(this.terrain!.biome);
       this.buildMinimapBase();
       useStore.getState().setMapId(msg.mapId);
       useStore.getState().showBanner(msg.mapId);
@@ -436,7 +445,11 @@ export class World {
       await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, mapId);
     });
 
+    room.onMessage("progress", (msg) => useStore.getState().setProgress(normalizeProgress(msg)));
+    room.onMessage("lfg", (msg) => useStore.getState().setLfg(msg.listings || []));
     room.onMessage("party_invite", (msg) => {
+      useStore.getState().setPartyInvite(msg.from);
+      useStore.getState().showToast(`${msg.from} invited you to a party`);
       useStore.getState().pushChat({ channel: "system", from: "Party", text: `${msg.from} invited you. Press P to accept.`, at: Date.now() });
       (this as any)._pendingParty = true;
     });
@@ -510,7 +523,8 @@ export class World {
         }
         useStore.getState().setDead(!!p.dead);
       }
-      mesh.userData.target = new THREE.Vector3(p.x, p.y, p.z);
+      mesh.userData.mountId = p.mount || "";
+      mesh.userData.target = new THREE.Vector3(p.x, p.y + (p.mount ? RIDE_HEIGHT : 0), p.z);
       mesh.userData.yaw = p.yaw;
       mesh.userData.anim = p.anim;
     });
@@ -518,6 +532,11 @@ export class World {
       if (!id.startsWith("npc_") && !seenPlayers.has(id)) {
         this.entityGroup.remove(mesh);
         this.playerMeshes.delete(id);
+        const mount = this.mountMeshes.get(id);
+        if (mount) {
+          this.entityGroup.remove(mount);
+          this.mountMeshes.delete(id);
+        }
       }
     }
 
@@ -616,14 +635,64 @@ export class World {
     this.composer.render();
   };
 
+  /** Keep the mount model under a rider in step with their `mount` state. */
+  private syncMount(id: string, rider: THREE.Group, t: number) {
+    const want = (rider.userData.mountId as string) || "";
+    let mount = this.mountMeshes.get(id);
+    if (mount && mount.userData.mountId !== want) {
+      this.entityGroup.remove(mount);
+      this.mountMeshes.delete(id);
+      mount = undefined;
+    }
+    const def = MOUNTS[want];
+    if (!def) return;
+    if (!mount) {
+      mount = createMountMesh(def.color, def.accent);
+      mount.userData.mountId = want;
+      mount.userData.last = rider.position.clone();
+      this.mountMeshes.set(id, mount);
+      this.entityGroup.add(mount);
+    }
+    const last = mount.userData.last as THREE.Vector3;
+    const speed = Math.hypot(rider.position.x - last.x, rider.position.z - last.z);
+    last.copy(rider.position);
+    mount.userData.moving = THREE.MathUtils.lerp(mount.userData.moving ?? 0, speed > 0.01 ? 1 : 0, 0.2);
+    mount.position.set(rider.position.x, rider.position.y - RIDE_HEIGHT, rider.position.z);
+    mount.rotation.y = rider.rotation.y;
+    mount.visible = rider.visible;
+    animateMount(mount, mount.userData.moving, t);
+  }
+
+  acceptParty() {
+    this.send({ type: "party_accept" });
+    (this as any)._pendingParty = false;
+    useStore.getState().setPartyInvite(null);
+  }
+
+  /** Get on the first mount the character knows, or off the one they are riding. */
+  toggleMount() {
+    const me = (this.room?.state as any)?.players?.get(this.localId);
+    if (!me || me.dead) return;
+    const store = useStore.getState();
+    if (me.mount) return this.send({ type: "mount", mountId: null });
+    const mountId = store.progress.mounts[0];
+    if (!mountId) return store.showToast("You don't have a mount yet");
+    if (me.level < MOUNT_LEVEL) return store.showToast(`Riding requires level ${MOUNT_LEVEL}`);
+    this.send({ type: "mount", mountId });
+  }
+
   private updateEntities(dt: number, t: number) {
     const k = 1 - Math.pow(0.0005, dt);
     for (const [id, mesh] of this.playerMeshes) {
+      const riding = !mesh.userData.npc && !!mesh.userData.mountId;
+      if (!mesh.userData.npc) this.syncMount(id, mesh, t);
       if (id === this.localId) {
         mesh.position.copy(this.localPos);
+        if (riding) mesh.position.y += RIDE_HEIGHT;
         mesh.rotation.y = lerpAngle(mesh.rotation.y, this.facing, 1 - Math.pow(0.0001, dt));
         const moving = Math.hypot(this.velocity.x, this.velocity.z) > 0.1;
-        animateCharacter(mesh, mesh.userData.anim >= 3 ? mesh.userData.anim : moving ? 1 : 0, t);
+        // the mount does the running; the rider sits still
+        animateCharacter(mesh, mesh.userData.anim >= 3 ? mesh.userData.anim : moving && !riding ? 1 : 0, t);
       } else if (mesh.userData.npc) {
         animateCharacter(mesh, 0, t + mesh.position.x);
         const marker = mesh.userData.marker as THREE.Object3D;
@@ -642,7 +711,8 @@ export class World {
       } else if (mesh.userData.target) {
         mesh.position.lerp(mesh.userData.target, k);
         mesh.rotation.y = lerpAngle(mesh.rotation.y, mesh.userData.yaw ?? 0, k);
-        animateCharacter(mesh, mesh.userData.anim === 2 ? 0 : (mesh.userData.anim ?? 0), t);
+        const a = mesh.userData.anim === 2 ? 0 : (mesh.userData.anim ?? 0);
+        animateCharacter(mesh, riding && a === 1 ? 0 : a, t);
       }
     }
     for (const mesh of this.mobMeshes.values()) {
@@ -719,7 +789,7 @@ export class World {
 
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    const move = new THREE.Vector3().addScaledVector(forward, iz).addScaledVector(right, ix).multiplyScalar(PLAYER_SPEED);
+    const move = new THREE.Vector3().addScaledVector(forward, iz).addScaledVector(right, ix).multiplyScalar(PLAYER_SPEED * (MOUNTS[me.mount]?.speedMul ?? 1));
 
     this.velocity.x = move.x;
     this.velocity.z = move.z;
@@ -885,8 +955,9 @@ export class World {
     const state = this.room.state as any;
     const me = state.players?.get(this.localId);
     if (!me || me.dead) return;
-    const skill = CLASSES[me.classId as ClassId].skills[slotIndex];
-    if (!skill) return;
+    const baseSkill = CLASSES[me.classId as ClassId].skills[slotIndex];
+    if (!baseSkill) return;
+    const skill = rankedSkill(baseSkill, useStore.getState().progress.skillRanks[baseSkill.id] || 0);
     const now = performance.now();
     if (!skillUnlocked(skill, me.level)) {
       if (now - this.lockedNoticeAt > 1500) {
@@ -1322,6 +1393,8 @@ export class World {
     for (const m of this.playerMeshes.values()) this.entityGroup.remove(m);
     for (const m of this.mobMeshes.values()) this.entityGroup.remove(m);
     for (const m of this.dropMeshes.values()) this.entityGroup.remove(m);
+    for (const m of this.mountMeshes.values()) this.entityGroup.remove(m);
+    this.mountMeshes.clear();
     this.portalGroup.clear();
     this.playerMeshes.clear();
     this.mobMeshes.clear();
@@ -1351,9 +1424,9 @@ export class World {
     if (e.code === "KeyG") this.tryPlaceOrBreak(false);
     if (e.code === "KeyQ") this.yaw += Math.PI / 4;
     if (e.code === "KeyP" && (this as any)._pendingParty) {
-      this.send({ type: "party_accept" });
-      (this as any)._pendingParty = false;
+      this.acceptParty();
     }
+    if (e.code === "KeyV") this.toggleMount();
     if (e.code === "KeyR" && useStore.getState().dead) {
       this.send({ type: "respawn" });
       useStore.getState().setDead(false);
@@ -1397,7 +1470,8 @@ export class World {
     const me = state?.players?.get(this.localId);
     const classId = (me?.classId || "bladewarden") as ClassId;
     const now = performance.now();
-    const cooldowns = CLASSES[classId].skills.map((s, i) => Math.max(0, 1 - (now - this.lastCast[i]) / s.cooldownMs));
+    const ranks = useStore.getState().progress.skillRanks;
+    const cooldowns = CLASSES[classId].skills.map((s, i) => Math.max(0, 1 - (now - this.lastCast[i]) / rankedSkill(s, ranks[s.id] || 0).cooldownMs));
     let target: HudInfo["target"] = null;
     if (this.targetId && now < this.targetUntil) {
       const m = state?.mobs?.get(this.targetId);

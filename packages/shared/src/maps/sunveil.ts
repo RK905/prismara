@@ -104,6 +104,28 @@ export function buildSunveil(): MapDef {
   ];
   fillBox(map, 39, 2, 74, 41, portalY + 2, 74, 17);
 
+  // North gate to Emberfall Ridge, with the road carried on up to it
+  for (let z = 6; z < 36; z++) {
+    const y = highestSolidY(map, 40, z);
+    for (const x of [39, 40, 41]) {
+      for (let yy = 1; yy <= y; yy++) if (getSafe(map, x, yy, z) === 0) setVoxel(map, x, yy, z, 2);
+      for (let yy = y + 1; yy <= y + 6; yy++) setVoxel(map, x, yy, z, 0);
+      setVoxel(map, x, y, z, 13);
+    }
+  }
+  const northY = highestSolidY(map, 40, 6) + 1;
+  fillBox(map, 38, northY, 3, 42, northY + 6, 5, 0);
+  fillBox(map, 39, northY, 3, 41, northY + 3, 3, 17);
+  map.portals.push({
+    id: "to_emberfall",
+    from: "sunveil",
+    to: "emberfall",
+    position: { x: 40.5, y: northY, z: 5 },
+    radius: 2.5,
+    spawnOnArrival: { x: 40, y: 3, z: 70 },
+    label: "Emberfall Ridge",
+  });
+
   const spawnPoints: { type: string; x: number; z: number; level: number; elite?: boolean }[] = [
     { type: "cube_slime", x: 25, z: 55, level: 1 },
     { type: "cube_slime", x: 30, z: 48, level: 1 },
@@ -123,7 +145,7 @@ export function buildSunveil(): MapDef {
   map.spawns = spawnPoints.map((s, i) => {
     // ground level, not the top of a tree that happens to stand here
     let gy = highestSolidY(map, s.x, s.z);
-    while (gy > 0 && [4, 5, 11].includes(getSafe(map, s.x, gy, s.z))) gy--;
+    while (gy > 0 && [0, 4, 5, 11].includes(getSafe(map, s.x, gy, s.z))) gy--;
     const y = gy + 1;
     const base = mobStats(s.type, s.level);
     return {

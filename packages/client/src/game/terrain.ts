@@ -15,12 +15,31 @@ const WATER = 12;
 const GRASS = 1;
 const BORDER_GRASS = 101;
 const PINE = 105;
-const EMISSIVE: Record<number, number> = { 7: 0.55, 15: 0.45, 17: 0.9, 32: 1.1 };
+const EMISSIVE: Record<number, number> = { 7: 0.55, 15: 0.45, 17: 0.9, 23: 0.95, 32: 1.1 };
 
 export type Theme = "meadow" | "cavern";
 
+/** Look of a map: which blocks ring it and how it is lit. Theme only decides the shape of the surroundings. */
+export type Biome = "meadow" | "cavern" | "ember" | "frost" | "forge";
+
+export function biomeFor(mapId: string): Biome {
+  switch (mapId) {
+    case "hollow_prism":
+      return "cavern";
+    case "cinder_vault":
+      return "forge";
+    case "emberfall":
+      return "ember";
+    case "frostmere":
+      return "frost";
+    default:
+      return "meadow";
+  }
+}
+
 export function themeFor(mapId: string): Theme {
-  return mapId === "hollow_prism" ? "cavern" : "meadow";
+  const b = biomeFor(mapId);
+  return b === "cavern" || b === "forge" ? "cavern" : "meadow";
 }
 
 export const terrainUniforms = { uTime: { value: 0 } };
@@ -85,8 +104,10 @@ export function buildVolume(map: MapDef, theme: Theme): ExtVolume {
     return Math.min(top, 3);
   };
 
-  const surface = theme === "cavern" ? 16 : BORDER_GRASS;
-  const under = theme === "cavern" ? 16 : 2;
+  const biome = biomeFor(map.id);
+  const surface = biome === "forge" ? 22 : biome === "cavern" ? 16 : biome === "ember" ? 26 : biome === "frost" ? 20 : BORDER_GRASS;
+  const under = biome === "forge" || biome === "ember" ? 22 : biome === "cavern" ? 16 : biome === "frost" ? 3 : 2;
+  const needles = biome === "ember" ? 24 : biome === "frost" ? 25 : PINE;
   const trees: [number, number, number][] = [];
 
   for (let z = -BORDER; z < map.size.z + BORDER; z++) {
@@ -116,12 +137,12 @@ export function buildVolume(map: MapDef, theme: Theme): ExtVolume {
         for (let oz = -rad; oz <= rad; oz++)
           for (let ox = -rad; ox <= rad; ox++) {
             if (rad === 2 && Math.abs(ox) === 2 && Math.abs(oz) === 2) continue;
-            set(x + ox, top + li, z + oz, PINE);
+            set(x + ox, top + li, z + oz, needles);
           }
       });
     } else {
       const tall = 3 + Math.floor(hash(x, y, z, 5) * 5);
-      for (let i = 0; i < tall; i++) set(x, y + i, z, i === tall - 1 ? 7 : 17);
+      for (let i = 0; i < tall; i++) set(x, y + i, z, biome === "forge" ? (i === tall - 1 ? 23 : 22) : i === tall - 1 ? 7 : 17);
     }
   }
 
@@ -490,6 +511,7 @@ export interface TerrainHandle {
   group: THREE.Group;
   volume: ExtVolume;
   theme: Theme;
+  biome: Biome;
 }
 
 export function buildTerrain(map: MapDef): TerrainHandle {
@@ -499,7 +521,7 @@ export function buildTerrain(map: MapDef): TerrainHandle {
   group.name = "terrain";
   group.add(meshVolume(volume, -BORDER, -BORDER, map.size.x + BORDER, map.size.z + BORDER));
   group.add(buildProps(volume, map, theme));
-  return { group, volume, theme };
+  return { group, volume, theme, biome: biomeFor(map.id) };
 }
 
 export function disposeGroup(group: THREE.Object3D) {

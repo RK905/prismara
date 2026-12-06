@@ -4,6 +4,9 @@ import { buildSolhaven } from "./solhaven.js";
 import { buildSunveil } from "./sunveil.js";
 import { buildHousingTemplate } from "./housing.js";
 import { buildHollowPrism } from "./hollow_prism.js";
+import { buildEmberfall } from "./emberfall.js";
+import { buildFrostmere } from "./frostmere.js";
+import { buildCinderVault } from "./cinder_vault.js";
 
 const cache = new Map<MapId, MapDef>();
 
@@ -22,6 +25,15 @@ export function getMap(id: MapId): MapDef {
         break;
       case "hollow_prism":
         map = buildHollowPrism();
+        break;
+      case "emberfall":
+        map = buildEmberfall();
+        break;
+      case "frostmere":
+        map = buildFrostmere();
+        break;
+      case "cinder_vault":
+        map = buildCinderVault();
         break;
       default:
         throw new Error(`Unknown map: ${id}`);
