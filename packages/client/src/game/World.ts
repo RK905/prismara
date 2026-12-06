@@ -63,6 +63,9 @@ const SKY: Record<Theme, { top: string; horizon: string; bottom: string; fog: [n
   cavern: { top: "#1a1240", horizon: "#6a4fa8", bottom: "#2a1f4a", fog: [22, 70] },
 };
 
+/** Half-width of the player for wall collision. Must stay above the camera's side probes. */
+const BODY_RADIUS = 0.3;
+
 export class World {
   renderer: THREE.WebGLRenderer;
   composer: EffectComposer;
@@ -332,14 +335,14 @@ export class World {
 
   /* ------------------------------------------------------------- network */
 
-  async connect(token: string, characterId: string, mapId: MapId = "solhaven", housingOwnerId?: string) {
+  async connect(token: string, characterId: string, mapId: MapId = "solhaven", housingOwnerId?: string, fromMapId?: MapId) {
     if (this.room) {
       this.room.leave();
       this.room = null;
     }
     this.clearEntities();
 
-    const room = await this.client.joinOrCreate("game", { token, characterId, mapId, housingOwnerId });
+    const room = await this.client.joinOrCreate("game", { token, characterId, mapId, housingOwnerId, fromMapId });
     this.room = room;
     this.localId = room.sessionId;
     useStore.getState().setMapId(mapId);
@@ -430,7 +433,7 @@ export class World {
     room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string }) => {
       const { token: t, selectedCharacterId } = useStore.getState();
       if (!t || !selectedCharacterId) return;
-      await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId);
+      await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, mapId);
     });
 
     room.onMessage("party_invite", (msg) => {
@@ -730,12 +733,23 @@ export class World {
 
     const next = this.localPos.clone().addScaledVector(this.velocity, dt);
     const feet = Math.floor(this.localPos.y);
-    if (isSolidAt(this.map, next.x, feet + 0.5, this.localPos.z) || isSolidAt(this.map, next.x, feet + 1.2, this.localPos.z)) {
-      next.x = this.localPos.x;
+    // The body has width: stop a little short of walls so the character (and the camera behind
+    // them) never ends up half inside one.
+    const R = BODY_RADIUS;
+    const map = this.map;
+    const solid = (x: number, z: number) => isSolidAt(map, x, feet + 0.5, z) || isSolidAt(map, x, feet + 1.2, z);
+    const cx = this.localPos.x;
+    const cz = this.localPos.z;
+    // already overlapping something (just arrived, or a block was placed): fall back to a point so we can walk out
+    const r = solid(cx - R, cz - R) || solid(cx + R, cz - R) || solid(cx - R, cz + R) || solid(cx + R, cz + R) ? 0 : R;
+    const ex = next.x + Math.sign(this.velocity.x) * r;
+    if (solid(ex, cz) || solid(ex, cz - r * 0.8) || solid(ex, cz + r * 0.8)) {
+      next.x = cx;
       this.velocity.x = 0;
     }
-    if (isSolidAt(this.map, this.localPos.x, feet + 0.5, next.z) || isSolidAt(this.map, this.localPos.x, feet + 1.2, next.z)) {
-      next.z = this.localPos.z;
+    const ez = next.z + Math.sign(this.velocity.z) * r;
+    if (solid(next.x, ez) || solid(next.x - r * 0.8, ez) || solid(next.x + r * 0.8, ez)) {
+      next.z = cz;
       this.velocity.z = 0;
     }
     const foot = Math.floor(next.y - 0.05);
@@ -775,10 +789,19 @@ export class World {
     const target = this.localPos.clone().add(new THREE.Vector3(0, 1.3, 0));
     const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     const v = this.terrain.volume;
-    for (let d = 0.8; d < this.distance; d += 0.25) {
-      const p = target.clone().addScaledVector(dir, d);
-      const b = v.get(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z));
-      if (b && b !== 11) return d;
+    // A single thin ray lets the view slide along a wall or past a corner with the lens half inside it,
+    // so also probe a little to each side, above and below.
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const up = new THREE.Vector3().crossVectors(dir, right);
+    const m = 0.24;
+    const probes = [new THREE.Vector3(), right.clone().multiplyScalar(m), right.clone().multiplyScalar(-m), up.clone().multiplyScalar(m), up.clone().multiplyScalar(-m)];
+    const p = new THREE.Vector3();
+    for (let d = 0.15; d < this.distance; d += 0.15) {
+      for (const o of probes) {
+        p.copy(target).addScaledVector(dir, d).add(o);
+        const b = v.get(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z));
+        if (b && b !== 11) return d;
+      }
     }
     return this.distance;
   }
@@ -816,7 +839,18 @@ export class World {
         }
         if (d >= this.distance) break;
       }
-      if (allowed < this.distance) allowed = Math.max(1.5, allowed - 0.4);
+      // Under a roof or overhang lifting makes it worse, so try looking in from lower instead.
+      if (allowed < 3) {
+        for (let drop = 0.15; this.pitch - drop >= 0.08; drop += 0.15) {
+          const d = this.cameraClearance(this.yaw, this.pitch - drop);
+          if (d > allowed + 0.5) {
+            allowed = d;
+            pitch = this.pitch - drop;
+          }
+          if (d >= this.distance) break;
+        }
+      }
+      if (allowed < this.distance) allowed = Math.max(0.12, allowed - 0.3);
     }
     this.camPitch += (pitch - this.camPitch) * (1 - Math.pow(0.002, dt));
     const dir = new THREE.Vector3(
@@ -826,6 +860,12 @@ export class World {
     );
     const k = 1 - Math.pow(allowed < this.camDistance ? 0.00001 : 0.02, dt);
     this.camDistance += (allowed - this.camDistance) * k;
+    // The pitch eases toward its target, so check the angle actually in use this frame as well.
+    const real = this.cameraClearance(this.yaw, this.camPitch);
+    if (real < this.distance) this.camDistance = Math.min(this.camDistance, Math.max(0.12, real - 0.3));
+    // Pressed this close, the character would fill the view, so hide them until there is room again.
+    const self = this.playerMeshes.get(this.localId);
+    if (self) self.visible = this.camDistance > 1.3;
     this.camera.position.copy(target).addScaledVector(dir, this.camDistance);
     if (this.shake > 0) {
       this.shake -= dt;

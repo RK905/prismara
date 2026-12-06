@@ -214,7 +214,7 @@ export class GameRoom extends Room<WorldState> {
     return { userId: payload.userId, character };
   }
 
-  async onJoin(client: Client, _options: unknown, auth?: { userId: string; character: any }) {
+  async onJoin(client: Client, options: { fromMapId?: string } | undefined, auth?: { userId: string; character: any }) {
     if (!auth?.character) throw new Error("Unauthorized join");
     const character = auth.character;
     const appearance = parseJson<Appearance>(character.appearance, {
@@ -248,10 +248,11 @@ export class GameRoom extends Room<WorldState> {
     player.name = character.name;
     player.classId = classId;
     player.level = character.level;
-    player.x = this.map.spawn.x;
-    player.z = this.map.spawn.z;
+    const arrival = this.arrivalPoint(options?.fromMapId);
+    player.x = arrival.x;
+    player.z = arrival.z;
     // stand on whatever ground is actually there, never inside it
-    let sy = Math.floor(this.map.spawn.y);
+    let sy = Math.floor(arrival.y);
     while (sy < this.map.size.y - 2 && isSolidAt(this.map, player.x, sy, player.z)) sy++;
     while (sy > 0 && !isSolidAt(this.map, player.x, sy - 0.5, player.z)) sy--;
     player.y = sy + 0.01;
@@ -546,6 +547,57 @@ export class GameRoom extends Room<WorldState> {
   }
 
   /** Height a walker at (x, z) near `fromY` stands at: steps up small ledges, drops into dips. */
+  /** Where a player joining from another map appears: just inside the gate that leads back there. */
+  private arrivalPoint(fromMapId?: string): { x: number; y: number; z: number } {
+    const spawn = this.map.spawn;
+    const gate = fromMapId ? this.map.portals.find((p) => p.to === fromMapId) : undefined;
+    if (!gate) return spawn;
+    const dx = spawn.x - gate.position.x;
+    const dz = spawn.z - gate.position.z;
+    const len = Math.hypot(dx, dz);
+    // step out of the gate toward the middle of the map, trying shorter steps if something is in the way
+    for (const step of [gate.radius + 1.5, gate.radius + 0.5, 1]) {
+      if (len <= step) continue;
+      const x = gate.position.x + (dx / len) * step;
+      const z = gate.position.z + (dz / len) * step;
+      const y = this.groundY(x, z, gate.position.y);
+      if (Math.abs(y - gate.position.y) <= 2 && !isSolidAt(this.map, x, y + 0.5, z) && !isSolidAt(this.map, x, y + 1.5, z))
+        return { x, y, z };
+    }
+    return spawn;
+  }
+
+  /** True when no solid block sits between two bodies (checked at chest height). */
+  private lineOfSight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    const d = dist(ax, ay, az, bx, by, bz);
+    const steps = Math.ceil(d / 0.3);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (isSolidAt(this.map, ax + (bx - ax) * t, ay + 0.9 + (by - ay) * t, az + (bz - az) * t)) return false;
+    }
+    return true;
+  }
+
+  /** Move a mob by (dx, dz) unless a wall is in the way; slides along it when one axis is free. */
+  private moveMob(mob: { x: number; y: number; z: number }, dx: number, dz: number) {
+    for (const [sx, sz] of [
+      [dx, dz],
+      [dx, 0],
+      [0, dz],
+    ]) {
+      if (!sx && !sz) continue;
+      const nx = mob.x + sx;
+      const nz = mob.z + sz;
+      const ny = this.groundY(nx, nz, mob.y);
+      // walls and ledges taller than one block stop it; so does a low ceiling
+      if (ny - mob.y > 1.01 || isSolidAt(this.map, nx, ny + 0.5, nz)) continue;
+      mob.x = nx;
+      mob.y = ny;
+      mob.z = nz;
+      return;
+    }
+  }
+
   private groundY(x: number, z: number, fromY: number): number {
     let y = Math.floor(fromY);
     let up = 0;
@@ -1179,9 +1231,7 @@ export class GameRoom extends Room<WorldState> {
           const dz = nearestZ - mob.z;
           const len = Math.sqrt(dx * dx + dz * dz) || 1;
           const speed = mob.isBoss ? 3.2 : 2.6;
-          mob.x += (dx / len) * speed * dt;
-          mob.z += (dz / len) * speed * dt;
-          mob.y = this.groundY(mob.x, mob.z, mob.y);
+          this.moveMob(mob, (dx / len) * speed * dt, (dz / len) * speed * dt);
         }
 
         // Boss telegraphs
@@ -1214,14 +1264,17 @@ export class GameRoom extends Room<WorldState> {
               hit = d > 3 && d < 7;
             }
             if (kind === 3) hit = dist(mob.x, mob.y, mob.z, p.x, p.y, p.z) < 12 && Math.abs(p.z - mob.z) < 1.5;
-            if (hit) this.damagePlayer(sid, mi.atk * 1.8, mobId);
+            if (hit && this.lineOfSight(mob.x, mob.y, mob.z, p.x, p.y, p.z)) this.damagePlayer(sid, mi.atk * 1.8, mobId);
           });
           mob.telegraph = 0;
           mi.telegraphSkill = 0;
         }
 
-        // Basic attack
-        if (!mob.isBoss && nearestD < 1.8 && mi.attackCd <= 0) {
+        // Basic attack, never through a wall
+        const canReach = nearestD < 2.2 && this.lineOfSight(mob.x, mob.y, mob.z, nearestX, nearestY, nearestZ);
+        if (!canReach) {
+          // out of reach or blocked: keep the swing ready
+        } else if (!mob.isBoss && nearestD < 1.8 && mi.attackCd <= 0) {
           this.damagePlayer(nearestSid, mi.atk, mobId);
           mi.attackCd = 1.4;
         } else if (mob.isBoss && nearestD < 2.2 && mi.attackCd <= 0 && !mob.telegraph) {
@@ -1236,9 +1289,7 @@ export class GameRoom extends Room<WorldState> {
           const ang = Math.random() * Math.PI * 2;
           const tx = mi.home.x + Math.cos(ang) * mi.wander * Math.random();
           const tz = mi.home.z + Math.sin(ang) * mi.wander * Math.random();
-          mob.x += (tx - mob.x) * 0.15;
-          mob.z += (tz - mob.z) * 0.15;
-          mob.y = this.groundY(mob.x, mob.z, mob.y);
+          this.moveMob(mob, (tx - mob.x) * 0.15, (tz - mob.z) * 0.15);
         }
       }
 
