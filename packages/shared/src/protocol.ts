@@ -85,4 +85,6 @@ export interface JoinOptions {
   characterId: string;
   mapId?: MapId;
   housingOwnerId?: string;
+  /** Map the player just left through a portal, so they arrive at the gate that leads back. */
+  fromMapId?: MapId;
 }
