@@ -17,11 +17,16 @@ export interface ItemDef {
   description: string;
   /** For furniture / placeable */
   placeBlockId?: number;
+  /** Only this class can equip it (weapons). */
+  classId?: "bladewarden" | "embermage" | "pathfinder";
+  /** Minimum character level to equip. */
+  level?: number;
 }
 
 export const ITEMS: Record<string, ItemDef> = {
   wooden_blade: {
     id: "wooden_blade",
+    classId: "bladewarden",
     name: "Wooden Blade",
     type: "weapon",
     slot: "weapon",
@@ -34,6 +39,7 @@ export const ITEMS: Record<string, ItemDef> = {
   },
   ember_rod: {
     id: "ember_rod",
+    classId: "embermage",
     name: "Ember Rod",
     type: "weapon",
     slot: "weapon",
@@ -46,6 +52,7 @@ export const ITEMS: Record<string, ItemDef> = {
   },
   reed_bow: {
     id: "reed_bow",
+    classId: "pathfinder",
     name: "Reed Bow",
     type: "weapon",
     slot: "weapon",
@@ -71,6 +78,8 @@ export const ITEMS: Record<string, ItemDef> = {
   },
   meadow_blade: {
     id: "meadow_blade",
+    classId: "bladewarden",
+    level: 4,
     name: "Meadow Blade",
     type: "weapon",
     slot: "weapon",
@@ -83,6 +92,8 @@ export const ITEMS: Record<string, ItemDef> = {
   },
   meadow_staff: {
     id: "meadow_staff",
+    classId: "embermage",
+    level: 4,
     name: "Meadow Staff",
     type: "weapon",
     slot: "weapon",
@@ -95,6 +106,8 @@ export const ITEMS: Record<string, ItemDef> = {
   },
   meadow_bow: {
     id: "meadow_bow",
+    classId: "pathfinder",
+    level: 4,
     name: "Meadow Bow",
     type: "weapon",
     slot: "weapon",
@@ -107,6 +120,7 @@ export const ITEMS: Record<string, ItemDef> = {
   },
   prism_mail: {
     id: "prism_mail",
+    level: 8,
     name: "Prism Mail",
     type: "armor",
     slot: "chest",
@@ -117,6 +131,201 @@ export const ITEMS: Record<string, ItemDef> = {
     value: 120,
     rarity: "rare",
     description: "Armor fused with cracked prism shards.",
+  },
+  leather_cap: {
+    id: "leather_cap",
+    name: "Leather Cap",
+    type: "armor",
+    slot: "head",
+    stackable: false,
+    maxStack: 1,
+    def: 2,
+    hp: 6,
+    value: 15,
+    rarity: "common",
+    description: "A soft cap. Better than nothing.",
+  },
+  traveler_pants: {
+    id: "traveler_pants",
+    name: "Traveler's Pants",
+    type: "armor",
+    slot: "legs",
+    stackable: false,
+    maxStack: 1,
+    def: 2,
+    hp: 6,
+    value: 15,
+    rarity: "common",
+    description: "Sturdy trousers for long roads.",
+  },
+  copper_ring: {
+    id: "copper_ring",
+    name: "Copper Ring",
+    type: "armor",
+    slot: "accessory",
+    stackable: false,
+    maxStack: 1,
+    atk: 1,
+    hp: 4,
+    value: 18,
+    rarity: "common",
+    description: "A plain ring with a faint hum.",
+  },
+  meadow_hood: {
+    id: "meadow_hood",
+    name: "Meadow Hood",
+    type: "armor",
+    slot: "head",
+    stackable: false,
+    maxStack: 1,
+    level: 4,
+    def: 4,
+    hp: 16,
+    value: 70,
+    rarity: "uncommon",
+    description: "Woven from sunveil grass.",
+  },
+  meadow_greaves: {
+    id: "meadow_greaves",
+    name: "Meadow Greaves",
+    type: "armor",
+    slot: "legs",
+    stackable: false,
+    maxStack: 1,
+    level: 4,
+    def: 4,
+    hp: 16,
+    value: 70,
+    rarity: "uncommon",
+    description: "Light leg guards stitched with petals.",
+  },
+  meadow_tunic: {
+    id: "meadow_tunic",
+    name: "Meadow Tunic",
+    type: "armor",
+    slot: "chest",
+    stackable: false,
+    maxStack: 1,
+    level: 4,
+    def: 6,
+    hp: 22,
+    value: 85,
+    rarity: "uncommon",
+    description: "A tunic that smells of cut grass.",
+  },
+  sprout_charm: {
+    id: "sprout_charm",
+    name: "Sprout Charm",
+    type: "armor",
+    slot: "accessory",
+    stackable: false,
+    maxStack: 1,
+    level: 4,
+    atk: 3,
+    hp: 12,
+    value: 80,
+    rarity: "uncommon",
+    description: "A seedling that never stops growing.",
+  },
+  prism_blade: {
+    id: "prism_blade",
+    name: "Prism Blade",
+    type: "weapon",
+    slot: "weapon",
+    stackable: false,
+    maxStack: 1,
+    classId: "bladewarden",
+    level: 8,
+    atk: 18,
+    value: 320,
+    rarity: "rare",
+    description: "A blade cut from a single shard.",
+  },
+  prism_staff: {
+    id: "prism_staff",
+    name: "Prism Staff",
+    type: "weapon",
+    slot: "weapon",
+    stackable: false,
+    maxStack: 1,
+    classId: "embermage",
+    level: 8,
+    atk: 19,
+    value: 320,
+    rarity: "rare",
+    description: "Light bends around its tip.",
+  },
+  prism_bow: {
+    id: "prism_bow",
+    name: "Prism Bow",
+    type: "weapon",
+    slot: "weapon",
+    stackable: false,
+    maxStack: 1,
+    classId: "pathfinder",
+    level: 8,
+    atk: 18,
+    value: 320,
+    rarity: "rare",
+    description: "Strung with a thread of light.",
+  },
+  prism_helm: {
+    id: "prism_helm",
+    name: "Prism Helm",
+    type: "armor",
+    slot: "head",
+    stackable: false,
+    maxStack: 1,
+    level: 8,
+    def: 7,
+    hp: 30,
+    value: 260,
+    rarity: "rare",
+    description: "Faceted crystal over padded leather.",
+  },
+  prism_greaves: {
+    id: "prism_greaves",
+    name: "Prism Greaves",
+    type: "armor",
+    slot: "legs",
+    stackable: false,
+    maxStack: 1,
+    level: 8,
+    def: 7,
+    hp: 30,
+    value: 260,
+    rarity: "rare",
+    description: "They chime softly as you walk.",
+  },
+  prism_band: {
+    id: "prism_band",
+    name: "Prism Band",
+    type: "armor",
+    slot: "accessory",
+    stackable: false,
+    maxStack: 1,
+    level: 8,
+    atk: 5,
+    def: 2,
+    hp: 15,
+    value: 280,
+    rarity: "rare",
+    description: "A ring that splits light into colour.",
+  },
+  warden_core: {
+    id: "warden_core",
+    name: "Warden's Core",
+    type: "armor",
+    slot: "accessory",
+    stackable: false,
+    maxStack: 1,
+    level: 10,
+    atk: 9,
+    def: 3,
+    hp: 60,
+    value: 900,
+    rarity: "epic",
+    description: "The Hollow Warden's heart, still warm.",
   },
   shard_core: {
     id: "shard_core",
@@ -258,14 +467,22 @@ export const MOB_DROPS: Record<string, DropTableEntry[]> = {
     { itemId: "slime_gel", chance: 0.7, min: 1, max: 2 },
     { itemId: "shard_core", chance: 0.25, min: 1, max: 1 },
     { itemId: "health_vial", chance: 0.1, min: 1, max: 1 },
+    { itemId: "leather_cap", chance: 0.07, min: 1, max: 1 },
+    { itemId: "copper_ring", chance: 0.05, min: 1, max: 1 },
   ],
   meadow_sprout: [
     { itemId: "shard_core", chance: 0.5, min: 1, max: 2 },
     { itemId: "block_pack_wood", chance: 0.2, min: 2, max: 5 },
+    { itemId: "traveler_pants", chance: 0.07, min: 1, max: 1 },
+    { itemId: "meadow_hood", chance: 0.05, min: 1, max: 1 },
+    { itemId: "sprout_charm", chance: 0.03, min: 1, max: 1 },
   ],
   prism_mite: [
     { itemId: "shard_core", chance: 0.6, min: 1, max: 3 },
     { itemId: "block_pack_crystal", chance: 0.15, min: 1, max: 3 },
+    { itemId: "meadow_greaves", chance: 0.06, min: 1, max: 1 },
+    { itemId: "meadow_tunic", chance: 0.05, min: 1, max: 1 },
+    { itemId: "prism_band", chance: 0.02, min: 1, max: 1 },
   ],
   sunveil_brute: [
     { itemId: "shard_core", chance: 0.9, min: 2, max: 4 },
@@ -273,6 +490,8 @@ export const MOB_DROPS: Record<string, DropTableEntry[]> = {
     { itemId: "meadow_staff", chance: 0.08, min: 1, max: 1 },
     { itemId: "meadow_bow", chance: 0.08, min: 1, max: 1 },
     { itemId: "prism_mail", chance: 0.05, min: 1, max: 1 },
+    { itemId: "prism_helm", chance: 0.06, min: 1, max: 1 },
+    { itemId: "prism_greaves", chance: 0.06, min: 1, max: 1 },
   ],
   hollow_warden: [
     { itemId: "boss_prism_heart", chance: 1, min: 1, max: 1 },
@@ -281,5 +500,30 @@ export const MOB_DROPS: Record<string, DropTableEntry[]> = {
     { itemId: "meadow_staff", chance: 0.25, min: 1, max: 1 },
     { itemId: "meadow_bow", chance: 0.25, min: 1, max: 1 },
     { itemId: "block_pack_crystal", chance: 1, min: 10, max: 20 },
+    { itemId: "warden_core", chance: 0.5, min: 1, max: 1 },
+    { itemId: "prism_blade", chance: 0.3, min: 1, max: 1 },
+    { itemId: "prism_staff", chance: 0.3, min: 1, max: 1 },
+    { itemId: "prism_bow", chance: 0.3, min: 1, max: 1 },
   ],
 };
+
+/** Summed stat bonuses from everything equipped. */
+export function gearTotals(equipment: Partial<Record<EquipSlot, string>>): { atk: number; def: number; hp: number } {
+  const t = { atk: 0, def: 0, hp: 0 };
+  for (const id of Object.values(equipment)) {
+    const d = id ? ITEMS[id] : undefined;
+    if (!d) continue;
+    t.atk += d.atk || 0;
+    t.def += d.def || 0;
+    t.hp += d.hp || 0;
+  }
+  return t;
+}
+
+/** Why this character can't equip the item, or null if they can. */
+export function equipBlocker(def: ItemDef | undefined, classId: string, level: number): string | null {
+  if (!def?.slot) return "Can't be equipped";
+  if (def.classId && def.classId !== classId) return "Wrong class";
+  if (def.level && level < def.level) return `Requires level ${def.level}`;
+  return null;
+}

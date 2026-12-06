@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CLASSES, ITEMS, MAP_LABELS, type ClassId } from "@prismara/shared";
+import { CLASSES, ITEMS, MAP_LABELS, equipBlocker, gearTotals, statsFor, type ClassId, type ItemDef } from "@prismara/shared";
 import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
 import { useStore } from "./store";
-import { ItemIcon, SkillIcon } from "./icons";
+import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
 const MAP_SUBTITLES: Record<string, string> = {
   solhaven: "Town of the Prism Core",
@@ -19,6 +19,51 @@ const CHANNELS = [
 ] as const;
 
 const BAG_SLOTS = 24;
+const EQUIP_SLOTS = ["weapon", "head", "chest", "legs", "accessory"] as const;
+
+function Stat({ label, base, bonus }: { label: string; base: number; bonus: number }) {
+  return (
+    <div className="stat">
+      <span>{label}</span>
+      <b>
+        {Math.round(base + bonus)}
+        {bonus > 0 && <i>+{bonus}</i>}
+      </b>
+    </div>
+  );
+}
+
+/** Item tooltip. `versus` is what's worn in that slot (null = nothing), used to show the change on equip. */
+function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: ItemDef | null; blocker?: string | null; action?: string }) {
+  const rows: [string, number, number][] = [
+    ["ATK", item.atk ?? 0, versus?.atk ?? 0],
+    ["DEF", item.def ?? 0, versus?.def ?? 0],
+    ["HP", item.hp ?? 0, versus?.hp ?? 0],
+  ];
+  return (
+    <span className="tip">
+      <strong className={`r-${item.rarity}`}>{item.name}</strong>
+      <em>
+        {item.rarity} {item.slot ?? item.type}
+      </em>
+      {rows.map(([label, v, old]) => {
+        if (!v && !(versus !== undefined && old)) return null;
+        const d = v - old;
+        return (
+          <span key={label} className="tip-stat">
+            {label} +{v}
+            {versus !== undefined && d !== 0 && <b className={d > 0 ? "up" : "down"}>{d > 0 ? `▲ ${d}` : `▼ ${-d}`}</b>}
+          </span>
+        );
+      })}
+      {item.heal ? <span>Restores {item.heal} HP</span> : null}
+      {item.classId && <span className={blocker === "Wrong class" ? "req bad" : "req"}>{CLASSES[item.classId].name} only</span>}
+      {item.level && <span className={blocker?.startsWith("Requires") ? "req bad" : "req"}>Requires level {item.level}</span>}
+      {item.description}
+      {action && <i>{action}</i>}
+    </span>
+  );
+}
 
 export function GameView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -36,6 +81,7 @@ export function GameView() {
   const dead = useStore((s) => s.dead);
   const banner = useStore((s) => s.banner);
   const toast = useStore((s) => s.toast);
+  const loot = useStore((s) => s.loot);
   const look = useStore((s) => s.characters.find((c) => c.id === s.selectedCharacterId)?.appearance);
   const [vitals, setVitals] = useState({
     hp: 100,
@@ -141,6 +187,7 @@ export function GameView() {
 
   const bannerVisible = banner && Date.now() - banner.at < 3600;
   const toastVisible = toast && Date.now() - toast.at < 2600;
+  const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotals(equipment) };
 
   return (
     <div className={`game-root ${dead ? "is-dead" : ""}`}>
@@ -327,7 +374,7 @@ export function GameView() {
         </div>
 
         {/* ── key legend ───────────────────────────────── */}
-        {showKeys && (
+        {showKeys && !showInv && (
           <div className="key-legend">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
             <div><kbd>Space</kbd> Jump</div>
@@ -344,25 +391,66 @@ export function GameView() {
           </div>
         )}
 
-        {/* ── bag ──────────────────────────────────────── */}
+        {/* ── loot feed ────────────────────────────────── */}
+        <div className="loot-feed">
+          {loot
+            .filter((l) => Date.now() - l.at < 4000)
+            .map((l) => (
+              <div key={l.id} className={`loot-line r-${l.rarity}`}>
+                <span>Obtained</span> <b>{l.name}</b>
+                {l.qty > 1 && <i>×{l.qty}</i>}
+              </div>
+            ))}
+        </div>
+
+        {/* ── character & bag ──────────────────────────── */}
         {showInv && (
           <div className="bag-window">
             <div className="win-title">
-              Inventory
+              Character
               <button className="win-close" onClick={() => setShowInv(false)} aria-label="Close">
                 ×
               </button>
             </div>
-            <div className="equip-row">
-              {(["weapon", "head", "chest", "legs", "accessory"] as const).map((slot) => {
-                const id = equipment[slot];
-                const item = id ? ITEMS[id] : undefined;
-                return (
-                  <div key={slot} className={`equip-slot ${item ? `r-${item.rarity}` : ""}`} title={item?.name || slot}>
-                    {item ? <ItemIcon type={item.type} size={26} /> : <span className="slot-name">{slot}</span>}
-                  </div>
-                );
-              })}
+            <div className="sheet">
+              <div className="equip-col">
+                {EQUIP_SLOTS.map((slot) => {
+                  const id = equipment[slot];
+                  const item = id ? ITEMS[id] : undefined;
+                  return (
+                    <button
+                      key={slot}
+                      className={`equip-slot ${item ? `filled r-${item.rarity}` : ""}`}
+                      disabled={!item}
+                      onClick={() => worldRef.current?.send({ type: "unequip", equipSlot: slot })}
+                    >
+                      <span className="equip-icon">
+                        {item ? <ItemIcon item={item} size={26} /> : <SlotIcon slot={slot} classId={vitals.classId} size={22} />}
+                      </span>
+                      <span className="equip-text">
+                        <small>{slot}</small>
+                        <b>{item?.name ?? "Empty"}</b>
+                      </span>
+                      {item && <ItemTip item={item} action="Click to unequip" />}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="stat-col">
+                <div className="stat-head">
+                  <b>{vitals.name}</b>
+                  <small>
+                    Lv.{vitals.level} {CLASSES[vitals.classId].name}
+                  </small>
+                </div>
+                <Stat label="Attack" base={sheet.base.atk} bonus={sheet.gear.atk} />
+                <Stat label="Defense" base={sheet.base.def} bonus={sheet.gear.def} />
+                <Stat label="Max HP" base={sheet.base.maxHp} bonus={sheet.gear.hp} />
+                <div className="stat">
+                  <span>Crit</span>
+                  <b>{Math.round(sheet.base.critChance * 100)}%</b>
+                </div>
+              </div>
             </div>
             <div className="bag-grid">
               {Array.from({ length: Math.max(BAG_SLOTS, inventory.length) }, (_, i) => {
@@ -370,35 +458,37 @@ export function GameView() {
                 const item = slot ? ITEMS[slot.itemId] : undefined;
                 if (!slot) return <div key={i} className="bag-slot empty" />;
                 const canUse = item?.type === "consumable";
-                const canEquip = !!item?.slot;
+                const blocker = item?.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
+                const canEquip = !!item?.slot && !blocker;
+                const worn = item?.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
                 return (
                   <button
                     key={`${slot.itemId}-${i}`}
-                    className={`bag-slot r-${item?.rarity ?? "common"}`}
+                    className={`bag-slot r-${item?.rarity ?? "common"} ${blocker ? "locked" : ""}`}
                     onClick={() => {
                       if (canUse) worldRef.current?.send({ type: "use_item", slot: i });
-                      else if (canEquip) worldRef.current?.send({ type: "equip", slot: i });
+                      else if (item?.slot) worldRef.current?.send({ type: "equip", slot: i });
                     }}
                   >
-                    <ItemIcon type={item?.type} size={30} />
+                    <ItemIcon item={item} size={30} />
                     {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
-                    <span className="tip">
-                      <strong className={`r-${item?.rarity}`}>{item?.name || slot.itemId}</strong>
-                      <em>
-                        {item?.rarity} {item?.type}
-                      </em>
-                      {item?.atk ? <span>ATK +{item.atk}</span> : null}
-                      {item?.def ? <span>DEF +{item.def}</span> : null}
-                      {item?.heal ? <span>Restores {item.heal} HP</span> : null}
-                      {item?.description}
-                      {(canUse || canEquip) && <i>Click to {canUse ? "use" : "equip"}</i>}
-                    </span>
+                    {item && (
+                      <ItemTip
+                        item={item}
+                        versus={item.slot ? (worn ?? null) : undefined}
+                        blocker={blocker}
+                        action={canUse ? "Click to use" : canEquip ? "Click to equip" : undefined}
+                      />
+                    )}
                   </button>
                 );
               })}
             </div>
             <div className="bag-footer">
               <i className="shard-gem" /> {shards.toLocaleString()} shards
+              <span className="bag-count">
+                {inventory.length} / 40
+              </span>
             </div>
           </div>
         )}

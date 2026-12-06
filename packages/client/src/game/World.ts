@@ -7,6 +7,7 @@ import { Client, Room } from "colyseus.js";
 import {
   CLASSES,
   GRAVITY,
+  ITEMS,
   MAX_EP,
   MAX_SP,
   PLAYER_JUMP_VELOCITY,
@@ -360,6 +361,11 @@ export class World {
     });
 
     room.onMessage("inventory", (msg) => useStore.getState().setInventory(msg.inventory, msg.equipment, msg.shards));
+    room.onMessage("notice", (msg: { text: string }) => useStore.getState().showToast(msg.text));
+    room.onMessage("loot", (msg: { itemId: string; qty: number }) => {
+      const def = ITEMS[msg.itemId];
+      useStore.getState().pushLoot({ name: def?.name ?? msg.itemId, qty: msg.qty, rarity: def?.rarity ?? "common" });
+    });
     room.onMessage("chat", (msg) => useStore.getState().pushChat(msg));
     room.onMessage("npc_dialogue", (msg) => useStore.getState().setDialogue({ name: msg.name, lines: msg.lines }));
 
@@ -450,8 +456,15 @@ export class World {
     state.players?.forEach((p: any, id: string) => {
       seenPlayers.add(id);
       let mesh = this.playerMeshes.get(id);
+      // a different weapon means a different model in the hand: rebuild
+      if (mesh && mesh.userData.weaponId !== (p.weapon ?? "")) {
+        this.entityGroup.remove(mesh);
+        this.playerMeshes.delete(id);
+        mesh = undefined;
+      }
       if (!mesh) {
         mesh = createCharacterMesh({
+          weapon: p.weapon ?? "",
           classId: p.classId as ClassId,
           skin: p.skin,
           hair: p.hair,
@@ -461,6 +474,7 @@ export class World {
           name: p.name,
           tagStyle: id === this.localId ? "self" : "player",
         });
+        mesh.userData.weaponId = p.weapon ?? "";
         this.playerMeshes.set(id, mesh);
         this.entityGroup.add(mesh);
         mesh.position.set(p.x, p.y, p.z);

@@ -33,6 +33,7 @@ import {
   type ClassId,
   getVoxel,
   isSolidAt,
+  equipBlocker,
 } from "@prismara/shared";
 import { prisma } from "../db.js";
 import { verifyToken } from "../auth/routes.js";
@@ -54,6 +55,7 @@ interface InternalPlayer {
   equipment: Equipment;
   atkBonus: number;
   defBonus: number;
+  bagFullAt?: number;
   skillCd: Map<string, number>;
   lastEpUse: number;
   guardUntil: number;
@@ -653,8 +655,17 @@ export class GameRoom extends Room<WorldState> {
     const drop = this.state.drops.get(dropId);
     if (!drop) return;
     if (dist(player.x, player.y, player.z, drop.x, drop.y, drop.z) > 3) return;
-    this.addItem(internal, drop.itemId, drop.qty);
+    // leave it on the ground rather than destroying it when there's no room
+    if (!this.addItem(internal, drop.itemId, drop.qty)) {
+      const now = Date.now();
+      if (now - (internal.bagFullAt ?? 0) > 4000) {
+        internal.bagFullAt = now;
+        client.send("notice", { text: "Your bag is full" });
+      }
+      return;
+    }
     this.state.drops.delete(dropId);
+    client.send("loot", { itemId: drop.itemId, qty: drop.qty });
     client.send("inventory", {
       inventory: internal.inventory,
       equipment: internal.equipment,
@@ -662,18 +673,20 @@ export class GameRoom extends Room<WorldState> {
     });
   }
 
-  private addItem(internal: InternalPlayer, itemId: string, qty: number) {
+  /** Returns false when the bag had no room. */
+  private addItem(internal: InternalPlayer, itemId: string, qty: number): boolean {
     const def = ITEMS[itemId];
-    if (!def) return;
+    if (!def) return false;
     if (def.stackable) {
       const existing = internal.inventory.find((s) => s.itemId === itemId);
       if (existing) {
         existing.qty = Math.min(def.maxStack, existing.qty + qty);
-        return;
+        return true;
       }
     }
-    if (internal.inventory.length >= 40) return;
+    if (internal.inventory.length >= 40) return false;
     internal.inventory.push({ itemId, qty });
+    return true;
   }
 
   private handleUseItem(
@@ -706,6 +719,11 @@ export class GameRoom extends Room<WorldState> {
     if (!item) return;
     const def = ITEMS[item.itemId];
     if (!def?.slot) return;
+    const blocker = equipBlocker(def, player.classId, player.level);
+    if (blocker) {
+      client.send("notice", { text: `${def.name}: ${blocker}` });
+      return;
+    }
     const prev = internal.equipment[def.slot];
     internal.equipment[def.slot] = item.itemId;
     internal.inventory.splice(slot, 1);
@@ -727,6 +745,10 @@ export class GameRoom extends Room<WorldState> {
   ) {
     const itemId = internal.equipment[equipSlot];
     if (!itemId) return;
+    if (internal.inventory.length >= 40) {
+      client.send("notice", { text: "Your bag is full" });
+      return;
+    }
     this.addItem(internal, itemId, 1);
     delete internal.equipment[equipSlot];
     this.recalcEquipment(player, internal);

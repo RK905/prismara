@@ -31,6 +31,8 @@ interface AppState {
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
   toast: { text: string; at: number } | null;
+  loot: { id: number; name: string; qty: number; rarity: string; at: number }[];
+  pushLoot: (l: { name: string; qty: number; rarity: string }) => void;
   showBanner: (mapId: MapId) => void;
   showToast: (text: string) => void;
   setAuth: (token: string, email: string) => void;
@@ -62,6 +64,8 @@ export const useStore = create<AppState>((set) => ({
   dead: false,
   banner: null,
   toast: null,
+  loot: [],
+  pushLoot: (l) => set((s) => ({ loot: [...s.loot.slice(-5), { ...l, id: (s.loot.at(-1)?.id ?? 0) + 1, at: Date.now() }] })),
   showBanner: (mapId) => set({ banner: { mapId, at: Date.now() } }),
   showToast: (text) => set({ toast: { text, at: Date.now() } }),
   setAuth: (token, email) => {
