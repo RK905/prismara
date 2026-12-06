@@ -36,6 +36,7 @@ import {
   equipBlocker,
   QUESTS,
   SHOPS,
+  skillUnlocked,
   bagRoomFor,
   buyPrice,
   sellPrice,
@@ -476,7 +477,7 @@ export class GameRoom extends Room<WorldState> {
     msg: Extract<ClientMessage, { type: "skill" }>
   ) {
     const skill = getSkill(player.classId as ClassId, msg.skillId);
-    if (!skill) return;
+    if (!skill || !skillUnlocked(skill, player.level)) return;
     const now = Date.now();
     const last = internal.skillCd.get(skill.id) || 0;
     if (!canAffordSkill(skill, player.sp, player.ep, now, last)) return;

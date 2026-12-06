@@ -36,6 +36,9 @@ interface AppState {
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
   toast: { text: string; at: number } | null;
+  /** Skills just gained from a level up, shown as a short announcement. */
+  unlocked: { skillIds: string[]; at: number } | null;
+  showUnlocked: (skillIds: string[]) => void;
   loot: { id: number; name: string; qty: number; rarity: string; at: number }[];
   pushLoot: (l: { name: string; qty: number; rarity: string }) => void;
   showBanner: (mapId: MapId) => void;
@@ -73,6 +76,8 @@ export const useStore = create<AppState>((set) => ({
   dead: false,
   banner: null,
   toast: null,
+  unlocked: null,
+  showUnlocked: (skillIds) => set({ unlocked: { skillIds, at: Date.now() } }),
   loot: [],
   pushLoot: (l) => set((s) => ({ loot: [...s.loot.slice(-5), { ...l, id: (s.loot.at(-1)?.id ?? 0) + 1, at: Date.now() }] })),
   showBanner: (mapId) => set({ banner: { mapId, at: Date.now() } }),

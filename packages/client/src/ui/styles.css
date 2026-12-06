@@ -1245,3 +1245,53 @@ kbd {
 .shop-buy:hover:not(:disabled) { filter: brightness(1.12); }
 .shop-buy:disabled { opacity: 0.35; cursor: not-allowed; }
 @media (max-width: 720px) { .shop-cols { grid-template-columns: 1fr; } .shop-list { max-height: 220px; } }
+
+/* ── skill unlocks ────────────────────────────────── */
+.hotkey.locked { background: linear-gradient(160deg, #4a4a66, #2c2b45 60%, #1f1e33); }
+.hotkey.locked .hk-icon { filter: grayscale(1) brightness(0.45); opacity: 0.55; }
+.hk-lock {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1px;
+  font: 800 0.66rem var(--display);
+  color: #e6e2ff;
+  text-shadow: 0 1px 0 var(--ink);
+}
+.unlock-card {
+  position: absolute;
+  top: 17%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 8px;
+  min-width: 320px;
+  padding: 12px 16px 14px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--glass-2), var(--glass));
+  box-shadow: 0 0 0 2px var(--trim), 0 0 0 4.5px var(--ink), 0 18px 40px rgba(10, 6, 40, 0.45);
+  animation: unlock-card 5s ease-in-out forwards;
+  pointer-events: none;
+}
+.unlock-card small { font: 800 0.72rem var(--display); color: var(--trim); text-transform: uppercase; letter-spacing: 0.08em; text-align: center; }
+.unlock-skill { display: flex; align-items: center; gap: 12px; }
+.unlock-icon {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: linear-gradient(160deg, #6a7cff, #3b3fae 60%, #2a2780);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.25), 0 0 18px rgba(255, 215, 122, 0.55);
+}
+.unlock-skill > span:nth-child(2) { flex: 1; display: grid; }
+.unlock-skill b { font: 800 1.05rem var(--display); color: #fff; }
+.unlock-skill i { font-style: normal; font-size: 0.78rem; font-weight: 700; color: var(--muted); }
+@keyframes unlock-card {
+  0% { opacity: 0; translate: 0 14px; }
+  8%, 88% { opacity: 1; translate: 0 0; }
+  100% { opacity: 0; translate: 0 -8px; }
+}

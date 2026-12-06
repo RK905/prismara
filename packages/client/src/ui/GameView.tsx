@@ -14,6 +14,7 @@ import {
   questBlocker,
   questProgress,
   questReady,
+  skillUnlocked,
   sellPrice,
   statsFor,
   turnInNpc,
@@ -238,6 +239,8 @@ export function GameView() {
 
   const bannerVisible = banner && Date.now() - banner.at < 3600;
   const toastVisible = toast && Date.now() - toast.at < 2600;
+  const unlocked = useStore((s) => s.unlocked);
+  const unlockedVisible = unlocked && Date.now() - unlocked.at < 5000;
   const dlgQuest = dialogue?.quest ? QUESTS[dialogue.quest.id] : undefined;
   const active = Object.values(QUESTS).filter((q) => quests[q.id]?.status === "active");
   const doneCount = Object.values(quests).filter((e) => e.status === "done").length;
@@ -347,11 +350,12 @@ export function GameView() {
               {skills.map((s, i) => {
                 const cd = hud.cooldowns[i] ?? 0;
                 const remaining = (cd * s.cooldownMs) / 1000;
-                const lacking = s.spCost > vitals.sp || s.epCost > vitals.ep;
+                const locked = !skillUnlocked(s, vitals.level);
+                const lacking = !locked && (s.spCost > vitals.sp || s.epCost > vitals.ep);
                 return (
                   <button
                     key={s.id}
-                    className={`hotkey ${s.kind} ${lacking ? "lacking" : ""} ${cd > 0 ? "cooling" : ""}`}
+                    className={`hotkey ${s.kind} ${lacking ? "lacking" : ""} ${cd > 0 ? "cooling" : ""} ${locked ? "locked" : ""}`}
                     onClick={() => worldRef.current?.castSkill(i)}
                   >
                     <span className="hk-icon">
@@ -363,7 +367,16 @@ export function GameView() {
                       </span>
                     )}
                     <kbd>{i + 1}</kbd>
-                    {(s.spCost > 0 || s.epCost > 0) && (
+                    {locked && (
+                      <span className="hk-lock">
+                        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                          <path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                          <rect x="3" y="7" width="10" height="7.5" rx="2" fill="currentColor" />
+                        </svg>
+                        Lv {s.unlockLevel}
+                      </span>
+                    )}
+                    {!locked && (s.spCost > 0 || s.epCost > 0) && (
                       <span className="hk-cost">{s.spCost > 0 ? s.spCost : s.epCost}</span>
                     )}
                     <span className="tip">
@@ -374,6 +387,7 @@ export function GameView() {
                         {(s.cooldownMs / 1000).toFixed(1)}s cooldown
                       </em>
                       {s.description}
+                      {locked && <span className="req bad">Unlocks at level {s.unlockLevel}</span>}
                     </span>
                   </button>
                 );
@@ -782,6 +796,28 @@ export function GameView() {
           <div className="map-banner" key={banner!.at}>
             <small>{MAP_SUBTITLES[banner!.mapId] ?? ""}</small>
             <h1>{MAP_LABELS[banner!.mapId] || banner!.mapId}</h1>
+          </div>
+        )}
+
+        {unlockedVisible && (
+          <div className="unlock-card" key={unlocked!.at}>
+            <small>New skill unlocked</small>
+            {unlocked!.skillIds.map((id) => {
+              const i = skills.findIndex((s) => s.id === id);
+              if (i < 0) return null;
+              return (
+                <div key={id} className="unlock-skill">
+                  <span className="unlock-icon">
+                    <SkillIcon id={id} size={34} />
+                  </span>
+                  <span>
+                    <b>{skills[i].name}</b>
+                    <i>{skills[i].description}</i>
+                  </span>
+                  <kbd>{i + 1}</kbd>
+                </div>
+              );
+            })}
           </div>
         )}
 

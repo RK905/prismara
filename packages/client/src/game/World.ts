@@ -16,6 +16,8 @@ import {
   PLAYER_JUMP_VELOCITY,
   PLAYER_SPEED,
   isSolidAt,
+  skillUnlocked,
+  skillsUnlockedAt,
   xpToNext,
   type ClassId,
   type ClientMessage,
@@ -443,6 +445,13 @@ export class World {
       if (msg.sessionId === this.localId) {
         useStore.getState().pushChat({ channel: "system", from: "System", text: `Level up! You are now level ${msg.level}.`, at: Date.now() });
         useStore.getState().showToast(`Level ${msg.level}!`);
+        const me = (room.state as any).players?.get(this.localId);
+        const gained = me ? skillsUnlockedAt(me.classId as ClassId, msg.level) : [];
+        if (gained.length) {
+          useStore.getState().showUnlocked(gained.map((g) => g.id));
+          for (const g of gained)
+            useStore.getState().pushChat({ channel: "system", from: "System", text: `New skill unlocked: ${g.name}.`, at: Date.now() });
+        }
         this.spawnSkillFx("levelup", this.localPos.x, this.localPos.y + 1, this.localPos.z);
       }
     });
@@ -829,6 +838,8 @@ export class World {
 
   /* --------------------------------------------------------------- actions */
 
+  private lockedNoticeAt = -9999;
+
   castSkill(slotIndex: number) {
     if (!this.room) return;
     const state = this.room.state as any;
@@ -837,6 +848,13 @@ export class World {
     const skill = CLASSES[me.classId as ClassId].skills[slotIndex];
     if (!skill) return;
     const now = performance.now();
+    if (!skillUnlocked(skill, me.level)) {
+      if (now - this.lockedNoticeAt > 1500) {
+        this.lockedNoticeAt = now;
+        useStore.getState().showToast(`${skill.name} unlocks at level ${skill.unlockLevel}`);
+      }
+      return;
+    }
     if (now - this.lastCast[slotIndex] < skill.cooldownMs) return;
 
     let targetId: string | undefined;
