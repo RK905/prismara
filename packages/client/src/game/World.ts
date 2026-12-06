@@ -7,11 +7,17 @@ import { Client, Room } from "colyseus.js";
 import {
   CLASSES,
   GRAVITY,
+  ITEMS,
+  QUESTS,
+  npcQuest,
+  type QuestState,
   MAX_EP,
   MAX_SP,
   PLAYER_JUMP_VELOCITY,
   PLAYER_SPEED,
   isSolidAt,
+  skillUnlocked,
+  skillsUnlockedAt,
   xpToNext,
   type ClassId,
   type ClientMessage,
@@ -360,8 +366,22 @@ export class World {
     });
 
     room.onMessage("inventory", (msg) => useStore.getState().setInventory(msg.inventory, msg.equipment, msg.shards));
+    room.onMessage("notice", (msg: { text: string }) => useStore.getState().showToast(msg.text));
+    room.onMessage("loot", (msg: { itemId: string; qty: number }) => {
+      const def = ITEMS[msg.itemId];
+      useStore.getState().pushLoot({ name: def?.name ?? msg.itemId, qty: msg.qty, rarity: def?.rarity ?? "common" });
+    });
     room.onMessage("chat", (msg) => useStore.getState().pushChat(msg));
-    room.onMessage("npc_dialogue", (msg) => useStore.getState().setDialogue({ name: msg.name, lines: msg.lines }));
+    room.onMessage("npc_dialogue", (msg) => useStore.getState().setDialogue({ name: msg.name, lines: msg.lines, quest: msg.quest, shop: msg.shop }));
+    room.onMessage("quests", (msg: { state: QuestState; accepted?: string; completed?: string }) => {
+      const store = useStore.getState();
+      store.setQuests(msg.state);
+      if (msg.accepted) store.showToast(`Quest accepted: ${QUESTS[msg.accepted]?.name ?? ""}`);
+      if (msg.completed) {
+        store.showToast(`Quest complete: ${QUESTS[msg.completed]?.name ?? ""}`);
+        this.spawnSkillFx("levelup", this.localPos.x, this.localPos.y + 1, this.localPos.z);
+      }
+    });
 
     room.onMessage(
       "combat",
@@ -425,6 +445,13 @@ export class World {
       if (msg.sessionId === this.localId) {
         useStore.getState().pushChat({ channel: "system", from: "System", text: `Level up! You are now level ${msg.level}.`, at: Date.now() });
         useStore.getState().showToast(`Level ${msg.level}!`);
+        const me = (room.state as any).players?.get(this.localId);
+        const gained = me ? skillsUnlockedAt(me.classId as ClassId, msg.level) : [];
+        if (gained.length) {
+          useStore.getState().showUnlocked(gained.map((g) => g.id));
+          for (const g of gained)
+            useStore.getState().pushChat({ channel: "system", from: "System", text: `New skill unlocked: ${g.name}.`, at: Date.now() });
+        }
         this.spawnSkillFx("levelup", this.localPos.x, this.localPos.y + 1, this.localPos.z);
       }
     });
@@ -450,8 +477,15 @@ export class World {
     state.players?.forEach((p: any, id: string) => {
       seenPlayers.add(id);
       let mesh = this.playerMeshes.get(id);
+      // a different weapon means a different model in the hand: rebuild
+      if (mesh && mesh.userData.weaponId !== (p.weapon ?? "")) {
+        this.entityGroup.remove(mesh);
+        this.playerMeshes.delete(id);
+        mesh = undefined;
+      }
       if (!mesh) {
         mesh = createCharacterMesh({
+          weapon: p.weapon ?? "",
           classId: p.classId as ClassId,
           skin: p.skin,
           hair: p.hair,
@@ -461,6 +495,7 @@ export class World {
           name: p.name,
           tagStyle: id === this.localId ? "self" : "player",
         });
+        mesh.userData.weaponId = p.weapon ?? "";
         this.playerMeshes.set(id, mesh);
         this.entityGroup.add(mesh);
         mesh.position.set(p.x, p.y, p.z);
@@ -539,6 +574,7 @@ export class World {
           });
           mesh.position.set(n.x, n.y, n.z);
           mesh.userData.npc = true;
+          mesh.userData.npcId = n.id;
           const quest = makeQuestMarker();
           quest.position.y = 2.5;
           mesh.add(quest);
@@ -588,8 +624,12 @@ export class World {
       } else if (mesh.userData.npc) {
         animateCharacter(mesh, 0, t + mesh.position.x);
         const marker = mesh.userData.marker as THREE.Object3D;
-        marker.position.y = 2.5 + Math.sin(t * 2.4) * 0.08;
-        marker.rotation.y = t * 1.5;
+        marker.position.y = 2.45 + Math.sin(t * 2.4) * 0.08;
+        // "!" = has a quest for you, "?" = ready to hand in (grey while still in progress)
+        const store = useStore.getState();
+        const status = npcQuest(mesh.userData.npcId, store.quests, this.getLocalVitals().level, store.inventory).status;
+        for (const c of marker.children) c.visible = c.name === status;
+        marker.visible = !!status;
         // face the player when nearby
         const d = mesh.position.distanceTo(this.localPos);
         if (d < 6) {
@@ -798,6 +838,8 @@ export class World {
 
   /* --------------------------------------------------------------- actions */
 
+  private lockedNoticeAt = -9999;
+
   castSkill(slotIndex: number) {
     if (!this.room) return;
     const state = this.room.state as any;
@@ -806,6 +848,13 @@ export class World {
     const skill = CLASSES[me.classId as ClassId].skills[slotIndex];
     if (!skill) return;
     const now = performance.now();
+    if (!skillUnlocked(skill, me.level)) {
+      if (now - this.lockedNoticeAt > 1500) {
+        this.lockedNoticeAt = now;
+        useStore.getState().showToast(`${skill.name} unlocks at level ${skill.unlockLevel}`);
+      }
+      return;
+    }
     if (now - this.lastCast[slotIndex] < skill.cooldownMs) return;
 
     let targetId: string | undefined;
@@ -1419,11 +1468,28 @@ function makePortal(label: string, radius: number) {
 
 function makeQuestMarker() {
   const g = new THREE.Group();
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffd23f, emissive: 0xffa000, emissiveIntensity: 0.6 });
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.1), mat);
-  bar.position.y = 0.12;
-  const dot = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), mat);
-  dot.position.y = -0.14;
-  g.add(bar, dot);
+  const glyph = (name: string, text: string, fill: string) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const ctx = c.getContext("2d")!;
+    ctx.font = '900 112px "M PLUS Rounded 1c", Nunito, sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 18;
+    ctx.strokeStyle = "#24183a";
+    ctx.strokeText(text, 64, 70);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, 64, 70);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    s.scale.setScalar(0.75);
+    s.name = name;
+    g.add(s);
+  };
+  glyph("offer", "!", "#ffd23f");
+  glyph("turnin", "?", "#ffd23f");
+  glyph("waiting", "?", "#b9bdd0");
   return g;
 }

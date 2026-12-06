@@ -22,6 +22,8 @@ export interface SkillDef {
   healMul?: number;
   /** Block damage reduction 0-1 */
   blockReduction?: number;
+  /** Character level at which the skill becomes usable. */
+  unlockLevel: number;
 }
 
 export interface ClassDef {
@@ -53,6 +55,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     skills: [
       {
         id: "bw_slash",
+        unlockLevel: 1,
         name: "Core Slash",
         kind: "active",
         spCost: 0,
@@ -67,6 +70,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "bw_cleave",
+        unlockLevel: 2,
         name: "Prism Cleave",
         kind: "active",
         spCost: 25,
@@ -80,6 +84,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "bw_guard",
+        unlockLevel: 4,
         name: "Aegis Guard",
         kind: "active",
         spCost: 20,
@@ -94,6 +99,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "bw_smash",
+        unlockLevel: 6,
         name: "Shatter Smash",
         kind: "active",
         spCost: 40,
@@ -107,6 +113,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "bw_dash",
+        unlockLevel: 1,
         name: "Ward Dash",
         kind: "action",
         spCost: 0,
@@ -135,6 +142,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     skills: [
       {
         id: "em_bolt",
+        unlockLevel: 1,
         name: "Ember Bolt",
         kind: "active",
         spCost: 0,
@@ -149,6 +157,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "em_nova",
+        unlockLevel: 2,
         name: "Solar Nova",
         kind: "active",
         spCost: 30,
@@ -162,6 +171,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "em_beam",
+        unlockLevel: 6,
         name: "Prism Beam",
         kind: "active",
         spCost: 35,
@@ -175,6 +185,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "em_ward",
+        unlockLevel: 4,
         name: "Flame Ward",
         kind: "active",
         spCost: 25,
@@ -189,6 +200,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "em_blink",
+        unlockLevel: 1,
         name: "Ash Blink",
         kind: "action",
         spCost: 0,
@@ -217,6 +229,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     skills: [
       {
         id: "pf_shot",
+        unlockLevel: 1,
         name: "Quick Shot",
         kind: "active",
         spCost: 0,
@@ -231,6 +244,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "pf_volley",
+        unlockLevel: 2,
         name: "Rain Volley",
         kind: "active",
         spCost: 28,
@@ -244,6 +258,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "pf_pierce",
+        unlockLevel: 6,
         name: "Piercing Mark",
         kind: "active",
         spCost: 32,
@@ -257,6 +272,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "pf_trap",
+        unlockLevel: 4,
         name: "Snare Trap",
         kind: "active",
         spCost: 22,
@@ -270,6 +286,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       },
       {
         id: "pf_roll",
+        unlockLevel: 1,
         name: "Trail Roll",
         kind: "action",
         spCost: 0,
@@ -292,4 +309,11 @@ export function getClass(id: ClassId): ClassDef {
 
 export function getSkill(classId: ClassId, skillId: string): SkillDef | undefined {
   return CLASSES[classId].skills.find((s) => s.id === skillId);
+}
+
+export const skillUnlocked = (skill: SkillDef, level: number) => level >= skill.unlockLevel;
+
+/** Skills a character gains on reaching exactly this level. */
+export function skillsUnlockedAt(classId: ClassId, level: number): SkillDef[] {
+  return CLASSES[classId].skills.filter((s) => s.unlockLevel === level && level > 1);
 }

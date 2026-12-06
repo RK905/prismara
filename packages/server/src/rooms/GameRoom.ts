@@ -33,6 +33,18 @@ import {
   type ClassId,
   getVoxel,
   isSolidAt,
+  equipBlocker,
+  QUESTS,
+  SHOPS,
+  skillUnlocked,
+  bagRoomFor,
+  buyPrice,
+  sellPrice,
+  npcQuest,
+  questBlocker,
+  questReady,
+  turnInNpc,
+  type QuestState,
 } from "@prismara/shared";
 import { prisma } from "../db.js";
 import { verifyToken } from "../auth/routes.js";
@@ -54,6 +66,8 @@ interface InternalPlayer {
   equipment: Equipment;
   atkBonus: number;
   defBonus: number;
+  bagFullAt?: number;
+  quests: QuestState;
   skillCd: Map<string, number>;
   lastEpUse: number;
   guardUntil: number;
@@ -212,6 +226,7 @@ export class GameRoom extends Room<WorldState> {
     });
     const inventory = parseJson<InventorySlot[]>(character.inventory, []);
     const equipment = parseJson<Equipment>(character.equipment, {});
+    const quests = parseJson<QuestState>(character.quests, {});
     const classId = character.classId as ClassId;
     const stats = statsFor(classId, character.level);
 
@@ -262,6 +277,7 @@ export class GameRoom extends Room<WorldState> {
       equipment,
       atkBonus,
       defBonus,
+      quests,
       skillCd: new Map(),
       lastEpUse: 0,
       guardUntil: 0,
@@ -274,6 +290,9 @@ export class GameRoom extends Room<WorldState> {
     // Defer personal payloads so clients can register onMessage handlers after join
     this.clock.setTimeout(() => {
       client.send("inventory", { inventory, equipment, shards: character.shards });
+      // arriving somewhere can itself be a quest objective
+      this.questEvent(client, "visit", this.mapId);
+      client.send("quests", { state: quests });
       client.send("map_meta", {
         mapId: this.mapId,
         size: this.map.size,
@@ -383,6 +402,18 @@ export class GameRoom extends Room<WorldState> {
       case "party_leave":
         this.leaveParty(client.sessionId);
         break;
+      case "quest_accept":
+        this.handleQuestAccept(client, player, internal, msg.questId);
+        break;
+      case "quest_turn_in":
+        this.handleQuestTurnIn(client, player, internal, msg.questId);
+        break;
+      case "shop_buy":
+        this.handleShopBuy(client, player, internal, msg.npcId, msg.itemId, msg.qty);
+        break;
+      case "shop_sell":
+        this.handleShopSell(client, player, internal, msg.npcId, msg.slot, msg.qty);
+        break;
       case "respawn":
         if (player.dead) this.respawnPlayer(player, internal);
         break;
@@ -446,7 +477,7 @@ export class GameRoom extends Room<WorldState> {
     msg: Extract<ClientMessage, { type: "skill" }>
   ) {
     const skill = getSkill(player.classId as ClassId, msg.skillId);
-    if (!skill) return;
+    if (!skill || !skillUnlocked(skill, player.level)) return;
     const now = Date.now();
     const last = internal.skillCd.get(skill.id) || 0;
     if (!canAffordSkill(skill, player.sp, player.ep, now, last)) return;
@@ -539,18 +570,10 @@ export class GameRoom extends Room<WorldState> {
     mi.targetId = null;
 
     // XP + shards
-    killer.xp += mi.xp;
     killer.shards += mi.shards;
-    internal.inventory; // touch
-    while (killer.xp >= xpToNext(killer.level) && killer.level < 20) {
-      killer.xp -= xpToNext(killer.level);
-      killer.level += 1;
-      const stats = statsFor(killer.classId as ClassId, killer.level);
-      const hpBonus = this.equipHpBonus(internal);
-      killer.maxHp = stats.maxHp + hpBonus;
-      killer.hp = killer.maxHp;
-      this.broadcast("levelup", { sessionId: killerSessionId, level: killer.level });
-    }
+    this.grantXp(killerSessionId, killer, internal, mi.xp);
+    const killerClient = this.clients.find((c) => c.sessionId === killerSessionId);
+    if (killerClient) this.questEvent(killerClient, "kill", mi.type);
 
     // Drops
     for (const drop of rollDrops(mi.type)) {
@@ -558,6 +581,137 @@ export class GameRoom extends Room<WorldState> {
     }
 
     this.broadcast("mob_death", { mobId, x: mob.x, y: mob.y, z: mob.z });
+  }
+
+  private grantXp(sessionId: string, player: PlayerState, internal: InternalPlayer, xp: number) {
+    player.xp += xp;
+    while (player.xp >= xpToNext(player.level) && player.level < 20) {
+      player.xp -= xpToNext(player.level);
+      player.level += 1;
+      const stats = statsFor(player.classId as ClassId, player.level);
+      player.maxHp = stats.maxHp + this.equipHpBonus(internal);
+      player.hp = player.maxHp;
+      this.broadcast("levelup", { sessionId, level: player.level });
+    }
+  }
+
+  /* ----------------------------------------------------------------- quests */
+
+  /** Advance every active quest that has a matching kill or visit objective. */
+  private questEvent(client: Client, type: "kill" | "visit", key: string) {
+    const internal = this.internals.get(client.sessionId);
+    if (!internal) return;
+    let changed = false;
+    for (const [id, entry] of Object.entries(internal.quests)) {
+      const q = QUESTS[id];
+      if (!q || entry.status !== "active") continue;
+      q.objectives.forEach((o, i) => {
+        const match = (o.type === "kill" && type === "kill" && o.mob === key) || (o.type === "visit" && type === "visit" && o.mapId === key);
+        const target = o.type === "kill" ? o.count : 1;
+        if (!match || (entry.progress[i] ?? 0) >= target) return;
+        entry.progress[i] = (entry.progress[i] ?? 0) + 1;
+        changed = true;
+      });
+    }
+    if (changed) client.send("quests", { state: internal.quests });
+  }
+
+  private nearNpc(player: PlayerState, npcId: string): boolean {
+    const npc = this.state.npcs.find((n) => n.id === npcId);
+    return !!npc && dist(player.x, player.y, player.z, npc.x, npc.y, npc.z) <= 4.5;
+  }
+
+  private handleQuestAccept(client: Client, player: PlayerState, internal: InternalPlayer, questId: string) {
+    const q = QUESTS[questId];
+    if (!q || !this.nearNpc(player, q.giver)) return;
+    const blocker = questBlocker(q, internal.quests, player.level);
+    if (blocker) {
+      client.send("notice", { text: `${q.name}: ${blocker}` });
+      return;
+    }
+    internal.quests[q.id] = { status: "active", progress: q.objectives.map(() => 0) };
+    client.send("quests", { state: internal.quests, accepted: q.id });
+  }
+
+  private handleQuestTurnIn(client: Client, player: PlayerState, internal: InternalPlayer, questId: string) {
+    const q = QUESTS[questId];
+    if (!q || !this.nearNpc(player, turnInNpc(q))) return;
+    if (!questReady(q, internal.quests[q.id], internal.inventory)) return;
+
+    // hand over collected items
+    for (const o of q.objectives) {
+      if (o.type !== "collect") continue;
+      let need = o.count;
+      for (let i = internal.inventory.length - 1; i >= 0 && need > 0; i--) {
+        const s = internal.inventory[i];
+        if (s.itemId !== o.itemId) continue;
+        const take = Math.min(need, s.qty);
+        s.qty -= take;
+        need -= take;
+        if (s.qty <= 0) internal.inventory.splice(i, 1);
+      }
+    }
+
+    internal.quests[q.id] = { status: "done", progress: [] };
+    player.shards += q.rewards.shards;
+    const items = [...(q.rewards.items ?? [])];
+    const classItem = q.rewards.classItem?.[player.classId as ClassId];
+    if (classItem) items.push({ itemId: classItem, qty: 1 });
+    for (const it of items) {
+      // rewards never vanish: what doesn't fit lands at the player's feet
+      if (this.addItem(internal, it.itemId, it.qty)) client.send("loot", { itemId: it.itemId, qty: it.qty });
+      else this.spawnDrop(it.itemId, it.qty, player.x, player.y, player.z);
+    }
+    this.grantXp(client.sessionId, player, internal, q.rewards.xp);
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+    client.send("quests", { state: internal.quests, completed: q.id });
+    void this.persistPlayer(client.sessionId);
+  }
+
+  /** The shop run by this NPC, if the player is standing at it. */
+  private shopAt(client: Client, player: PlayerState, npcId: string) {
+    const shop = SHOPS[npcId];
+    if (!shop) return null;
+    if (!this.nearNpc(player, npcId)) {
+      client.send("notice", { text: "You're too far from the shop" });
+      return null;
+    }
+    return shop;
+  }
+
+  private handleShopBuy(client: Client, player: PlayerState, internal: InternalPlayer, npcId: string, itemId: string, rawQty: number) {
+    const shop = this.shopAt(client, player, npcId);
+    const def = ITEMS[itemId];
+    if (!shop || !def || !shop.stock.includes(itemId)) return;
+    const qty = Math.floor(Number(rawQty));
+    if (!(qty >= 1) || qty > (def.stackable ? def.maxStack : 1)) return;
+    const cost = buyPrice(def) * qty;
+    if (player.shards < cost) {
+      client.send("notice", { text: "Not enough shards" });
+      return;
+    }
+    if (bagRoomFor(internal.inventory, itemId) < qty || !this.addItem(internal, itemId, qty)) {
+      client.send("notice", { text: "Your bag is full" });
+      return;
+    }
+    player.shards -= cost;
+    client.send("loot", { itemId, qty });
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+    void this.persistPlayer(client.sessionId);
+  }
+
+  private handleShopSell(client: Client, player: PlayerState, internal: InternalPlayer, npcId: string, slot: number, rawQty: number) {
+    if (!this.shopAt(client, player, npcId)) return;
+    const stack = Number.isInteger(slot) ? internal.inventory[slot] : undefined;
+    const def = stack && ITEMS[stack.itemId];
+    if (!stack || !def) return;
+    const qty = Math.floor(Number(rawQty));
+    if (!(qty >= 1) || qty > stack.qty) return;
+    stack.qty -= qty;
+    if (stack.qty <= 0) internal.inventory.splice(slot, 1);
+    player.shards += sellPrice(def) * qty;
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+    void this.persistPlayer(client.sessionId);
   }
 
   private spawnDrop(itemId: string, qty: number, x: number, y: number, z: number) {
@@ -636,11 +790,18 @@ export class GameRoom extends Room<WorldState> {
     if (!npc) return;
     if (dist(player.x, player.y, player.z, npc.x, npc.y, npc.z) > 4) return;
     const def = this.map.npcs.find((n) => n.id === targetId);
+    const internal = this.internals.get(client.sessionId);
+    const nq = internal ? npcQuest(npc.id, internal.quests, player.level, internal.inventory) : { status: null, quest: null };
+    const q = nq.quest;
+    const lines =
+      q && nq.status === "turnin" ? q.complete : q && nq.status === "offer" ? q.offer : q && nq.status === "waiting" ? [q.waiting] : def?.dialogue || ["..."];
     client.send("npc_dialogue", {
       id: npc.id,
       name: npc.name,
       role: npc.role,
-      lines: def?.dialogue || ["..."],
+      lines,
+      quest: q && nq.status !== "waiting" ? { id: q.id, action: nq.status === "turnin" ? "turn_in" : "accept" } : undefined,
+      shop: SHOPS[npc.id] ? npc.id : undefined,
     });
   }
 
@@ -653,8 +814,17 @@ export class GameRoom extends Room<WorldState> {
     const drop = this.state.drops.get(dropId);
     if (!drop) return;
     if (dist(player.x, player.y, player.z, drop.x, drop.y, drop.z) > 3) return;
-    this.addItem(internal, drop.itemId, drop.qty);
+    // leave it on the ground rather than destroying it when there's no room
+    if (!this.addItem(internal, drop.itemId, drop.qty)) {
+      const now = Date.now();
+      if (now - (internal.bagFullAt ?? 0) > 4000) {
+        internal.bagFullAt = now;
+        client.send("notice", { text: "Your bag is full" });
+      }
+      return;
+    }
     this.state.drops.delete(dropId);
+    client.send("loot", { itemId: drop.itemId, qty: drop.qty });
     client.send("inventory", {
       inventory: internal.inventory,
       equipment: internal.equipment,
@@ -662,18 +832,20 @@ export class GameRoom extends Room<WorldState> {
     });
   }
 
-  private addItem(internal: InternalPlayer, itemId: string, qty: number) {
+  /** Returns false when the bag had no room. */
+  private addItem(internal: InternalPlayer, itemId: string, qty: number): boolean {
     const def = ITEMS[itemId];
-    if (!def) return;
+    if (!def) return false;
     if (def.stackable) {
       const existing = internal.inventory.find((s) => s.itemId === itemId);
       if (existing) {
         existing.qty = Math.min(def.maxStack, existing.qty + qty);
-        return;
+        return true;
       }
     }
-    if (internal.inventory.length >= 40) return;
+    if (internal.inventory.length >= 40) return false;
     internal.inventory.push({ itemId, qty });
+    return true;
   }
 
   private handleUseItem(
@@ -706,6 +878,11 @@ export class GameRoom extends Room<WorldState> {
     if (!item) return;
     const def = ITEMS[item.itemId];
     if (!def?.slot) return;
+    const blocker = equipBlocker(def, player.classId, player.level);
+    if (blocker) {
+      client.send("notice", { text: `${def.name}: ${blocker}` });
+      return;
+    }
     const prev = internal.equipment[def.slot];
     internal.equipment[def.slot] = item.itemId;
     internal.inventory.splice(slot, 1);
@@ -727,6 +904,10 @@ export class GameRoom extends Room<WorldState> {
   ) {
     const itemId = internal.equipment[equipSlot];
     if (!itemId) return;
+    if (internal.inventory.length >= 40) {
+      client.send("notice", { text: "Your bag is full" });
+      return;
+    }
     this.addItem(internal, itemId, 1);
     delete internal.equipment[equipSlot];
     this.recalcEquipment(player, internal);
@@ -1102,6 +1283,7 @@ export class GameRoom extends Room<WorldState> {
         posZ: player.z,
         inventory: JSON.stringify(internal.inventory),
         equipment: JSON.stringify(internal.equipment),
+        quests: JSON.stringify(internal.quests),
       },
     });
   }

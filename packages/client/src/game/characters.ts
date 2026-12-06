@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import type { ClassId } from "@prismara/shared";
+import { ITEMS, type ClassId } from "@prismara/shared";
 
 /**
  * Chibi character builder. Two-heads-tall proportions, a sculpted head with the
@@ -38,6 +38,8 @@ export interface CharacterLook {
   outfit: number;
   name?: string;
   title?: string;
+  /** Equipped weapon item id. Empty string = unarmed; undefined = the class default. */
+  weapon?: string;
   tagStyle?: TagStyle;
 }
 
@@ -630,7 +632,22 @@ interface WeaponRig {
  * Class gear. The weapon is its own group that lives in a holster on the back
  * and jumps to a mount in the hand while attacking.
  */
-function addClassGear(torso: THREE.Object3D, arms: { L: THREE.Object3D; R: THREE.Object3D }, classId: ClassId): WeaponRig {
+/** Blade / orb / limb colours per weapon tier, so better gear is visible on the character. */
+const WEAPON_TIER: Record<string, { metal: number; glow: number; wood: number }> = {
+  common: { metal: 0xeaf2ff, glow: 0xffa23a, wood: 0x8a5a34 },
+  uncommon: { metal: 0xbff5c6, glow: 0x7dff9a, wood: 0x5f8a3c },
+  rare: { metal: 0x9fd8ff, glow: 0x6fd0ff, wood: 0x5a78c8 },
+  epic: { metal: 0xdcb4ff, glow: 0xd58bff, wood: 0x7a4cc0 },
+};
+
+function addClassGear(
+  torso: THREE.Object3D,
+  arms: { L: THREE.Object3D; R: THREE.Object3D },
+  classId: ClassId,
+  tierName = "common",
+  unarmed = false
+): WeaponRig {
+  const tier = WEAPON_TIER[tierName] ?? WEAPON_TIER.common;
   const back = new THREE.Group();
   back.position.set(0, 0.24, -0.155);
   torso.add(back);
@@ -651,7 +668,7 @@ function addClassGear(torso: THREE.Object3D, arms: { L: THREE.Object3D; R: THREE
     blade.lineTo(-0.045, 0.5);
     blade.closePath();
     const bladeGeo = new THREE.ExtrudeGeometry(blade, { depth: 0.02, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.008, bevelSegments: 1 });
-    add(obj, baked(bladeGeo, { p: [0, 0, -0.01] }), charMat(0xeaf2ff, { spec: 0.7 }));
+    add(obj, baked(bladeGeo, { p: [0, 0, -0.01] }), charMat(tier.metal, { spec: 0.7 }));
     add(obj, baked(new RoundedBoxGeometry(0.22, 0.05, 0.055, 2, 0.018), { p: [0, 0.045, 0] }), charMat(GOLD, { spec: 0.4 }));
     add(obj, baked(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 10), { p: [0, -0.03, 0] }), charMat(WOOD));
     add(obj, baked(new THREE.SphereGeometry(0.036, 12, 10), { p: [0, -0.1, 0] }), charMat(GOLD, { spec: 0.4 }));
@@ -671,7 +688,7 @@ function addClassGear(torso: THREE.Object3D, arms: { L: THREE.Object3D; R: THREE
     // staff: origin at the grip, head along +Y
     add(obj, baked(new THREE.CylinderGeometry(0.02, 0.024, 0.8, 10), { p: [0, 0.1, 0] }), charMat(WOOD));
     add(obj, baked(new THREE.TorusGeometry(0.065, 0.02, 8, 18, Math.PI * 1.5), { p: [0, 0.55, 0], r: [0, 0, -Math.PI * 0.25] }), charMat(GOLD, { spec: 0.4 }));
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), new THREE.MeshBasicMaterial({ color: 0xffa23a }));
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), new THREE.MeshBasicMaterial({ color: tier.glow }));
     orb.position.set(0, 0.55, 0);
     obj.add(orb);
     back.rotation.z = -0.5;
@@ -696,7 +713,7 @@ function addClassGear(torso: THREE.Object3D, arms: { L: THREE.Object3D; R: THREE
     arc.rotateY(Math.PI / 2);
     arc.rotateX(Math.PI);
     arc.translate(0, 0.24, 0);
-    add(obj, baked(arc, {}), charMat(WOOD));
+    add(obj, baked(arc, {}), charMat(tier.wood));
     add(obj, baked(new THREE.CylinderGeometry(0.004, 0.004, 0.56, 4), { r: [Math.PI / 2, 0, 0], p: [0, 0.062, 0] }), charMat(0xf4f1e8));
     back.rotation.set(0, Math.PI / 2, -0.5);
     back.position.set(-0.04, 0.3, -0.19);
@@ -708,6 +725,7 @@ function addClassGear(torso: THREE.Object3D, arms: { L: THREE.Object3D; R: THREE
   obj.userData.handScale = classId === "bladewarden" ? 1.5 : classId === "embermage" ? 1.3 : 1.4;
   obj.userData.backScale = classId === "bladewarden" ? 1.05 : 1.1;
   obj.scale.setScalar(obj.userData.backScale);
+  obj.visible = !unarmed;
   back.add(obj);
   return { obj, back, hand, armed: false };
 }
@@ -804,7 +822,7 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
     arms.push(arm);
   }
 
-  const weapon = addClassGear(torso, { L: arms[0], R: arms[1] }, opts.classId);
+  const weapon = addClassGear(torso, { L: arms[0], R: arms[1] }, opts.classId, ITEMS[opts.weapon ?? ""]?.rarity, opts.weapon === "");
 
   /* head */
   const head = new THREE.Group();

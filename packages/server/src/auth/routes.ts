@@ -147,6 +147,11 @@ authRouter.post("/characters", async (req, res) => {
   const vest = inventory.find((i) => i.itemId === "cloth_vest");
   if (weapon) equipment.weapon = weapon.itemId;
   if (vest) equipment.chest = vest.itemId;
+  // what's worn is no longer in the bag
+  for (const worn of [weapon, vest]) {
+    const i = worn ? inventory.indexOf(worn) : -1;
+    if (i >= 0) inventory.splice(i, 1);
+  }
 
   const character = await prisma.character.create({
     data: {

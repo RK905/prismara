@@ -1,9 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CLASSES, ITEMS, MAP_LABELS, type ClassId } from "@prismara/shared";
+import {
+  CLASSES,
+  ITEMS,
+  MAP_LABELS,
+  QUESTS,
+  SHOPS,
+  bagRoomFor,
+  buyPrice,
+  equipBlocker,
+  gearTotals,
+  objectiveLabel,
+  objectiveTarget,
+  questBlocker,
+  questProgress,
+  questReady,
+  skillUnlocked,
+  sellPrice,
+  statsFor,
+  turnInNpc,
+  type ClassId,
+  type ItemDef,
+  type QuestDef,
+} from "@prismara/shared";
 import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
 import { useStore } from "./store";
-import { ItemIcon, SkillIcon } from "./icons";
+import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
 const MAP_SUBTITLES: Record<string, string> = {
   solhaven: "Town of the Prism Core",
@@ -19,6 +41,73 @@ const CHANNELS = [
 ] as const;
 
 const BAG_SLOTS = 24;
+const NPC_NAMES: Record<string, string> = { mira: "Mira the Guide", borin: "Borin the Vendor", selene: "Selene of the Board" };
+
+function RewardList({ quest, classId }: { quest: QuestDef; classId: ClassId }) {
+  const r = quest.rewards;
+  const items = [...(r.items ?? [])];
+  const ci = r.classItem?.[classId];
+  if (ci) items.push({ itemId: ci, qty: 1 });
+  return (
+    <div className="rewards">
+      <span className="rw xp">{r.xp} EXP</span>
+      <span className="rw shards">
+        <i className="shard-gem" /> {r.shards}
+      </span>
+      {items.map((it) => (
+        <span key={it.itemId} className={`rw item r-${ITEMS[it.itemId]?.rarity ?? "common"}`}>
+          <ItemIcon item={ITEMS[it.itemId]} size={16} /> {ITEMS[it.itemId]?.name ?? it.itemId}
+          {it.qty > 1 && ` ×${it.qty}`}
+        </span>
+      ))}
+    </div>
+  );
+}
+const EQUIP_SLOTS = ["weapon", "head", "chest", "legs", "accessory"] as const;
+
+function Stat({ label, base, bonus }: { label: string; base: number; bonus: number }) {
+  return (
+    <div className="stat">
+      <span>{label}</span>
+      <b>
+        {Math.round(base + bonus)}
+        {bonus > 0 && <i>+{bonus}</i>}
+      </b>
+    </div>
+  );
+}
+
+/** Item tooltip. `versus` is what's worn in that slot (null = nothing), used to show the change on equip. */
+function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: ItemDef | null; blocker?: string | null; action?: string }) {
+  const rows: [string, number, number][] = [
+    ["ATK", item.atk ?? 0, versus?.atk ?? 0],
+    ["DEF", item.def ?? 0, versus?.def ?? 0],
+    ["HP", item.hp ?? 0, versus?.hp ?? 0],
+  ];
+  return (
+    <span className="tip">
+      <strong className={`r-${item.rarity}`}>{item.name}</strong>
+      <em>
+        {item.rarity} {item.slot ?? item.type}
+      </em>
+      {rows.map(([label, v, old]) => {
+        if (!v && !(versus !== undefined && old)) return null;
+        const d = v - old;
+        return (
+          <span key={label} className="tip-stat">
+            {label} +{v}
+            {versus !== undefined && d !== 0 && <b className={d > 0 ? "up" : "down"}>{d > 0 ? `▲ ${d}` : `▼ ${-d}`}</b>}
+          </span>
+        );
+      })}
+      {item.heal && !item.description.includes("Restores") ? <span>Restores {item.heal} HP</span> : null}
+      {item.classId && <span className={blocker === "Wrong class" ? "req bad" : "req"}>{CLASSES[item.classId].name} only</span>}
+      {item.level && <span className={blocker?.startsWith("Requires") ? "req bad" : "req"}>Requires level {item.level}</span>}
+      {item.description}
+      {action && <i>{action}</i>}
+    </span>
+  );
+}
 
 export function GameView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -36,6 +125,12 @@ export function GameView() {
   const dead = useStore((s) => s.dead);
   const banner = useStore((s) => s.banner);
   const toast = useStore((s) => s.toast);
+  const loot = useStore((s) => s.loot);
+  const quests = useStore((s) => s.quests);
+  const shopId = useStore((s) => s.shop);
+  const shop = shopId ? SHOPS[shopId] : undefined;
+  const [shopHover, setShopHover] = useState<string | null>(null);
+  const [showQuests, setShowQuests] = useState(false);
   const look = useStore((s) => s.characters.find((c) => c.id === s.selectedCharacterId)?.appearance);
   const [vitals, setVitals] = useState({
     hp: 100,
@@ -85,9 +180,12 @@ export function GameView() {
       if (document.activeElement?.tagName === "INPUT") return;
       if (e.code === "KeyI" || e.code === "KeyB") setShowInv((v) => !v);
       if (e.code === "KeyH") setShowKeys((v) => !v);
+      if (e.code === "KeyL" || e.code === "KeyJ") setShowQuests((v) => !v);
       if (e.code === "Escape") {
         setShowInv(false);
+        setShowQuests(false);
         useStore.getState().setDialogue(null);
+        useStore.getState().setShop(null);
       }
       if (e.code === "Enter") {
         e.preventDefault();
@@ -141,6 +239,12 @@ export function GameView() {
 
   const bannerVisible = banner && Date.now() - banner.at < 3600;
   const toastVisible = toast && Date.now() - toast.at < 2600;
+  const unlocked = useStore((s) => s.unlocked);
+  const unlockedVisible = unlocked && Date.now() - unlocked.at < 5000;
+  const dlgQuest = dialogue?.quest ? QUESTS[dialogue.quest.id] : undefined;
+  const active = Object.values(QUESTS).filter((q) => quests[q.id]?.status === "active");
+  const doneCount = Object.values(quests).filter((e) => e.status === "done").length;
+  const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotals(equipment) };
 
   return (
     <div className={`game-root ${dead ? "is-dead" : ""}`}>
@@ -207,6 +311,10 @@ export function GameView() {
               <ItemIcon type="armor" size={22} />
               <kbd>I</kbd>
             </button>
+            <button className={`menu-btn ${showQuests ? "on" : ""}`} onClick={() => setShowQuests((v) => !v)} title="Quests (L)">
+              <span className="q">!</span>
+              <kbd>L</kbd>
+            </button>
             <button className={`menu-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)">
               <span className="q">?</span>
               <kbd>H</kbd>
@@ -215,7 +323,7 @@ export function GameView() {
         </div>
 
         {/* ── interaction prompt ───────────────────────── */}
-        {hud.prompt && !dialogue && (
+        {hud.prompt && !dialogue && !shop && (
           <div className="interact-prompt">
             <kbd>E</kbd> {hud.prompt}
           </div>
@@ -242,11 +350,12 @@ export function GameView() {
               {skills.map((s, i) => {
                 const cd = hud.cooldowns[i] ?? 0;
                 const remaining = (cd * s.cooldownMs) / 1000;
-                const lacking = s.spCost > vitals.sp || s.epCost > vitals.ep;
+                const locked = !skillUnlocked(s, vitals.level);
+                const lacking = !locked && (s.spCost > vitals.sp || s.epCost > vitals.ep);
                 return (
                   <button
                     key={s.id}
-                    className={`hotkey ${s.kind} ${lacking ? "lacking" : ""} ${cd > 0 ? "cooling" : ""}`}
+                    className={`hotkey ${s.kind} ${lacking ? "lacking" : ""} ${cd > 0 ? "cooling" : ""} ${locked ? "locked" : ""}`}
                     onClick={() => worldRef.current?.castSkill(i)}
                   >
                     <span className="hk-icon">
@@ -258,7 +367,16 @@ export function GameView() {
                       </span>
                     )}
                     <kbd>{i + 1}</kbd>
-                    {(s.spCost > 0 || s.epCost > 0) && (
+                    {locked && (
+                      <span className="hk-lock">
+                        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                          <path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                          <rect x="3" y="7" width="10" height="7.5" rx="2" fill="currentColor" />
+                        </svg>
+                        Lv {s.unlockLevel}
+                      </span>
+                    )}
+                    {!locked && (s.spCost > 0 || s.epCost > 0) && (
                       <span className="hk-cost">{s.spCost > 0 ? s.spCost : s.epCost}</span>
                     )}
                     <span className="tip">
@@ -269,6 +387,7 @@ export function GameView() {
                         {(s.cooldownMs / 1000).toFixed(1)}s cooldown
                       </em>
                       {s.description}
+                      {locked && <span className="req bad">Unlocks at level {s.unlockLevel}</span>}
                     </span>
                   </button>
                 );
@@ -327,7 +446,7 @@ export function GameView() {
         </div>
 
         {/* ── key legend ───────────────────────────────── */}
-        {showKeys && (
+        {showKeys && !showInv && (
           <div className="key-legend">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
             <div><kbd>Space</kbd> Jump</div>
@@ -344,25 +463,142 @@ export function GameView() {
           </div>
         )}
 
-        {/* ── bag ──────────────────────────────────────── */}
-        {showInv && (
+        {/* ── quest tracker ────────────────────────────── */}
+        {active.length > 0 && !showInv && !showQuests && !shop && (
+          <div className="quest-tracker">
+            {active.slice(0, 3).map((q) => {
+              const prog = questProgress(q, quests[q.id], inventory);
+              const ready = questReady(q, quests[q.id], inventory);
+              return (
+                <div key={q.id} className={`qt ${ready ? "ready" : ""}`}>
+                  <b>{q.name}</b>
+                  {ready ? (
+                    <span className="qt-return">Return to {NPC_NAMES[turnInNpc(q)] ?? "the quest giver"}</span>
+                  ) : (
+                    q.objectives.map((o, i) => (
+                      <span key={i} className={prog[i] >= objectiveTarget(o) ? "done" : ""}>
+                        {objectiveLabel(o)} {objectiveTarget(o) > 1 && `${prog[i]}/${objectiveTarget(o)}`}
+                      </span>
+                    ))
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ── quest log ────────────────────────────────── */}
+        {showQuests && !shop && (
+          <div className="bag-window quest-log">
+            <div className="win-title">
+              Quests
+              <button className="win-close" onClick={() => setShowQuests(false)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            <div className="ql-scroll custom-scroll">
+              {active.length === 0 && <p className="ql-empty">No active quests. Look for a gold ! above someone's head in Solhaven.</p>}
+              {active.map((q) => {
+                const prog = questProgress(q, quests[q.id], inventory);
+                const ready = questReady(q, quests[q.id], inventory);
+                return (
+                  <div key={q.id} className={`ql-quest ${ready ? "ready" : ""}`}>
+                    <div className="ql-head">
+                      <b>{q.name}</b>
+                      <small>Lv.{q.level}</small>
+                    </div>
+                    <p>{q.summary}</p>
+                    {q.objectives.map((o, i) => (
+                      <div key={i} className={`ql-obj ${prog[i] >= objectiveTarget(o) ? "done" : ""}`}>
+                        <span>{objectiveLabel(o)}</span>
+                        <b>
+                          {prog[i]}/{objectiveTarget(o)}
+                        </b>
+                      </div>
+                    ))}
+                    {ready && <div className="ql-return">Return to {NPC_NAMES[turnInNpc(q)]}</div>}
+                    <RewardList quest={q} classId={vitals.classId} />
+                  </div>
+                );
+              })}
+              {Object.values(QUESTS)
+                .filter((q) => !quests[q.id] && (!q.requires || quests[q.requires]?.status === "done"))
+                .map((q) => (
+                  <div key={q.id} className="ql-quest avail">
+                    <div className="ql-head">
+                      <b>{q.name}</b>
+                      <small className={questBlocker(q, quests, vitals.level) ? "bad" : ""}>Lv.{q.level}</small>
+                    </div>
+                    <p>Available from {NPC_NAMES[q.giver]}.</p>
+                  </div>
+                ))}
+            </div>
+            <div className="bag-footer">
+              {doneCount} of {Object.keys(QUESTS).length} completed
+            </div>
+          </div>
+        )}
+
+        {/* ── loot feed ────────────────────────────────── */}
+        <div className="loot-feed">
+          {loot
+            .filter((l) => Date.now() - l.at < 4000)
+            .map((l) => (
+              <div key={l.id} className={`loot-line r-${l.rarity}`}>
+                <span>Obtained</span> <b>{l.name}</b>
+                {l.qty > 1 && <i>×{l.qty}</i>}
+              </div>
+            ))}
+        </div>
+
+        {/* ── character & bag ──────────────────────────── */}
+        {showInv && !shop && (
           <div className="bag-window">
             <div className="win-title">
-              Inventory
+              Character
               <button className="win-close" onClick={() => setShowInv(false)} aria-label="Close">
                 ×
               </button>
             </div>
-            <div className="equip-row">
-              {(["weapon", "head", "chest", "legs", "accessory"] as const).map((slot) => {
-                const id = equipment[slot];
-                const item = id ? ITEMS[id] : undefined;
-                return (
-                  <div key={slot} className={`equip-slot ${item ? `r-${item.rarity}` : ""}`} title={item?.name || slot}>
-                    {item ? <ItemIcon type={item.type} size={26} /> : <span className="slot-name">{slot}</span>}
-                  </div>
-                );
-              })}
+            <div className="sheet">
+              <div className="equip-col">
+                {EQUIP_SLOTS.map((slot) => {
+                  const id = equipment[slot];
+                  const item = id ? ITEMS[id] : undefined;
+                  return (
+                    <button
+                      key={slot}
+                      className={`equip-slot ${item ? `filled r-${item.rarity}` : ""}`}
+                      disabled={!item}
+                      onClick={() => worldRef.current?.send({ type: "unequip", equipSlot: slot })}
+                    >
+                      <span className="equip-icon">
+                        {item ? <ItemIcon item={item} size={26} /> : <SlotIcon slot={slot} classId={vitals.classId} size={22} />}
+                      </span>
+                      <span className="equip-text">
+                        <small>{slot}</small>
+                        <b>{item?.name ?? "Empty"}</b>
+                      </span>
+                      {item && <ItemTip item={item} action="Click to unequip" />}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="stat-col">
+                <div className="stat-head">
+                  <b>{vitals.name}</b>
+                  <small>
+                    Lv.{vitals.level} {CLASSES[vitals.classId].name}
+                  </small>
+                </div>
+                <Stat label="Attack" base={sheet.base.atk} bonus={sheet.gear.atk} />
+                <Stat label="Defense" base={sheet.base.def} bonus={sheet.gear.def} />
+                <Stat label="Max HP" base={sheet.base.maxHp} bonus={sheet.gear.hp} />
+                <div className="stat">
+                  <span>Crit</span>
+                  <b>{Math.round(sheet.base.critChance * 100)}%</b>
+                </div>
+              </div>
             </div>
             <div className="bag-grid">
               {Array.from({ length: Math.max(BAG_SLOTS, inventory.length) }, (_, i) => {
@@ -370,35 +606,129 @@ export function GameView() {
                 const item = slot ? ITEMS[slot.itemId] : undefined;
                 if (!slot) return <div key={i} className="bag-slot empty" />;
                 const canUse = item?.type === "consumable";
-                const canEquip = !!item?.slot;
+                const blocker = item?.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
+                const canEquip = !!item?.slot && !blocker;
+                const worn = item?.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
                 return (
                   <button
                     key={`${slot.itemId}-${i}`}
-                    className={`bag-slot r-${item?.rarity ?? "common"}`}
+                    className={`bag-slot r-${item?.rarity ?? "common"} ${blocker ? "locked" : ""}`}
                     onClick={() => {
                       if (canUse) worldRef.current?.send({ type: "use_item", slot: i });
-                      else if (canEquip) worldRef.current?.send({ type: "equip", slot: i });
+                      else if (item?.slot) worldRef.current?.send({ type: "equip", slot: i });
                     }}
                   >
-                    <ItemIcon type={item?.type} size={30} />
+                    <ItemIcon item={item} size={30} />
                     {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
-                    <span className="tip">
-                      <strong className={`r-${item?.rarity}`}>{item?.name || slot.itemId}</strong>
-                      <em>
-                        {item?.rarity} {item?.type}
-                      </em>
-                      {item?.atk ? <span>ATK +{item.atk}</span> : null}
-                      {item?.def ? <span>DEF +{item.def}</span> : null}
-                      {item?.heal ? <span>Restores {item.heal} HP</span> : null}
-                      {item?.description}
-                      {(canUse || canEquip) && <i>Click to {canUse ? "use" : "equip"}</i>}
-                    </span>
+                    {item && (
+                      <ItemTip
+                        item={item}
+                        versus={item.slot ? (worn ?? null) : undefined}
+                        blocker={blocker}
+                        action={canUse ? "Click to use" : canEquip ? "Click to equip" : undefined}
+                      />
+                    )}
                   </button>
                 );
               })}
             </div>
             <div className="bag-footer">
               <i className="shard-gem" /> {shards.toLocaleString()} shards
+              <span className="bag-count">
+                {inventory.length} / 40
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* ── shop ─────────────────────────────────────── */}
+        {shop && (
+          <div className="bag-window shop-window">
+            <div className="win-title">
+              {shop.name}
+              <button className="win-close" onClick={() => useStore.getState().setShop(null)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            <div className="shop-cols">
+              <div>
+                <div className="shop-head">For sale</div>
+                <div className="shop-list">
+                  {shop.stock
+                    .map((id) => ITEMS[id])
+                    .filter((item) => item && (!item.classId || item.classId === vitals.classId))
+                    .map((item) => {
+                      const price = buyPrice(item);
+                      const room = bagRoomFor(inventory, item.id);
+                      const blocker = item.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
+                      const buy = (qty: number) => worldRef.current?.send({ type: "shop_buy", npcId: shop.npcId, itemId: item.id, qty });
+                      return (
+                        <div key={item.id} className={`shop-row r-${item.rarity} ${shopHover === item.id ? "on" : ""}`} onMouseEnter={() => setShopHover(item.id)}>
+                          <span className="shop-icon">
+                            <ItemIcon item={item} size={26} />
+                          </span>
+                          <span className="shop-text">
+                            <b>{item.name}</b>
+                            <small className={blocker ? "bad" : ""}>{blocker ?? (item.slot ? item.slot : item.type)}</small>
+                          </span>
+                          <span className={`shop-price ${shards < price ? "bad" : ""}`}>
+                            <i className="shard-gem" /> {price}
+                          </span>
+                          {item.stackable && (
+                            <button className="shop-buy" disabled={shards < price * 10 || room < 10} onClick={() => buy(10)}>
+                              ×10
+                            </button>
+                          )}
+                          <button className="shop-buy main" disabled={shards < price || room < 1} onClick={() => buy(1)}>
+                            Buy
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+              <div>
+                <div className="shop-head">
+                  Your bag <small>Click to sell · Shift-click sells the stack</small>
+                </div>
+                <div className="bag-grid">
+                  {Array.from({ length: Math.max(BAG_SLOTS, inventory.length) }, (_, i) => {
+                    const slot = inventory[i];
+                    const item = slot ? ITEMS[slot.itemId] : undefined;
+                    if (!slot || !item) return <div key={i} className="bag-slot empty" />;
+                    const each = sellPrice(item);
+                    return (
+                      <button
+                        key={`${slot.itemId}-${i}`}
+                        className={`bag-slot r-${item.rarity}`}
+                        onClick={(e) => worldRef.current?.send({ type: "shop_sell", npcId: shop.npcId, slot: i, qty: e.shiftKey ? slot.qty : 1 })}
+                      >
+                        <ItemIcon item={item} size={30} />
+                        {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
+                        <ItemTip item={item} action={`Sells for ${each} shard${each === 1 ? "" : "s"}${slot.qty > 1 ? " each" : ""}`} />
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="bag-footer">
+                  <i className="shard-gem" /> {shards.toLocaleString()} shards
+                  <span className="bag-count">{inventory.length} / 40</span>
+                </div>
+                {(() => {
+                  const item = shopHover ? ITEMS[shopHover] : undefined;
+                  if (!item) return <div className="shop-detail empty">Point at an item to see its details.</div>;
+                  const worn = item.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
+                  return (
+                    <div className="shop-detail">
+                      <ItemTip
+                        item={item}
+                        versus={item.slot ? (worn ?? null) : undefined}
+                        blocker={item.slot ? equipBlocker(item, vitals.classId, vitals.level) : null}
+                      />
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           </div>
         )}
@@ -408,6 +738,15 @@ export function GameView() {
           <div className="dialogue">
             <div className="dlg-name">{dialogue.name}</div>
             <p key={page}>{dialogue.lines[page]}</p>
+            {dlgQuest && page === dialogue.lines.length - 1 && (
+              <div className="dlg-quest">
+                <b>
+                  {dialogue.quest!.action === "accept" ? "Quest" : "Rewards"}: {dlgQuest.name}
+                </b>
+                {dialogue.quest!.action === "accept" && <span>{dlgQuest.summary}</span>}
+                <RewardList quest={dlgQuest} classId={vitals.classId} />
+              </div>
+            )}
             <div className="dlg-actions">
               <span className="dlg-page">
                 {page + 1} / {dialogue.lines.length}
@@ -416,9 +755,37 @@ export function GameView() {
                 <button className="btn" onClick={() => setPage((p) => p + 1)}>
                   Next ▸
                 </button>
+              ) : dlgQuest ? (
+                <>
+                  {dialogue.quest!.action === "accept" && (
+                    <button className="btn ghost" onClick={() => useStore.getState().setDialogue(null)}>
+                      Not now
+                    </button>
+                  )}
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      worldRef.current?.send({ type: dialogue.quest!.action === "accept" ? "quest_accept" : "quest_turn_in", questId: dlgQuest.id });
+                      useStore.getState().setDialogue(null);
+                    }}
+                  >
+                    {dialogue.quest!.action === "accept" ? "Accept quest" : "Complete quest"}
+                  </button>
+                </>
               ) : (
-                <button className="btn" onClick={() => useStore.getState().setDialogue(null)}>
+                <button className={`btn ${dialogue.shop ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
                   Farewell
+                </button>
+              )}
+              {dialogue.shop && page === dialogue.lines.length - 1 && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    useStore.getState().setShop(dialogue.shop!);
+                    useStore.getState().setDialogue(null);
+                  }}
+                >
+                  Browse wares
                 </button>
               )}
             </div>
@@ -429,6 +796,28 @@ export function GameView() {
           <div className="map-banner" key={banner!.at}>
             <small>{MAP_SUBTITLES[banner!.mapId] ?? ""}</small>
             <h1>{MAP_LABELS[banner!.mapId] || banner!.mapId}</h1>
+          </div>
+        )}
+
+        {unlockedVisible && (
+          <div className="unlock-card" key={unlocked!.at}>
+            <small>New skill unlocked</small>
+            {unlocked!.skillIds.map((id) => {
+              const i = skills.findIndex((s) => s.id === id);
+              if (i < 0) return null;
+              return (
+                <div key={id} className="unlock-skill">
+                  <span className="unlock-icon">
+                    <SkillIcon id={id} size={34} />
+                  </span>
+                  <span>
+                    <b>{skills[i].name}</b>
+                    <i>{skills[i].description}</i>
+                  </span>
+                  <kbd>{i + 1}</kbd>
+                </div>
+              );
+            })}
           </div>
         )}
 

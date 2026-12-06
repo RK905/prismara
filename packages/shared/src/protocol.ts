@@ -50,7 +50,11 @@ export type ClientMessage =
   | { type: "party_invite"; targetName: string }
   | { type: "party_accept" }
   | { type: "party_leave" }
-  | { type: "respawn" };
+  | { type: "respawn" }
+  | { type: "quest_accept"; questId: string }
+  | { type: "quest_turn_in"; questId: string }
+  | { type: "shop_buy"; npcId: string; itemId: string; qty: number }
+  | { type: "shop_sell"; npcId: string; slot: number; qty: number };
 
 export interface ChatEvent {
   channel: string;

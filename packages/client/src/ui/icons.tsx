@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import type { ItemType } from "@prismara/shared";
+import type { ItemDef, ItemType } from "@prismara/shared";
 
 /** Small hand-drawn glyph set for skills and items (24×24 viewBox). */
 const GLYPHS: Record<string, ReactElement> = {
@@ -83,6 +83,38 @@ const GLYPHS: Record<string, ReactElement> = {
   armor: (
     <path d="M8 3h8l4 3-2 4-1-1v12H7V9l-1 1-2-4z" fill="#9fd0ff" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
   ),
+  staff: (
+    <>
+      <path d="M6 20 15.5 8.5" stroke="#24183a" strokeWidth="3.6" strokeLinecap="round" />
+      <path d="M6 20 15.5 8.5" stroke="#b07a48" strokeWidth="1.8" strokeLinecap="round" />
+      <circle cx="17" cy="6.5" r="3.6" fill="#ffa23a" stroke="#24183a" strokeWidth="1.4" />
+      <circle cx="16" cy="5.6" r="1" fill="#fff3c4" />
+    </>
+  ),
+  bow: (
+    <>
+      <path d="M6 3c9 2 13 8 12 18" fill="none" stroke="#24183a" strokeWidth="3.6" strokeLinecap="round" />
+      <path d="M6 3c9 2 13 8 12 18" fill="none" stroke="#b07a48" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M6 3 18 21" stroke="#f4f8ff" strokeWidth="1" />
+      <path d="m4 20 11-11m0 0-.4 3.2M15 9l-3.2.4" stroke="#24183a" strokeWidth="1.5" strokeLinecap="round" />
+    </>
+  ),
+  helm: (
+    <>
+      <path d="M4.5 14a7.5 7.5 0 0 1 15 0v3.5h-4.2V14h-6.6v3.5H4.5z" fill="#cdd6e8" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M12 6.5V3.5" stroke="#e0485e" strokeWidth="2.2" strokeLinecap="round" />
+    </>
+  ),
+  pants: (
+    <path d="M6 3.5h12l1 17h-5.5L12 10l-1.5 10.5H5z" fill="#7d8fd6" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+  ),
+  ring: (
+    <>
+      <circle cx="12" cy="14.5" r="5.6" fill="none" stroke="#24183a" strokeWidth="4.2" />
+      <circle cx="12" cy="14.5" r="5.6" fill="none" stroke="#ffd23f" strokeWidth="2.2" />
+      <path d="m12 2.8 3 3.2-3 3.4-3-3.4z" fill="#7ad8ff" stroke="#24183a" strokeWidth="1.3" strokeLinejoin="round" />
+    </>
+  ),
 };
 
 const SKILL_GLYPH: Record<string, string> = {
@@ -124,6 +156,18 @@ export function SkillIcon({ id, size }: { id: string; size?: number }) {
   return <Glyph name={SKILL_GLYPH[id] ?? "sparkle"} size={size} />;
 }
 
-export function ItemIcon({ type, size }: { type: ItemType | undefined; size?: number }) {
-  return <Glyph name={type ? ITEM_GLYPH[type] : "gem"} size={size} />;
+const SLOT_GLYPH: Record<string, string> = { head: "helm", chest: "armor", legs: "pants", accessory: "ring" };
+const WEAPON_GLYPH: Record<string, string> = { bladewarden: "sword", embermage: "staff", pathfinder: "bow" };
+
+/** Icon for an item: weapons by class, armour by slot, everything else by type. */
+export function ItemIcon({ item, type, size }: { item?: ItemDef; type?: ItemType; size?: number }) {
+  let name = "gem";
+  if (item?.slot === "weapon") name = WEAPON_GLYPH[item.classId ?? ""] ?? "sword";
+  else if (item?.slot) name = SLOT_GLYPH[item.slot] ?? "armor";
+  else if (item || type) name = ITEM_GLYPH[(item?.type ?? type)!];
+  return <Glyph name={name} size={size} />;
+}
+
+export function SlotIcon({ slot, classId, size }: { slot: string; classId?: string; size?: number }) {
+  return <Glyph name={slot === "weapon" ? (WEAPON_GLYPH[classId ?? ""] ?? "sword") : (SLOT_GLYPH[slot] ?? "armor")} size={size} />;
 }

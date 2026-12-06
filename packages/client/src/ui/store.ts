@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Appearance, ClassId, Equipment, InventorySlot, MapId } from "@prismara/shared";
+import type { QuestState, Appearance, ClassId, Equipment, InventorySlot, MapId } from "@prismara/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -26,11 +26,21 @@ interface AppState {
   shards: number;
   chat: ChatMessage[];
   mapId: MapId;
-  dialogue: { name: string; lines: string[] } | null;
+  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string } | null;
+  /** NPC id of the shop being browsed. */
+  shop: string | null;
+  setShop: (npcId: string | null) => void;
+  quests: QuestState;
+  setQuests: (q: QuestState) => void;
   party: string[];
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
   toast: { text: string; at: number } | null;
+  /** Skills just gained from a level up, shown as a short announcement. */
+  unlocked: { skillIds: string[]; at: number } | null;
+  showUnlocked: (skillIds: string[]) => void;
+  loot: { id: number; name: string; qty: number; rarity: string; at: number }[];
+  pushLoot: (l: { name: string; qty: number; rarity: string }) => void;
   showBanner: (mapId: MapId) => void;
   showToast: (text: string) => void;
   setAuth: (token: string, email: string) => void;
@@ -58,10 +68,18 @@ export const useStore = create<AppState>((set) => ({
   chat: [],
   mapId: "solhaven",
   dialogue: null,
+  shop: null,
+  setShop: (shop) => set({ shop }),
+  quests: {},
+  setQuests: (quests) => set({ quests }),
   party: [],
   dead: false,
   banner: null,
   toast: null,
+  unlocked: null,
+  showUnlocked: (skillIds) => set({ unlocked: { skillIds, at: Date.now() } }),
+  loot: [],
+  pushLoot: (l) => set((s) => ({ loot: [...s.loot.slice(-5), { ...l, id: (s.loot.at(-1)?.id ?? 0) + 1, at: Date.now() }] })),
   showBanner: (mapId) => set({ banner: { mapId, at: Date.now() } }),
   showToast: (text) => set({ toast: { text, at: Date.now() } }),
   setAuth: (token, email) => {
