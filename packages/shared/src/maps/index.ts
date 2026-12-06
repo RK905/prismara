@@ -1,0 +1,39 @@
+import type { MapId } from "../constants.js";
+import type { MapDef } from "./builder.js";
+import { buildSolhaven } from "./solhaven.js";
+import { buildSunveil } from "./sunveil.js";
+import { buildHousingTemplate } from "./housing.js";
+import { buildHollowPrism } from "./hollow_prism.js";
+
+const cache = new Map<MapId, MapDef>();
+
+export function getMap(id: MapId): MapDef {
+  let map = cache.get(id);
+  if (!map) {
+    switch (id) {
+      case "solhaven":
+        map = buildSolhaven();
+        break;
+      case "sunveil":
+        map = buildSunveil();
+        break;
+      case "housing":
+        map = buildHousingTemplate();
+        break;
+      case "hollow_prism":
+        map = buildHollowPrism();
+        break;
+      default:
+        throw new Error(`Unknown map: ${id}`);
+    }
+    cache.set(id, map);
+  }
+  return map;
+}
+
+export function cloneMapVoxels(map: MapDef): Uint8Array {
+  return new Uint8Array(map.voxels);
+}
+
+export * from "./builder.js";
+export * from "./housing.js";

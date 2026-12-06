@@ -1,0 +1,215 @@
+import { Router } from "express";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import {
+  MAX_CHARS_PER_ACCOUNT,
+  starterLoadout,
+  type Appearance,
+  type ClassId,
+  type Equipment,
+  type InventorySlot,
+} from "@prismara/shared";
+import { prisma } from "../db.js";
+
+const JWT_SECRET = process.env.JWT_SECRET || "prismara-dev-secret";
+
+export interface TokenPayload {
+  userId: string;
+  email: string;
+}
+
+export function signToken(payload: TokenPayload): string {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
+}
+
+export function verifyToken(token: string): TokenPayload | null {
+  try {
+    return jwt.verify(token, JWT_SECRET) as TokenPayload;
+  } catch {
+    return null;
+  }
+}
+
+function parseJson<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export const authRouter = Router();
+
+authRouter.post("/register", async (req, res) => {
+  const email = String(req.body.email || "")
+    .trim()
+    .toLowerCase();
+  const password = String(req.body.password || "");
+  if (!email.includes("@") || password.length < 4) {
+    res.status(400).json({ error: "Invalid email or password (min 4 chars)" });
+    return;
+  }
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    res.status(409).json({ error: "Email already registered" });
+    return;
+  }
+  const passwordHash = await bcrypt.hash(password, 10);
+  const user = await prisma.user.create({ data: { email, passwordHash } });
+  const token = signToken({ userId: user.id, email: user.email });
+  res.json({ token, user: { id: user.id, email: user.email } });
+});
+
+authRouter.post("/login", async (req, res) => {
+  const email = String(req.body.email || "")
+    .trim()
+    .toLowerCase();
+  const password = String(req.body.password || "");
+  const user = await prisma.user.findUnique({ where: { email } });
+  if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+    res.status(401).json({ error: "Invalid credentials" });
+    return;
+  }
+  const token = signToken({ userId: user.id, email: user.email });
+  res.json({ token, user: { id: user.id, email: user.email } });
+});
+
+authRouter.get("/me", async (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth?.startsWith("Bearer ")) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const payload = verifyToken(auth.slice(7));
+  if (!payload) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const characters = await prisma.character.findMany({
+    where: { userId: payload.userId },
+    orderBy: { createdAt: "asc" },
+  });
+  res.json({
+    user: { id: payload.userId, email: payload.email },
+    characters: characters.map((c) => ({
+      id: c.id,
+      name: c.name,
+      classId: c.classId,
+      level: c.level,
+      appearance: parseJson(c.appearance, {}),
+      mapId: c.mapId,
+    })),
+  });
+});
+
+authRouter.post("/characters", async (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth?.startsWith("Bearer ")) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const payload = verifyToken(auth.slice(7));
+  if (!payload) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+
+  const name = String(req.body.name || "").trim();
+  const classId = String(req.body.classId || "") as ClassId;
+  const appearance = (req.body.appearance || {}) as Appearance;
+
+  if (!/^[A-Za-z][A-Za-z0-9_]{2,11}$/.test(name)) {
+    res.status(400).json({ error: "Name must be 3–12 letters/numbers" });
+    return;
+  }
+  if (!["bladewarden", "embermage", "pathfinder"].includes(classId)) {
+    res.status(400).json({ error: "Invalid class" });
+    return;
+  }
+
+  const count = await prisma.character.count({ where: { userId: payload.userId } });
+  if (count >= MAX_CHARS_PER_ACCOUNT) {
+    res.status(400).json({ error: `Max ${MAX_CHARS_PER_ACCOUNT} characters` });
+    return;
+  }
+
+  const taken = await prisma.character.findUnique({ where: { name } });
+  if (taken) {
+    res.status(409).json({ error: "Name taken" });
+    return;
+  }
+
+  const inventory: InventorySlot[] = starterLoadout(classId);
+  const equipment: Equipment = {};
+  const weapon = inventory.find((i) =>
+    ["wooden_blade", "ember_rod", "reed_bow"].includes(i.itemId)
+  );
+  const vest = inventory.find((i) => i.itemId === "cloth_vest");
+  if (weapon) equipment.weapon = weapon.itemId;
+  if (vest) equipment.chest = vest.itemId;
+
+  const character = await prisma.character.create({
+    data: {
+      userId: payload.userId,
+      name,
+      classId,
+      appearance: JSON.stringify({
+        skin: appearance.skin ?? 0,
+        hair: appearance.hair ?? 0,
+        hairColor: appearance.hairColor ?? 0,
+        eyes: appearance.eyes ?? 0,
+        outfit: appearance.outfit ?? 0,
+      }),
+      inventory: JSON.stringify(inventory),
+      equipment: JSON.stringify(equipment),
+      housing: "[]",
+      shards: 50,
+    },
+  });
+
+  res.json({
+    character: {
+      id: character.id,
+      name: character.name,
+      classId: character.classId,
+      level: character.level,
+      appearance: parseJson(character.appearance, {}),
+    },
+  });
+});
+
+authRouter.get("/characters/:id", async (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth?.startsWith("Bearer ")) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const payload = verifyToken(auth.slice(7));
+  if (!payload) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const character = await prisma.character.findFirst({
+    where: { id: req.params.id, userId: payload.userId },
+  });
+  if (!character) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.json({
+    character: {
+      id: character.id,
+      name: character.name,
+      classId: character.classId,
+      level: character.level,
+      xp: character.xp,
+      shards: character.shards,
+      mapId: character.mapId,
+      appearance: parseJson(character.appearance, {}),
+      inventory: parseJson(character.inventory, []),
+      equipment: parseJson(character.equipment, {}),
+      housing: parseJson(character.housing, []),
+      pos: { x: character.posX, y: character.posY, z: character.posZ },
+    },
+  });
+});

@@ -1,0 +1,1096 @@
+import { Room, type Client } from "@colyseus/core";
+import {
+  applyHousingBlueprint,
+  applyResourceCosts,
+  BLOCKS,
+  canAffordSkill,
+  computeDamage,
+  EP_REGEN_DELAY_MS,
+  EP_REGEN_PER_SEC,
+  getMap,
+  getSkill,
+  HP_REGEN_PER_SEC,
+  ITEMS,
+  MAX_EP,
+  MAX_PARTY_SIZE,
+  MAX_SP,
+  MOB_DROPS,
+  PLAYER_HEIGHT,
+  PLAYER_RADIUS,
+  PLAYER_SPEED,
+  PROXIMITY_CHAT_RANGE,
+  ROOM_CAPACITY,
+  SP_REGEN_PER_SEC,
+  statsFor,
+  TICK_MS,
+  xpToNext,
+  type Appearance,
+  type ClientMessage,
+  type Equipment,
+  type InventorySlot,
+  type MapDef,
+  type MapId,
+  type ClassId,
+  getVoxel,
+  isSolidAt,
+} from "@prismara/shared";
+import { prisma } from "../db.js";
+import { verifyToken } from "../auth/routes.js";
+import {
+  DropState,
+  MobState,
+  NpcState,
+  PlayerState,
+  PortalState,
+  ChatLine,
+  WorldState,
+} from "./schema.js";
+
+interface InternalPlayer {
+  sessionId: string;
+  characterId: string;
+  userId: string;
+  inventory: InventorySlot[];
+  equipment: Equipment;
+  atkBonus: number;
+  defBonus: number;
+  skillCd: Map<string, number>;
+  lastEpUse: number;
+  guardUntil: number;
+  partyId: string;
+  pendingInvite?: string;
+  seq: number;
+  vx: number;
+  vz: number;
+}
+
+interface InternalMob {
+  spawnId: string;
+  home: { x: number; y: number; z: number };
+  wander: number;
+  respawnMs: number;
+  atk: number;
+  def: number;
+  xp: number;
+  shards: number;
+  type: string;
+  attackCd: number;
+  telegraphSkill: number;
+  deadAt: number;
+  targetId: string | null;
+  aiTimer: number;
+}
+
+function parseJson<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function dist(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {
+  const dx = ax - bx;
+  const dy = ay - by;
+  const dz = az - bz;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+function rollDrops(type: string): { itemId: string; qty: number }[] {
+  const table = MOB_DROPS[type] || [];
+  const out: { itemId: string; qty: number }[] = [];
+  for (const e of table) {
+    if (Math.random() < e.chance) {
+      const qty = e.min + Math.floor(Math.random() * (e.max - e.min + 1));
+      out.push({ itemId: e.itemId, qty });
+    }
+  }
+  return out;
+}
+
+export class GameRoom extends Room<WorldState> {
+  maxClients = ROOM_CAPACITY;
+
+  private map!: MapDef;
+  private mapId!: MapId;
+  private internals = new Map<string, InternalPlayer>();
+  private mobInternals = new Map<string, InternalMob>();
+  private parties = new Map<string, Set<string>>();
+  private dropSeq = 0;
+  private housingOwnerId: string | null = null;
+  private simulationInterval?: ReturnType<typeof setInterval>;
+  private saveInterval?: ReturnType<typeof setInterval>;
+
+  async onCreate(options: { mapId?: MapId; housingOwnerId?: string }) {
+    this.setState(new WorldState());
+    this.mapId = (options.mapId || "solhaven") as MapId;
+    this.housingOwnerId = options.housingOwnerId || null;
+
+    let map = getMap(this.mapId);
+    if (this.mapId === "housing" && this.housingOwnerId) {
+      const char = await prisma.character.findUnique({ where: { id: this.housingOwnerId } });
+      const edits = char ? parseJson<{ x: number; y: number; z: number; id: number }[]>(char.housing, []) : [];
+      map = applyHousingBlueprint(getMap("housing"), edits);
+      this.setMetadata({ mapId: this.mapId, housingOwnerId: this.housingOwnerId });
+    } else {
+      // Clone voxels so housing edits / dungeon don't mutate shared cache incorrectly for housing
+      map = {
+        ...map,
+        voxels: new Uint8Array(map.voxels),
+        portals: [...map.portals],
+        npcs: [...map.npcs],
+        spawns: map.spawns.map((s) => ({ ...s, position: { ...s.position } })),
+      };
+      this.setMetadata({ mapId: this.mapId });
+    }
+
+    this.map = map;
+    this.state.mapId = this.mapId;
+
+    for (const npc of map.npcs) {
+      const n = new NpcState();
+      n.id = npc.id;
+      n.name = npc.name;
+      n.role = npc.role;
+      n.x = npc.position.x;
+      n.y = npc.position.y;
+      n.z = npc.position.z;
+      this.state.npcs.push(n);
+    }
+
+    for (const p of map.portals) {
+      const ps = new PortalState();
+      ps.id = p.id;
+      ps.label = p.label;
+      ps.to = p.to;
+      ps.x = p.position.x;
+      ps.y = p.position.y;
+      ps.z = p.position.z;
+      ps.radius = p.radius;
+      this.state.portals.push(ps);
+    }
+
+    for (const spawn of map.spawns) {
+      this.spawnMob(spawn);
+    }
+
+    this.onMessage("*", (client, type, message) => {
+      this.handleMessage(client, { type, ...(message as object) } as ClientMessage);
+    });
+
+    // Also accept typed messages sent as full objects
+    this.onMessage("msg", (client, message: ClientMessage) => {
+      this.handleMessage(client, message);
+    });
+
+    this.simulationInterval = setInterval(() => this.tick(), TICK_MS);
+    this.saveInterval = setInterval(() => void this.persistAll(), 15000);
+
+    this.setSeatReservationTime(20);
+  }
+
+  async onAuth(_client: Client, options: { token?: string; characterId?: string }) {
+    if (!options?.token || !options?.characterId) throw new Error("Missing auth");
+    const payload = verifyToken(options.token);
+    if (!payload) throw new Error("Invalid token");
+    const character = await prisma.character.findFirst({
+      where: { id: options.characterId, userId: payload.userId },
+    });
+    if (!character) throw new Error("Character not found");
+    return { userId: payload.userId, character };
+  }
+
+  async onJoin(client: Client, _options: unknown, auth?: { userId: string; character: any }) {
+    if (!auth?.character) throw new Error("Unauthorized join");
+    const character = auth.character;
+    const appearance = parseJson<Appearance>(character.appearance, {
+      skin: 0,
+      hair: 0,
+      hairColor: 0,
+      eyes: 0,
+      outfit: 0,
+    });
+    const inventory = parseJson<InventorySlot[]>(character.inventory, []);
+    const equipment = parseJson<Equipment>(character.equipment, {});
+    const classId = character.classId as ClassId;
+    const stats = statsFor(classId, character.level);
+
+    let atkBonus = 0;
+    let defBonus = 0;
+    let hpBonus = 0;
+    for (const itemId of Object.values(equipment)) {
+      if (!itemId) continue;
+      const def = ITEMS[itemId];
+      if (!def) continue;
+      atkBonus += def.atk || 0;
+      defBonus += def.def || 0;
+      hpBonus += def.hp || 0;
+    }
+
+    const player = new PlayerState();
+    player.id = client.sessionId;
+    player.characterId = character.id;
+    player.name = character.name;
+    player.classId = classId;
+    player.level = character.level;
+    player.x = this.map.spawn.x;
+    player.y = this.map.spawn.y;
+    player.z = this.map.spawn.z;
+    player.hp = stats.maxHp + hpBonus;
+    player.maxHp = stats.maxHp + hpBonus;
+    player.sp = MAX_SP;
+    player.ep = MAX_EP;
+    player.shards = character.shards;
+    player.xp = character.xp;
+    player.skin = appearance.skin;
+    player.hair = appearance.hair;
+    player.hairColor = appearance.hairColor;
+    player.eyes = appearance.eyes;
+    player.outfit = appearance.outfit;
+    player.weapon = equipment.weapon || "";
+    this.state.players.set(client.sessionId, player);
+
+    this.internals.set(client.sessionId, {
+      sessionId: client.sessionId,
+      characterId: character.id,
+      userId: auth.userId,
+      inventory,
+      equipment,
+      atkBonus,
+      defBonus,
+      skillCd: new Map(),
+      lastEpUse: 0,
+      guardUntil: 0,
+      partyId: "",
+      seq: 0,
+      vx: 0,
+      vz: 0,
+    });
+
+    // Defer personal payloads so clients can register onMessage handlers after join
+    this.clock.setTimeout(() => {
+      client.send("inventory", { inventory, equipment, shards: character.shards });
+      client.send("map_meta", {
+        mapId: this.mapId,
+        size: this.map.size,
+        safeZone: this.map.safeZone,
+        voxels: Buffer.from(this.map.voxels).toString("base64"),
+      });
+    }, 50);
+
+    this.pushChat("system", "System", `${character.name} entered ${this.map.name}`);
+  }
+
+  async onLeave(client: Client) {
+    const internal = this.internals.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (internal && player) {
+      await this.persistPlayer(client.sessionId);
+      if (internal.partyId) this.leaveParty(client.sessionId);
+      this.pushChat("system", "System", `${player.name} left`);
+    }
+    this.state.players.delete(client.sessionId);
+    this.internals.delete(client.sessionId);
+  }
+
+  onDispose() {
+    if (this.simulationInterval) clearInterval(this.simulationInterval);
+    if (this.saveInterval) clearInterval(this.saveInterval);
+  }
+
+  private spawnMob(spawn: MapDef["spawns"][number]) {
+    const mob = new MobState();
+    mob.id = spawn.id;
+    mob.type = spawn.type;
+    mob.x = spawn.position.x;
+    mob.y = spawn.position.y;
+    mob.z = spawn.position.z;
+    mob.hp = spawn.hp;
+    mob.maxHp = spawn.hp;
+    mob.level = spawn.level;
+    mob.alive = true;
+    mob.isBoss = !!spawn.isBoss;
+    mob.isElite = !!spawn.isElite;
+    this.state.mobs.set(spawn.id, mob);
+
+    this.mobInternals.set(spawn.id, {
+      spawnId: spawn.id,
+      home: { ...spawn.position },
+      wander: spawn.wander,
+      respawnMs: spawn.respawnMs,
+      atk: spawn.atk,
+      def: spawn.def,
+      xp: spawn.xp,
+      shards: spawn.shards,
+      type: spawn.type,
+      attackCd: 0,
+      telegraphSkill: 0,
+      deadAt: 0,
+      targetId: null,
+      aiTimer: 0,
+    });
+  }
+
+  private handleMessage(client: Client, msg: ClientMessage) {
+    const player = this.state.players.get(client.sessionId);
+    const internal = this.internals.get(client.sessionId);
+    if (!player || !internal) return;
+
+    switch (msg.type) {
+      case "move":
+        this.handleMove(client.sessionId, player, internal, msg);
+        break;
+      case "skill":
+        if (!player.dead) this.handleSkill(client.sessionId, player, internal, msg);
+        break;
+      case "chat":
+        this.handleChat(client.sessionId, player, internal, msg);
+        break;
+      case "interact":
+        this.handleInteract(client, player, msg.targetId);
+        break;
+      case "pickup":
+        this.handlePickup(client, player, internal, msg.dropId);
+        break;
+      case "use_item":
+        this.handleUseItem(client, player, internal, msg.slot);
+        break;
+      case "equip":
+        this.handleEquip(client, player, internal, msg.slot);
+        break;
+      case "unequip":
+        this.handleUnequip(client, player, internal, msg.equipSlot);
+        break;
+      case "place_block":
+        if (this.mapId === "housing") this.handlePlaceBlock(client, player, internal, msg);
+        break;
+      case "remove_block":
+        if (this.mapId === "housing") this.handleRemoveBlock(client, player, internal, msg);
+        break;
+      case "portal":
+        this.handlePortal(client, player, msg.portalId);
+        break;
+      case "party_invite":
+        this.handlePartyInvite(client.sessionId, player, msg.targetName);
+        break;
+      case "party_accept":
+        this.handlePartyAccept(client.sessionId);
+        break;
+      case "party_leave":
+        this.leaveParty(client.sessionId);
+        break;
+      case "respawn":
+        if (player.dead) this.respawnPlayer(player, internal);
+        break;
+    }
+  }
+
+  private handleMove(
+    sessionId: string,
+    player: PlayerState,
+    internal: InternalPlayer,
+    msg: Extract<ClientMessage, { type: "move" }>
+  ) {
+    if (player.dead) return;
+    if (msg.seq < internal.seq) return;
+    internal.seq = msg.seq;
+
+    // Clamp speed
+    const dx = msg.x - player.x;
+    const dz = msg.z - player.z;
+    const distXZ = Math.sqrt(dx * dx + dz * dz);
+    const maxStep = PLAYER_SPEED * (TICK_MS / 1000) * 3.5;
+    let nx = msg.x;
+    let nz = msg.z;
+    if (distXZ > maxStep) {
+      nx = player.x + (dx / distXZ) * maxStep;
+      nz = player.z + (dz / distXZ) * maxStep;
+    }
+
+    // Bounds
+    nx = Math.max(0.5, Math.min(this.map.size.x - 0.5, nx));
+    nz = Math.max(0.5, Math.min(this.map.size.z - 0.5, nz));
+
+    // Simple collision: if target cell solid at feet/body, reject XZ
+    const feetY = Math.floor(player.y);
+    if (isSolidAt(this.map, nx, feetY + 0.5, nz) || isSolidAt(this.map, nx, feetY + 1.2, nz)) {
+      nx = player.x;
+      nz = player.z;
+    }
+
+    // Ground snap
+    let gy = Math.floor(msg.y);
+    while (gy > 0 && !isSolidAt(this.map, nx, gy - 0.1, nz)) gy--;
+    while (gy < this.map.size.y - 2 && isSolidAt(this.map, nx, gy, nz)) gy++;
+    let ny = Math.max(0, Math.min(msg.y, gy + 0.05));
+    // Allow jump arc roughly
+    if (msg.y > gy + 0.2) ny = Math.min(msg.y, gy + 4);
+
+    player.x = nx;
+    player.y = ny;
+    player.z = nz;
+    player.yaw = msg.yaw;
+    internal.vx = msg.vx;
+    internal.vz = msg.vz;
+    player.anim = distXZ > 0.02 ? 1 : 0;
+  }
+
+  private handleSkill(
+    sessionId: string,
+    player: PlayerState,
+    internal: InternalPlayer,
+    msg: Extract<ClientMessage, { type: "skill" }>
+  ) {
+    const skill = getSkill(player.classId as ClassId, msg.skillId);
+    if (!skill) return;
+    const now = Date.now();
+    const last = internal.skillCd.get(skill.id) || 0;
+    if (!canAffordSkill(skill, player.sp, player.ep, now, last)) return;
+
+    const costs = applyResourceCosts(skill, player.sp, player.ep);
+    player.sp = costs.sp;
+    player.ep = costs.ep;
+    internal.skillCd.set(skill.id, now);
+    if (skill.epCost > 0) internal.lastEpUse = now;
+
+    if (skill.blockReduction) {
+      internal.guardUntil = now + 2500;
+    }
+    if (skill.healMul) {
+      player.hp = Math.min(player.maxHp, player.hp + player.maxHp * skill.healMul);
+    }
+
+    // Dash
+    if (skill.dashDistance) {
+      const rad = player.yaw;
+      const dx = Math.sin(rad) * skill.dashDistance;
+      const dz = Math.cos(rad) * skill.dashDistance;
+      let nx = player.x + dx;
+      let nz = player.z + dz;
+      nx = Math.max(0.5, Math.min(this.map.size.x - 0.5, nx));
+      nz = Math.max(0.5, Math.min(this.map.size.z - 0.5, nz));
+      if (!isSolidAt(this.map, nx, Math.floor(player.y) + 0.5, nz)) {
+        player.x = nx;
+        player.z = nz;
+      }
+    }
+
+    player.anim = 2;
+    const stats = statsFor(player.classId as ClassId, player.level);
+    stats.atk += internal.atkBonus;
+
+    const origin = {
+      x: msg.aimX ?? player.x + Math.sin(player.yaw) * 1.2,
+      y: msg.aimY ?? player.y + 1,
+      z: msg.aimZ ?? player.z + Math.cos(player.yaw) * 1.2,
+    };
+
+    // Hit mobs in range/radius
+    const events: { sourceId: string; targetId: string; damage: number; crit: boolean; skillId: string }[] = [];
+    this.state.mobs.forEach((mob, mobId) => {
+      if (!mob.alive) return;
+      const dPlayer = dist(player.x, player.y, player.z, mob.x, mob.y, mob.z);
+      const dAim = dist(origin.x, origin.y, origin.z, mob.x, mob.y, mob.z);
+      const inRange =
+        skill.range <= 3
+          ? dPlayer <= skill.range + skill.radius
+          : dAim <= skill.radius + 1.2 || (dPlayer <= skill.range && dAim <= skill.radius + 2);
+      if (!inRange && !(skill.dashDistance && dPlayer <= skill.radius + 2)) return;
+
+      const mi = this.mobInternals.get(mobId);
+      if (!mi) return;
+      const { damage, crit } = computeDamage(stats, mi.def, skill);
+      if (damage <= 0) return;
+      mob.hp = Math.max(0, mob.hp - damage);
+      events.push({ sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id });
+      mi.targetId = sessionId;
+      if (mob.hp <= 0) this.killMob(mobId, sessionId);
+    });
+
+    this.broadcast("combat", { events, casterId: sessionId, skillId: skill.id, x: origin.x, y: origin.y, z: origin.z });
+  }
+
+  private killMob(mobId: string, killerSessionId: string) {
+    const mob = this.state.mobs.get(mobId);
+    const mi = this.mobInternals.get(mobId);
+    const killer = this.state.players.get(killerSessionId);
+    const internal = this.internals.get(killerSessionId);
+    if (!mob || !mi || !killer || !internal) return;
+
+    mob.alive = false;
+    mob.hp = 0;
+    mi.deadAt = Date.now();
+    mi.targetId = null;
+
+    // XP + shards
+    killer.xp += mi.xp;
+    killer.shards += mi.shards;
+    internal.inventory; // touch
+    while (killer.xp >= xpToNext(killer.level) && killer.level < 20) {
+      killer.xp -= xpToNext(killer.level);
+      killer.level += 1;
+      const stats = statsFor(killer.classId as ClassId, killer.level);
+      const hpBonus = this.equipHpBonus(internal);
+      killer.maxHp = stats.maxHp + hpBonus;
+      killer.hp = killer.maxHp;
+      this.broadcast("levelup", { sessionId: killerSessionId, level: killer.level });
+    }
+
+    // Drops
+    for (const drop of rollDrops(mi.type)) {
+      this.spawnDrop(drop.itemId, drop.qty, mob.x, mob.y, mob.z);
+    }
+
+    this.broadcast("mob_death", { mobId, x: mob.x, y: mob.y, z: mob.z });
+  }
+
+  private spawnDrop(itemId: string, qty: number, x: number, y: number, z: number) {
+    const id = `drop_${++this.dropSeq}`;
+    const d = new DropState();
+    d.id = id;
+    d.itemId = itemId;
+    d.qty = qty;
+    d.x = x + (Math.random() - 0.5);
+    d.y = y;
+    d.z = z + (Math.random() - 0.5);
+    this.state.drops.set(id, d);
+    setTimeout(() => this.state.drops.delete(id), 60000);
+  }
+
+  private equipHpBonus(internal: InternalPlayer): number {
+    let hp = 0;
+    for (const itemId of Object.values(internal.equipment)) {
+      if (!itemId) continue;
+      hp += ITEMS[itemId]?.hp || 0;
+    }
+    return hp;
+  }
+
+  private handleChat(
+    sessionId: string,
+    player: PlayerState,
+    internal: InternalPlayer,
+    msg: Extract<ClientMessage, { type: "chat" }>
+  ) {
+    const text = String(msg.text || "").slice(0, 200).trim();
+    if (!text) return;
+    if (msg.channel === "proximity") {
+      this.state.players.forEach((p, sid) => {
+        if (dist(player.x, player.y, player.z, p.x, p.y, p.z) <= PROXIMITY_CHAT_RANGE) {
+          this.clients.find((c) => c.sessionId === sid)?.send("chat", {
+            channel: "proximity",
+            from: player.name,
+            text,
+            at: Date.now(),
+          });
+        }
+      });
+      return;
+    }
+    if (msg.channel === "party") {
+      if (!internal.partyId) return;
+      const members = this.parties.get(internal.partyId);
+      if (!members) return;
+      for (const sid of members) {
+        this.clients.find((c) => c.sessionId === sid)?.send("chat", {
+          channel: "party",
+          from: player.name,
+          text,
+          at: Date.now(),
+        });
+      }
+      return;
+    }
+    this.pushChat("global", player.name, text);
+  }
+
+  private pushChat(channel: string, from: string, text: string) {
+    const line = new ChatLine();
+    line.channel = channel;
+    line.from = from;
+    line.text = text;
+    line.at = Date.now();
+    this.state.chat.push(line);
+    while (this.state.chat.length > 40) this.state.chat.shift();
+    this.broadcast("chat", { channel, from, text, at: line.at });
+  }
+
+  private handleInteract(client: Client, player: PlayerState, targetId: string) {
+    const npc = this.state.npcs.find((n) => n.id === targetId);
+    if (!npc) return;
+    if (dist(player.x, player.y, player.z, npc.x, npc.y, npc.z) > 4) return;
+    const def = this.map.npcs.find((n) => n.id === targetId);
+    client.send("npc_dialogue", {
+      id: npc.id,
+      name: npc.name,
+      role: npc.role,
+      lines: def?.dialogue || ["..."],
+    });
+  }
+
+  private handlePickup(
+    client: Client,
+    player: PlayerState,
+    internal: InternalPlayer,
+    dropId: string
+  ) {
+    const drop = this.state.drops.get(dropId);
+    if (!drop) return;
+    if (dist(player.x, player.y, player.z, drop.x, drop.y, drop.z) > 3) return;
+    this.addItem(internal, drop.itemId, drop.qty);
+    this.state.drops.delete(dropId);
+    client.send("inventory", {
+      inventory: internal.inventory,
+      equipment: internal.equipment,
+      shards: player.shards,
+    });
+  }
+
+  private addItem(internal: InternalPlayer, itemId: string, qty: number) {
+    const def = ITEMS[itemId];
+    if (!def) return;
+    if (def.stackable) {
+      const existing = internal.inventory.find((s) => s.itemId === itemId);
+      if (existing) {
+        existing.qty = Math.min(def.maxStack, existing.qty + qty);
+        return;
+      }
+    }
+    if (internal.inventory.length >= 40) return;
+    internal.inventory.push({ itemId, qty });
+  }
+
+  private handleUseItem(
+    client: Client,
+    player: PlayerState,
+    internal: InternalPlayer,
+    slot: number
+  ) {
+    const item = internal.inventory[slot];
+    if (!item) return;
+    const def = ITEMS[item.itemId];
+    if (!def || def.type !== "consumable" || !def.heal) return;
+    player.hp = Math.min(player.maxHp, player.hp + def.heal);
+    item.qty -= 1;
+    if (item.qty <= 0) internal.inventory.splice(slot, 1);
+    client.send("inventory", {
+      inventory: internal.inventory,
+      equipment: internal.equipment,
+      shards: player.shards,
+    });
+  }
+
+  private handleEquip(
+    client: Client,
+    player: PlayerState,
+    internal: InternalPlayer,
+    slot: number
+  ) {
+    const item = internal.inventory[slot];
+    if (!item) return;
+    const def = ITEMS[item.itemId];
+    if (!def?.slot) return;
+    const prev = internal.equipment[def.slot];
+    internal.equipment[def.slot] = item.itemId;
+    internal.inventory.splice(slot, 1);
+    if (prev) this.addItem(internal, prev, 1);
+    this.recalcEquipment(player, internal);
+    player.weapon = internal.equipment.weapon || "";
+    client.send("inventory", {
+      inventory: internal.inventory,
+      equipment: internal.equipment,
+      shards: player.shards,
+    });
+  }
+
+  private handleUnequip(
+    client: Client,
+    player: PlayerState,
+    internal: InternalPlayer,
+    equipSlot: keyof Equipment
+  ) {
+    const itemId = internal.equipment[equipSlot];
+    if (!itemId) return;
+    this.addItem(internal, itemId, 1);
+    delete internal.equipment[equipSlot];
+    this.recalcEquipment(player, internal);
+    player.weapon = internal.equipment.weapon || "";
+    client.send("inventory", {
+      inventory: internal.inventory,
+      equipment: internal.equipment,
+      shards: player.shards,
+    });
+  }
+
+  private recalcEquipment(player: PlayerState, internal: InternalPlayer) {
+    let atk = 0;
+    let def = 0;
+    let hp = 0;
+    for (const itemId of Object.values(internal.equipment)) {
+      if (!itemId) continue;
+      const d = ITEMS[itemId];
+      if (!d) continue;
+      atk += d.atk || 0;
+      def += d.def || 0;
+      hp += d.hp || 0;
+    }
+    internal.atkBonus = atk;
+    internal.defBonus = def;
+    const stats = statsFor(player.classId as ClassId, player.level);
+    const ratio = player.hp / player.maxHp;
+    player.maxHp = stats.maxHp + hp;
+    player.hp = Math.max(1, Math.round(player.maxHp * ratio));
+  }
+
+  private handlePlaceBlock(
+    client: Client,
+    player: PlayerState,
+    internal: InternalPlayer,
+    msg: Extract<ClientMessage, { type: "place_block" }>
+  ) {
+    if (this.housingOwnerId && internal.characterId !== this.housingOwnerId) {
+      // visitors cannot edit
+      return;
+    }
+    const { x, y, z, blockId } = msg;
+    if (!BLOCKS[blockId] || blockId === 0) return;
+    if (x < 1 || y < 1 || z < 1 || x >= this.map.size.x - 1 || y >= this.map.size.y - 1 || z >= this.map.size.z - 1)
+      return;
+    if (dist(player.x, player.y, player.z, x + 0.5, y, z + 0.5) > 6) return;
+
+    // Consume from inventory
+    const slotIdx = internal.inventory.findIndex((s) => {
+      const d = ITEMS[s.itemId];
+      return d?.placeBlockId === blockId;
+    });
+    if (slotIdx < 0) return;
+    const slot = internal.inventory[slotIdx];
+    slot.qty -= 1;
+    if (slot.qty <= 0) internal.inventory.splice(slotIdx, 1);
+
+    const i = y * this.map.size.x * this.map.size.z + z * this.map.size.x + x;
+    this.map.voxels[i] = blockId;
+    this.broadcast("voxel", { x, y, z, id: blockId });
+    client.send("inventory", {
+      inventory: internal.inventory,
+      equipment: internal.equipment,
+      shards: player.shards,
+    });
+    void this.saveHousing(internal.characterId);
+  }
+
+  private handleRemoveBlock(
+    client: Client,
+    player: PlayerState,
+    internal: InternalPlayer,
+    msg: Extract<ClientMessage, { type: "remove_block" }>
+  ) {
+    if (this.housingOwnerId && internal.characterId !== this.housingOwnerId) return;
+    const { x, y, z } = msg;
+    if (y <= 0) return;
+    if (dist(player.x, player.y, player.z, x + 0.5, y, z + 0.5) > 6) return;
+    const i = y * this.map.size.x * this.map.size.z + z * this.map.size.x + x;
+    const prev = this.map.voxels[i];
+    if (prev === 0) return;
+    this.map.voxels[i] = 0;
+
+    // Return block pack if possible
+    const pack = Object.values(ITEMS).find((it) => it.placeBlockId === prev);
+    if (pack) this.addItem(internal, pack.id, 1);
+
+    this.broadcast("voxel", { x, y, z, id: 0 });
+    client.send("inventory", {
+      inventory: internal.inventory,
+      equipment: internal.equipment,
+      shards: player.shards,
+    });
+    void this.saveHousing(internal.characterId);
+  }
+
+  private async saveHousing(characterId: string) {
+    if (this.mapId !== "housing") return;
+    const template = getMap("housing");
+    const edits: { x: number; y: number; z: number; id: number }[] = [];
+    for (let y = 0; y < this.map.size.y; y++) {
+      for (let z = 0; z < this.map.size.z; z++) {
+        for (let x = 0; x < this.map.size.x; x++) {
+          const id = getVoxel(this.map, x, y, z);
+          const base = getVoxel(template, x, y, z);
+          if (id !== base) edits.push({ x, y, z, id });
+        }
+      }
+    }
+    await prisma.character.update({
+      where: { id: characterId },
+      data: { housing: JSON.stringify(edits) },
+    });
+  }
+
+  private handlePortal(client: Client, player: PlayerState, portalId: string) {
+    const portal = this.map.portals.find((p) => p.id === portalId);
+    if (!portal) return;
+    if (dist(player.x, player.y, player.z, portal.position.x, portal.position.y, portal.position.z) > portal.radius + 1.5)
+      return;
+    client.send("transfer", {
+      mapId: portal.to,
+      spawn: portal.spawnOnArrival,
+      housingOwnerId: portal.to === "housing" ? this.internals.get(client.sessionId)?.characterId : undefined,
+    });
+  }
+
+  private handlePartyInvite(sessionId: string, player: PlayerState, targetName: string) {
+    let targetSid: string | null = null;
+    this.state.players.forEach((p, sid) => {
+      if (p.name.toLowerCase() === targetName.toLowerCase()) targetSid = sid;
+    });
+    if (!targetSid) return;
+    const targetInternal = this.internals.get(targetSid);
+    if (!targetInternal) return;
+    targetInternal.pendingInvite = sessionId;
+    this.clients
+      .find((c) => c.sessionId === targetSid)
+      ?.send("party_invite", { from: player.name, fromId: sessionId });
+  }
+
+  private handlePartyAccept(sessionId: string) {
+    const internal = this.internals.get(sessionId);
+    const player = this.state.players.get(sessionId);
+    if (!internal?.pendingInvite || !player) return;
+    const leaderSid = internal.pendingInvite;
+    const leaderInternal = this.internals.get(leaderSid);
+    const leader = this.state.players.get(leaderSid);
+    if (!leaderInternal || !leader) return;
+
+    let partyId = leaderInternal.partyId;
+    if (!partyId) {
+      partyId = `party_${leaderSid}`;
+      this.parties.set(partyId, new Set([leaderSid]));
+      leaderInternal.partyId = partyId;
+      leader.partyId = partyId;
+    }
+    const members = this.parties.get(partyId)!;
+    if (members.size >= MAX_PARTY_SIZE) return;
+    if (internal.partyId) this.leaveParty(sessionId);
+    members.add(sessionId);
+    internal.partyId = partyId;
+    player.partyId = partyId;
+    internal.pendingInvite = undefined;
+    this.broadcast("party_update", {
+      partyId,
+      members: [...members].map((sid) => this.state.players.get(sid)?.name).filter(Boolean),
+    });
+  }
+
+  private leaveParty(sessionId: string) {
+    const internal = this.internals.get(sessionId);
+    const player = this.state.players.get(sessionId);
+    if (!internal?.partyId) return;
+    const members = this.parties.get(internal.partyId);
+    members?.delete(sessionId);
+    if (members && members.size <= 1) {
+      for (const sid of members) {
+        const mi = this.internals.get(sid);
+        const mp = this.state.players.get(sid);
+        if (mi) mi.partyId = "";
+        if (mp) mp.partyId = "";
+      }
+      this.parties.delete(internal.partyId);
+    }
+    internal.partyId = "";
+    if (player) player.partyId = "";
+  }
+
+  private respawnPlayer(player: PlayerState, internal: InternalPlayer) {
+    player.dead = false;
+    player.hp = player.maxHp;
+    player.sp = MAX_SP;
+    player.ep = MAX_EP;
+    player.x = this.map.spawn.x;
+    player.y = this.map.spawn.y;
+    player.z = this.map.spawn.z;
+    player.anim = 0;
+    void internal;
+  }
+
+  private tick() {
+    this.state.tick++;
+    const now = Date.now();
+    const dt = TICK_MS / 1000;
+
+    // Player regen
+    this.state.players.forEach((player, sid) => {
+      const internal = this.internals.get(sid);
+      if (!internal || player.dead) return;
+      player.sp = Math.min(MAX_SP, player.sp + SP_REGEN_PER_SEC * dt);
+      if (now - internal.lastEpUse >= EP_REGEN_DELAY_MS) {
+        player.ep = Math.min(MAX_EP, player.ep + EP_REGEN_PER_SEC * dt);
+      }
+      if (!this.map.safeZone) {
+        // slight combat regen only out of combat — always slow HP regen for MVP
+        player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * dt);
+      } else {
+        player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * 2 * dt);
+      }
+      if (player.anim === 2 && this.state.tick % 10 === 0) player.anim = 0;
+    });
+
+    // Mob AI
+    this.state.mobs.forEach((mob, mobId) => {
+      const mi = this.mobInternals.get(mobId);
+      if (!mi) return;
+
+      if (!mob.alive) {
+        if (mi.respawnMs < 900000 && now - mi.deadAt >= mi.respawnMs) {
+          mob.alive = true;
+          mob.hp = mob.maxHp;
+          mob.x = mi.home.x;
+          mob.y = mi.home.y;
+          mob.z = mi.home.z;
+          mob.telegraph = 0;
+        }
+        return;
+      }
+
+      // Find nearest player
+      let nearestSid: string | null = null;
+      let nearestD = 999;
+      let nearestX = 0;
+      let nearestY = 0;
+      let nearestZ = 0;
+      this.state.players.forEach((p, sid) => {
+        if (p.dead) return;
+        const d = dist(mob.x, mob.y, mob.z, p.x, p.y, p.z);
+        if (d < nearestD) {
+          nearestD = d;
+          nearestSid = sid;
+          nearestX = p.x;
+          nearestY = p.y;
+          nearestZ = p.z;
+        }
+      });
+
+      const aggro = mob.isBoss ? 18 : 10;
+      if (nearestSid && nearestD < aggro) {
+        mi.targetId = nearestSid;
+        // Move toward
+        if (nearestD > 1.6) {
+          const dx = nearestX - mob.x;
+          const dz = nearestZ - mob.z;
+          const len = Math.sqrt(dx * dx + dz * dz) || 1;
+          const speed = mob.isBoss ? 3.2 : 2.6;
+          mob.x += (dx / len) * speed * dt;
+          mob.z += (dz / len) * speed * dt;
+        }
+
+        // Boss telegraphs
+        if (mob.isBoss && now > mob.telegraphUntil) {
+          if (mi.attackCd <= 0) {
+            mob.telegraph = 1 + Math.floor(Math.random() * 3);
+            mob.telegraphUntil = now + 1400;
+            mi.telegraphSkill = mob.telegraph;
+            mi.attackCd = 2.5;
+            this.broadcast("telegraph", {
+              mobId,
+              kind: mob.telegraph,
+              x: nearestX,
+              y: nearestY,
+              z: nearestZ,
+              until: mob.telegraphUntil,
+            });
+          }
+        }
+
+        if (mob.isBoss && mi.telegraphSkill && now >= mob.telegraphUntil - 50 && mob.telegraph > 0) {
+          // Resolve telegraph damage
+          const kind = mi.telegraphSkill;
+          this.state.players.forEach((p, sid) => {
+            if (p.dead) return;
+            let hit = false;
+            if (kind === 1) hit = dist(mob.x, mob.y, mob.z, p.x, p.y, p.z) < 4;
+            if (kind === 2) {
+              const d = dist(mob.x, mob.y, mob.z, p.x, p.y, p.z);
+              hit = d > 3 && d < 7;
+            }
+            if (kind === 3) hit = dist(mob.x, mob.y, mob.z, p.x, p.y, p.z) < 12 && Math.abs(p.z - mob.z) < 1.5;
+            if (hit) this.damagePlayer(sid, mi.atk * 1.8, mobId);
+          });
+          mob.telegraph = 0;
+          mi.telegraphSkill = 0;
+        }
+
+        // Basic attack
+        if (!mob.isBoss && nearestD < 1.8 && mi.attackCd <= 0) {
+          this.damagePlayer(nearestSid, mi.atk, mobId);
+          mi.attackCd = 1.4;
+        } else if (mob.isBoss && nearestD < 2.2 && mi.attackCd <= 0 && !mob.telegraph) {
+          this.damagePlayer(nearestSid, mi.atk, mobId);
+          mi.attackCd = 1.6;
+        }
+      } else {
+        // Wander
+        mi.aiTimer -= dt;
+        if (mi.aiTimer <= 0) {
+          mi.aiTimer = 2 + Math.random() * 3;
+          const ang = Math.random() * Math.PI * 2;
+          const tx = mi.home.x + Math.cos(ang) * mi.wander * Math.random();
+          const tz = mi.home.z + Math.sin(ang) * mi.wander * Math.random();
+          mob.x += (tx - mob.x) * 0.15;
+          mob.z += (tz - mob.z) * 0.15;
+        }
+      }
+
+      mi.attackCd = Math.max(0, mi.attackCd - dt);
+    });
+  }
+
+  private damagePlayer(sessionId: string, amount: number, sourceId: string) {
+    const player = this.state.players.get(sessionId);
+    const internal = this.internals.get(sessionId);
+    if (!player || !internal || player.dead) return;
+    let dmg = amount;
+    if (Date.now() < internal.guardUntil) dmg *= 0.45;
+    dmg = Math.max(1, Math.round(dmg * (100 / (100 + internal.defBonus * 5))));
+    player.hp = Math.max(0, player.hp - dmg);
+    player.anim = 3;
+    this.broadcast("combat", {
+      events: [{ sourceId, targetId: sessionId, damage: dmg, crit: false, skillId: "melee" }],
+      casterId: sourceId,
+      skillId: "melee",
+    });
+    if (player.hp <= 0) {
+      player.dead = true;
+      player.anim = 4;
+      this.broadcast("player_death", { sessionId, name: player.name });
+    }
+  }
+
+  private async persistPlayer(sessionId: string) {
+    const player = this.state.players.get(sessionId);
+    const internal = this.internals.get(sessionId);
+    if (!player || !internal) return;
+    await prisma.character.update({
+      where: { id: internal.characterId },
+      data: {
+        level: player.level,
+        xp: Math.floor(player.xp),
+        shards: Math.floor(player.shards),
+        mapId: this.mapId,
+        posX: player.x,
+        posY: player.y,
+        posZ: player.z,
+        inventory: JSON.stringify(internal.inventory),
+        equipment: JSON.stringify(internal.equipment),
+      },
+    });
+  }
+
+  private async persistAll() {
+    for (const sid of this.internals.keys()) {
+      await this.persistPlayer(sid);
+    }
+  }
+}
+
+// silence unused imports in strict builds
+void PLAYER_HEIGHT;
+void PLAYER_RADIUS;

@@ -1,0 +1,84 @@
+import type { ClassId, MapId } from "./constants.js";
+
+export interface Appearance {
+  skin: number;
+  hair: number;
+  hairColor: number;
+  eyes: number;
+  outfit: number;
+}
+
+export interface InventorySlot {
+  itemId: string;
+  qty: number;
+}
+
+export interface Equipment {
+  weapon?: string;
+  head?: string;
+  chest?: string;
+  legs?: string;
+  accessory?: string;
+}
+
+export interface CharacterPublic {
+  id: string;
+  name: string;
+  classId: ClassId;
+  level: number;
+  appearance: Appearance;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+}
+
+/** Client → Server messages */
+export type ClientMessage =
+  | { type: "move"; seq: number; x: number; y: number; z: number; yaw: number; vx: number; vz: number; jumping?: boolean }
+  | { type: "skill"; skillId: string; targetId?: string; aimX?: number; aimY?: number; aimZ?: number }
+  | { type: "chat"; channel: "global" | "proximity" | "party"; text: string }
+  | { type: "interact"; targetId: string }
+  | { type: "pickup"; dropId: string }
+  | { type: "use_item"; slot: number }
+  | { type: "equip"; slot: number }
+  | { type: "unequip"; equipSlot: keyof Equipment }
+  | { type: "place_block"; x: number; y: number; z: number; blockId: number }
+  | { type: "remove_block"; x: number; y: number; z: number }
+  | { type: "portal"; portalId: string }
+  | { type: "party_invite"; targetName: string }
+  | { type: "party_accept" }
+  | { type: "party_leave" }
+  | { type: "respawn" };
+
+export interface ChatEvent {
+  channel: string;
+  from: string;
+  text: string;
+  at: number;
+}
+
+export interface DamageEvent {
+  sourceId: string;
+  targetId: string;
+  damage: number;
+  crit: boolean;
+  skillId: string;
+}
+
+export interface DropEvent {
+  id: string;
+  itemId: string;
+  qty: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface JoinOptions {
+  token: string;
+  characterId: string;
+  mapId?: MapId;
+  housingOwnerId?: string;
+}

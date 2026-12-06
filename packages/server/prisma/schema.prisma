@@ -1,0 +1,39 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String      @id @default(cuid())
+  email        String      @unique
+  passwordHash String
+  createdAt    DateTime    @default(now())
+  characters   Character[]
+}
+
+model Character {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String   @unique
+  classId      String
+  level        Int      @default(1)
+  xp           Int      @default(0)
+  shards       Int      @default(50)
+  mapId        String   @default("solhaven")
+  posX         Float    @default(32)
+  posY         Float    @default(2.1)
+  posZ         Float    @default(32)
+  appearance   String   // JSON
+  inventory    String   // JSON
+  equipment    String   // JSON
+  housing      String   @default("[]") // JSON block edits
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([userId])
+}

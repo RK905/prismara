@@ -1,0 +1,84 @@
+import { create } from "zustand";
+import type { Appearance, ClassId, Equipment, InventorySlot, MapId } from "@prismara/shared";
+
+export interface ChatMessage {
+  channel: string;
+  from: string;
+  text: string;
+  at: number;
+}
+
+interface AppState {
+  token: string | null;
+  email: string | null;
+  characters: {
+    id: string;
+    name: string;
+    classId: ClassId;
+    level: number;
+    appearance: Appearance;
+    mapId: string;
+  }[];
+  selectedCharacterId: string | null;
+  screen: "auth" | "chars" | "create" | "game";
+  inventory: InventorySlot[];
+  equipment: Equipment;
+  shards: number;
+  chat: ChatMessage[];
+  mapId: MapId;
+  dialogue: { name: string; lines: string[] } | null;
+  party: string[];
+  dead: boolean;
+  setAuth: (token: string, email: string) => void;
+  setCharacters: (chars: AppState["characters"]) => void;
+  setScreen: (s: AppState["screen"]) => void;
+  selectCharacter: (id: string) => void;
+  setInventory: (inv: InventorySlot[], eq: Equipment, shards: number) => void;
+  pushChat: (m: ChatMessage) => void;
+  setMapId: (id: MapId) => void;
+  setDialogue: (d: AppState["dialogue"]) => void;
+  setParty: (p: string[]) => void;
+  setDead: (d: boolean) => void;
+  logout: () => void;
+}
+
+export const useStore = create<AppState>((set) => ({
+  token: localStorage.getItem("prismara_token"),
+  email: localStorage.getItem("prismara_email"),
+  characters: [],
+  selectedCharacterId: null,
+  screen: localStorage.getItem("prismara_token") ? "chars" : "auth",
+  inventory: [],
+  equipment: {},
+  shards: 0,
+  chat: [],
+  mapId: "solhaven",
+  dialogue: null,
+  party: [],
+  dead: false,
+  setAuth: (token, email) => {
+    localStorage.setItem("prismara_token", token);
+    localStorage.setItem("prismara_email", email);
+    set({ token, email, screen: "chars" });
+  },
+  setCharacters: (characters) => set({ characters }),
+  setScreen: (screen) => set({ screen }),
+  selectCharacter: (id) => set({ selectedCharacterId: id, screen: "game" }),
+  setInventory: (inventory, equipment, shards) => set({ inventory, equipment, shards }),
+  pushChat: (m) => set((s) => ({ chat: [...s.chat.slice(-80), m] })),
+  setMapId: (mapId) => set({ mapId }),
+  setDialogue: (dialogue) => set({ dialogue }),
+  setParty: (party) => set({ party }),
+  setDead: (dead) => set({ dead }),
+  logout: () => {
+    localStorage.removeItem("prismara_token");
+    localStorage.removeItem("prismara_email");
+    set({
+      token: null,
+      email: null,
+      characters: [],
+      selectedCharacterId: null,
+      screen: "auth",
+    });
+  },
+}));

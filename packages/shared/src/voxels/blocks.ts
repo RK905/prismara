@@ -1,0 +1,40 @@
+export interface BlockDef {
+  id: number;
+  name: string;
+  solid: boolean;
+  color: [number, number, number];
+  /** Atlas face index 0..n */
+  face: number;
+  transparent?: boolean;
+  furniture?: boolean;
+}
+
+export const BLOCKS: Record<number, BlockDef> = {
+  0: { id: 0, name: "air", solid: false, color: [0, 0, 0], face: 0 },
+  1: { id: 1, name: "grass", solid: true, color: [0.35, 0.72, 0.35], face: 1 },
+  2: { id: 2, name: "dirt", solid: true, color: [0.55, 0.38, 0.22], face: 2 },
+  3: { id: 3, name: "stone", solid: true, color: [0.55, 0.55, 0.58], face: 3 },
+  4: { id: 4, name: "wood", solid: true, color: [0.62, 0.42, 0.24], face: 4 },
+  5: { id: 5, name: "leaves", solid: true, color: [0.25, 0.6, 0.3], face: 5, transparent: true },
+  6: { id: 6, name: "sand", solid: true, color: [0.9, 0.82, 0.55], face: 6 },
+  7: { id: 7, name: "crystal", solid: true, color: [0.55, 0.75, 1.0], face: 7 },
+  8: { id: 8, name: "roof", solid: true, color: [0.75, 0.28, 0.28], face: 8 },
+  9: { id: 9, name: "plank", solid: true, color: [0.78, 0.62, 0.4], face: 9 },
+  10: { id: 10, name: "cobble", solid: true, color: [0.45, 0.45, 0.48], face: 10 },
+  11: { id: 11, name: "flower", solid: false, color: [1, 0.45, 0.7], face: 11 },
+  12: { id: 12, name: "water", solid: false, color: [0.25, 0.45, 0.9], face: 12, transparent: true },
+  13: { id: 13, name: "path", solid: true, color: [0.7, 0.6, 0.4], face: 13 },
+  14: { id: 14, name: "brick", solid: true, color: [0.7, 0.45, 0.35], face: 14 },
+  15: { id: 15, name: "gold", solid: true, color: [0.95, 0.8, 0.25], face: 15 },
+  16: { id: 16, name: "dark_stone", solid: true, color: [0.25, 0.22, 0.3], face: 16 },
+  17: { id: 17, name: "prism_glow", solid: true, color: [0.7, 0.9, 1], face: 17 },
+  18: { id: 18, name: "hedge", solid: true, color: [0.2, 0.5, 0.25], face: 18 },
+  19: { id: 19, name: "cloth", solid: true, color: [0.9, 0.9, 0.95], face: 19 },
+  30: { id: 30, name: "chair", solid: true, color: [0.55, 0.35, 0.2], face: 4, furniture: true },
+  31: { id: 31, name: "table", solid: true, color: [0.6, 0.4, 0.22], face: 4, furniture: true },
+  32: { id: 32, name: "lamp", solid: true, color: [1, 0.95, 0.7], face: 17, furniture: true },
+};
+
+export function isSolid(id: number): boolean {
+  return BLOCKS[id]?.solid ?? false;
+}
