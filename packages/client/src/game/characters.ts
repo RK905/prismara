@@ -1,167 +1,1217 @@
 import * as THREE from "three";
-import { CLASSES, type ClassId } from "@prismara/shared";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import type { ClassId } from "@prismara/shared";
 
-const SKIN = [0xffe0bd, 0xf1c27d, 0xe0ac69, 0xc68642, 0x8d5524, 0xffd5c2];
-const HAIR = [0x2b2b2b, 0x5c4033, 0xc4a35a, 0xf2f2f2, 0xd94f70, 0x4a90d9];
-const OUTFIT = [0x4a90d9, 0xe85d4c, 0x3cb371, 0x9b59b6, 0xf39c12, 0x1abc9c];
+/**
+ * Chibi character builder. Two-heads-tall proportions, a sculpted head with the
+ * face painted straight onto it (no floating decal), hair built from lofted
+ * tufts, and a soft two-tone cel shader with cool shadows.
+ */
 
-function toonMat(color: number): THREE.MeshToonMaterial {
-  const gradientMap = new THREE.DataTexture(
-    new Uint8Array([80, 80, 80, 255, 180, 180, 180, 255, 255, 255, 255, 255]),
-    3,
-    1
-  );
-  gradientMap.needsUpdate = true;
-  return new THREE.MeshToonMaterial({ color, gradientMap });
-}
+/* ---------------------------------------------------------------- palettes */
 
-export function createCharacterMesh(opts: {
+export const SKIN_TONES = [0xffe6d3, 0xfbd3b6, 0xf0bb92, 0xd49a6c, 0xa56d47, 0x74492f];
+export const HAIR_COLORS = [0x2e2733, 0x6e4528, 0xf4c552, 0xf5f1e8, 0xf2709f, 0x5f80f2, 0x9160dc, 0x55bd80, 0xdc4c33, 0xf39240];
+export const EYE_COLORS = [0x3f7fe6, 0x8c5c2c, 0x35a868, 0x9160dc, 0xe2942f, 0xdc4a5c];
+export const EYE_SHAPES = ["Bright", "Bold", "Gentle"];
+export const HAIR_STYLES = ["Spiky", "Bob", "Twin Tails", "Long", "Ponytail", "Swept"];
+export const OUTFITS = [
+  { name: "Sky", top: 0x5db2ff, trim: 0xffffff, bottom: 0x33416f, shoe: 0xe84c42 },
+  { name: "Sunny", top: 0xffd24c, trim: 0xff8a3d, bottom: 0x7c4c2c, shoe: 0xffffff },
+  { name: "Rose", top: 0xff82aa, trim: 0xffffff, bottom: 0x7c3d5c, shoe: 0xfff1f5 },
+  { name: "Forest", top: 0x5aba6c, trim: 0xf4e7b5, bottom: 0x5c4832, shoe: 0x7c5432 },
+  { name: "Night", top: 0x45407a, trim: 0xcbaaff, bottom: 0x282444, shoe: 0x9160dc },
+  { name: "Snow", top: 0xf5f2eb, trim: 0x9ca9ba, bottom: 0x5c4db2, shoe: 0x4c7dff },
+];
+
+/** eyes = colour + 6 × shape, so the stored appearance stays one number. */
+export const eyeColorOf = (eyes: number) => ((eyes % 6) + 6) % 6;
+export const eyeShapeOf = (eyes: number) => Math.floor(Math.max(0, eyes) / 6) % 3;
+
+export interface CharacterLook {
   classId: ClassId;
   skin: number;
   hair: number;
   hairColor: number;
+  eyes: number;
   outfit: number;
   name?: string;
-}): THREE.Group {
+  title?: string;
+  tagStyle?: TagStyle;
+}
+
+/* ------------------------------------------------------------------ shader */
+
+const LIGHT_DIR = new THREE.Vector3(0.45, 0.8, 0.5).normalize();
+
+const charVert = /* glsl */ `
+  varying vec3 vNormal;
+  varying vec3 vWorld;
+  varying vec3 vObj;
+  varying vec3 vObjN;
+  void main() {
+    vObj = position;
+    vObjN = normal;
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorld = world.xyz;
+    vNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`;
+
+const charFrag = /* glsl */ `
+  uniform vec3 uColor;
+  uniform vec3 uShade;
+  uniform vec3 uLight;
+  uniform float uSpec;
+  uniform float uGrad;
+  uniform float uWrap;
+  #ifdef FACE
+  uniform sampler2D uFace;
+  uniform float uR;
+  #endif
+  varying vec3 vNormal;
+  varying vec3 vWorld;
+  varying vec3 vObj;
+  varying vec3 vObjN;
+  void main() {
+    vec3 n = normalize(vNormal);
+    vec3 v = normalize(cameraPosition - vWorld);
+    vec3 base = uColor;
+    // top-to-bottom depth so big shapes (hair) don't read flat
+    base *= mix(1.0 - uGrad, 1.0, smoothstep(-0.45, 0.4, vObj.y));
+    #ifdef FACE
+    // soft shadow the fringe throws across the forehead
+    base = mix(base, base * vec3(0.9, 0.74, 0.74), smoothstep(0.18, 0.6, vObj.y / uR) * 0.6);
+    if (vObj.z > 0.0) {
+      vec4 f = texture2D(uFace, vObj.xy / (2.0 * uR) + 0.5);
+      base = mix(base, f.rgb, f.a);
+    }
+    #endif
+    // soft wrapped light: a broad painterly ramp instead of a hard cel edge
+    float w = dot(n, normalize(uLight)) * 0.5 + 0.5 + uWrap;
+    float lit = smoothstep(0.22, 0.8, w);
+    vec3 col = mix(base * uShade, base, lit);
+    col += base * 0.08 * max(n.y, 0.0);
+    float fres = pow(1.0 - max(dot(n, v), 0.0), 2.6);
+    col += vec3(1.0, 0.96, 0.9) * fres * 0.2 * (0.35 + 0.65 * lit);
+    #ifdef HAIR
+    // broad silky sheen around the crown, broken into soft strands
+    vec3 on = normalize(vObjN);
+    float az = atan(on.x, on.z);
+    float streak = 0.5 + 0.5 * sin(az * 17.0 + sin(az * 5.0) * 2.5);
+    float band = smoothstep(0.12, 0.5, on.y) * (1.0 - smoothstep(0.5, 0.92, on.y));
+    col += mix(uColor, vec3(1.0), 0.45) * band * (0.35 + 0.65 * streak) * 0.5 * (0.35 + 0.65 * lit);
+    #else
+    float spec = smoothstep(0.55, 0.95, pow(max(dot(n, normalize(normalize(uLight) + v)), 0.0), 18.0));
+    col += vec3(1.0) * spec * uSpec * 0.6;
+    #endif
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+const SHADE_SKIN = new THREE.Vector3(0.93, 0.74, 0.72);
+const SHADE_COOL = new THREE.Vector3(0.7, 0.66, 0.86);
+
+const matCache = new Map<string, THREE.ShaderMaterial>();
+
+/** Soft-shaded material, cached by colour + flavour. */
+export function charMat(color: number, opts: { spec?: number; grad?: number; hair?: boolean } = {}): THREE.ShaderMaterial {
+  const key = `${color}:${opts.spec ?? 0}:${opts.grad ?? 0}:${opts.hair ? 1 : 0}`;
+  let m = matCache.get(key);
+  if (!m) {
+    m = new THREE.ShaderMaterial({
+      defines: opts.hair ? { HAIR: "" } : {},
+      uniforms: {
+        uColor: { value: new THREE.Color(color) },
+        uShade: { value: SKIN_TONES.includes(color) ? SHADE_SKIN : SHADE_COOL },
+        uLight: { value: LIGHT_DIR },
+        uSpec: { value: opts.spec ?? 0 },
+        uGrad: { value: opts.grad ?? 0 },
+        uWrap: { value: 0 },
+      },
+      vertexShader: charVert,
+      fragmentShader: charFrag,
+    });
+    matCache.set(key, m);
+  }
+  return m;
+}
+
+function headMat(skin: number, face: THREE.Texture): THREE.ShaderMaterial {
+  const m = new THREE.ShaderMaterial({
+    defines: { FACE: "" },
+    uniforms: {
+      uColor: { value: new THREE.Color(skin) },
+      uShade: { value: SHADE_SKIN },
+      uLight: { value: LIGHT_DIR },
+      uSpec: { value: 0 },
+      uGrad: { value: 0 },
+      uWrap: { value: 0.16 },
+      uFace: { value: face },
+      uR: { value: HEAD_R },
+    },
+    vertexShader: charVert,
+    fragmentShader: charFrag,
+  });
+  return m;
+}
+
+/* -------------------------------------------------------------------- face */
+
+const css = (c: number, k = 1) => {
+  const r = Math.min(255, Math.round(((c >> 16) & 255) * k));
+  const g = Math.min(255, Math.round(((c >> 8) & 255) * k));
+  const b = Math.min(255, Math.round((c & 255) * k));
+  return `rgb(${r},${g},${b})`;
+};
+const lighten = (c: number, t: number) => {
+  const r = (c >> 16) & 255;
+  const g = (c >> 8) & 255;
+  const b = c & 255;
+  return `rgb(${Math.round(r + (255 - r) * t)},${Math.round(g + (255 - g) * t)},${Math.round(b + (255 - b) * t)})`;
+};
+
+/**
+ * Paint the face (transparent background) onto a square canvas that maps to the
+ * front of the head: centre = head centre, half-width = head radius.
+ */
+export function paintFace(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  look: { eyes: number; hairColor?: number },
+  closed = false
+) {
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.scale(w / 512, h / 512);
+  const iris = EYE_COLORS[eyeColorOf(look.eyes)];
+  const shape = eyeShapeOf(look.eyes);
+  const brow = css(HAIR_COLORS[(look.hairColor ?? 0) % HAIR_COLORS.length], 0.62);
+  const LINE = "#33203a";
+  const ex = 130;
+  const ey = 322;
+  const hw = 68;
+  const hh = shape === 1 ? 66 : 76;
+  // highlights sit on the same screen side in both eyes
+  const HX = -1;
+
+  // a whisper of blush
+  for (const s of [-1, 1]) {
+    const g = ctx.createRadialGradient(256 + s * 178, 398, 0, 256 + s * 178, 398, 40);
+    g.addColorStop(0, "rgba(255,130,130,0.3)");
+    g.addColorStop(1, "rgba(255,130,130,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(256 + s * 178 - 44, 354, 88, 88);
+  }
+
+  for (const s of [-1, 1]) {
+    ctx.save();
+    ctx.translate(256 + s * ex, ey);
+    ctx.scale(s, 1); // local +x points to the outer side of the face for both eyes
+    // lid tilt: bold eyes slope down toward the nose, gentle eyes droop outward
+    const tilt = shape === 1 ? -0.2 : shape === 2 ? 0.1 : 0;
+
+    if (closed) {
+      ctx.strokeStyle = LINE;
+      ctx.lineCap = "round";
+      ctx.lineWidth = 13;
+      ctx.beginPath();
+      ctx.moveTo(-hw, hh * 0.1);
+      ctx.quadraticCurveTo(0, hh * 0.6, hw, hh * 0.05);
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+
+    // eye opening: a rounded shape with a flatter top
+    const eyePath = () => {
+      ctx.beginPath();
+      ctx.moveTo(-hw, -hh * 0.35 - tilt * hw);
+      ctx.bezierCurveTo(-hw * 0.55, -hh * 0.98 - tilt * hw * 0.4, hw * 0.55, -hh * 0.98 + tilt * hw * 0.4, hw, -hh * 0.35 + tilt * hw);
+      ctx.bezierCurveTo(hw * 1.05, hh * 0.55, hw * 0.55, hh, 0, hh);
+      ctx.bezierCurveTo(-hw * 0.55, hh, -hw * 1.05, hh * 0.55, -hw, -hh * 0.35 - tilt * hw);
+      ctx.closePath();
+    };
+    eyePath();
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.save();
+    eyePath();
+    ctx.clip();
+    // iris fills most of the eye
+    const ig = ctx.createLinearGradient(0, -hh, 0, hh);
+    ig.addColorStop(0, css(iris, 0.42));
+    ig.addColorStop(0.5, css(iris, 0.95));
+    ig.addColorStop(1, lighten(iris, 0.5));
+    ctx.fillStyle = ig;
+    ctx.beginPath();
+    ctx.ellipse(0, 6, hw * 0.86, hh * 0.98, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = css(iris, 0.34);
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    // pupil
+    ctx.fillStyle = css(iris, 0.16);
+    ctx.beginPath();
+    ctx.ellipse(0, 4, hw * 0.4, hh * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // glow pooled at the bottom of the iris
+    const gg = ctx.createRadialGradient(0, hh * 0.72, 0, 0, hh * 0.72, hw * 0.7);
+    gg.addColorStop(0, lighten(iris, 0.75));
+    gg.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = gg;
+    ctx.fillRect(-hw, 0, hw * 2, hh);
+    ctx.globalAlpha = 1;
+    // shadow of the lid across the top
+    const lg = ctx.createLinearGradient(0, -hh, 0, -hh * 0.2);
+    lg.addColorStop(0, "rgba(30,20,50,0.55)");
+    lg.addColorStop(1, "rgba(30,20,50,0)");
+    ctx.fillStyle = lg;
+    ctx.fillRect(-hw, -hh, hw * 2, hh);
+    ctx.restore();
+
+    // highlights
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.ellipse(s * HX * 20, -hh * 0.3, 19, 21, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-s * HX * 20, hh * 0.5, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // thick upper lid, heavier toward the outer corner, with a short tail
+    ctx.fillStyle = LINE;
+    ctx.beginPath();
+    ctx.moveTo(-hw - 5, -hh * 0.3 - tilt * hw);
+    ctx.bezierCurveTo(-hw * 0.55, -hh * 1.17 - tilt * hw * 0.4, hw * 0.55, -hh * 1.22 + tilt * hw * 0.4, hw + 6, -hh * 0.46 + tilt * hw);
+    ctx.lineTo(hw + 20, -hh * 0.3 + tilt * hw);
+    ctx.lineTo(hw + 4, -hh * 0.08 + tilt * hw);
+    ctx.bezierCurveTo(hw * 0.6, -hh * 0.82 + tilt * hw * 0.4, -hw * 0.55, -hh * 0.84 - tilt * hw * 0.4, -hw - 5, -hh * 0.3 - tilt * hw);
+    ctx.closePath();
+    ctx.fill();
+    // faint lower lid
+    ctx.strokeStyle = LINE;
+    ctx.lineCap = "round";
+    ctx.lineWidth = 3.5;
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.moveTo(hw * 0.2, hh + 1);
+    ctx.quadraticCurveTo(hw * 0.75, hh * 0.9, hw * 0.98, hh * 0.45);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // brow: short, thick, tapered
+    ctx.fillStyle = brow;
+    const by = -hh - 26;
+    const bt = shape === 1 ? -0.34 : shape === 2 ? 0.16 : -0.06;
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.8, by - bt * hw * 0.8 + 4);
+    ctx.quadraticCurveTo(0, by - 20, hw * 0.92, by + bt * hw * 0.92 + 2);
+    ctx.quadraticCurveTo(0, by + 6, -hw * 0.8, by - bt * hw * 0.8 + 24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // mouth: tiny
+  ctx.strokeStyle = "#9c4450";
+  ctx.lineCap = "round";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  if (shape === 1) {
+    ctx.moveTo(245, 428);
+    ctx.quadraticCurveTo(256, 421, 267, 428);
+  } else if (shape === 2) {
+    ctx.moveTo(240, 420);
+    ctx.quadraticCurveTo(256, 438, 272, 420);
+  } else {
+    ctx.moveTo(243, 422);
+    ctx.quadraticCurveTo(256, 432, 269, 422);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+const faceCache = new Map<string, THREE.CanvasTexture>();
+function faceTexture(look: CharacterLook, closed = false): THREE.CanvasTexture {
+  const key = `${look.eyes}:${look.hairColor}:${closed}`;
+  let tex = faceCache.get(key);
+  if (tex) return tex;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 512;
+  paintFace(canvas.getContext("2d")!, 512, 512, look, closed);
+  tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  faceCache.set(key, tex);
+  return tex;
+}
+
+/* ---------------------------------------------------------------- geometry */
+
+const HEAD_R = 0.37;
+const HEAD_W = 1.0; // 1 = as wide as it is tall
+const HIP_Y = 0.43;
+
+function add(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, pos?: [number, number, number]) {
+  const m = new THREE.Mesh(geo, mat);
+  if (pos) m.position.set(...pos);
+  m.castShadow = true;
+  parent.add(m);
+  return m;
+}
+
+/** Bake a transform into a geometry so world normals stay correct in the shader. */
+function baked(geo: THREE.BufferGeometry, t: { p?: [number, number, number]; r?: [number, number, number]; s?: [number, number, number] }) {
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(...(t.p ?? [0, 0, 0])),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(...(t.r ?? [0, 0, 0]))),
+    new THREE.Vector3(...(t.s ?? [1, 1, 1]))
+  );
+  geo.applyMatrix4(m);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+let headGeoCache: THREE.BufferGeometry | null = null;
+function headGeometry() {
+  if (headGeoCache) return headGeoCache;
+  const geo = new THREE.SphereGeometry(HEAD_R, 48, 36);
+  const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const d = v.clone().divideScalar(HEAD_R);
+    const down = Math.max(0, -d.y);
+    // round, not tapered: the lower half stays as wide as the top, with full
+    // cheeks low on the face and a shallow, flattened chin
+    const cheek = 1 + 0.07 * Math.exp(-((d.y + 0.45) ** 2) / 0.12);
+    v.x *= cheek * HEAD_W;
+    v.z *= (1 + 0.05 * Math.exp(-((d.y + 0.45) ** 2) / 0.12)) * 0.98;
+    v.y *= 0.98 - 0.07 * Math.min(1, down * 1.4);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+  headGeoCache = geo;
+  return geo;
+}
+
+/** Point on the (slightly squashed) head, in head-local space. az 0 = front, el π/2 = top. */
+function sph(az: number, el: number, r0 = 1.08) {
+  const r = r0 * 1.05;
+  const c = Math.cos(el);
+  return new THREE.Vector3(Math.sin(az) * c * HEAD_R * r * HEAD_W, Math.sin(el) * HEAD_R * r * 0.98, Math.cos(az) * c * HEAD_R * r * 0.98);
+}
+
+type Profile = "spike" | "tail" | "lock";
+const PROFILES: Record<Profile, (t: number) => number> = {
+  spike: (t) => Math.pow(Math.max(0, 1 - Math.pow(t, 2.4)), 0.85) * (0.7 + 0.3 * Math.min(1, t * 4)),
+  tail: (t) => Math.pow(Math.sin(Math.PI * Math.min(1, 0.1 + t * 0.9)), 0.6),
+  lock: (t) => (1 - t * 0.25) * (t > 0.8 ? Math.sqrt(Math.max(0, (1 - t) / 0.2)) : 1) * (0.6 + 0.4 * Math.min(1, t * 5)),
+};
+
+/** A hair tuft: an elliptical cross-section lofted along a curve, flattened against the head. */
+function tuft(points: THREE.Vector3[], r0: number, profile: Profile = "spike", flat = 0.5): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(points);
+  const segs = 14;
+  const sides = 10;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const T = new THREE.Vector3();
+  const N = new THREE.Vector3();
+  const B = new THREE.Vector3();
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const c = curve.getPoint(t);
+    curve.getTangent(t, T);
+    N.copy(c).normalize();
+    N.addScaledVector(T, -N.dot(T));
+    if (N.lengthSq() < 1e-4) N.set(0, 0, 1);
+    N.normalize();
+    B.crossVectors(T, N).normalize();
+    const r = r0 * 1.32 * PROFILES[profile](t);
+    for (let j = 0; j < sides; j++) {
+      const a = (j / sides) * Math.PI * 2;
+      // diamond-ish section: a ridge down the middle of each lock, thin edges
+      const k = 1 - 0.1 * Math.abs(Math.sin(a * 2));
+      const bx = Math.cos(a) * r * k;
+      const nx = Math.sin(a) * r * flat * k;
+      pos.push(c.x + B.x * bx + N.x * nx, c.y + B.y * bx + N.y * nx, c.z + B.z * bx + N.z * nx);
+    }
+  }
+  for (let i = 0; i < segs; i++) {
+    for (let j = 0; j < sides; j++) {
+      const a = i * sides + j;
+      const b = i * sides + ((j + 1) % sides);
+      const c = a + sides;
+      const d = b + sides;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function scalp(backDrop = -0.6): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(HEAD_R * 1.15, 40, 28);
+  const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    v.x *= HEAD_W;
+    v.y *= 1.0;
+    v.z *= 1.0;
+    const d = v.clone().normalize();
+    const w = THREE.MathUtils.smoothstep(d.z, -0.3, 0.5);
+    const minY = THREE.MathUtils.lerp(backDrop, 0.5, w) * HEAD_R;
+    if (v.y < minY) {
+      // tuck everything below the hairline inside the head
+      const k = 0.8;
+      v.set(v.x * k, minY, v.z * k);
+    }
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.deleteAttribute("uv");
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const R = HEAD_R;
+const V = (x: number, y: number, z: number) => new THREE.Vector3(x * R, y * R, z * R);
+
+function bangs(n: number, spread: number, elEnd: number, sweep: number, r0: number, profile: Profile = "spike") {
+  const out: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < n; i++) {
+    const u = n === 1 ? 0 : (i / (n - 1)) * 2 - 1;
+    const az = u * spread;
+    out.push(
+      tuft(
+        [
+          sph(az * 0.3, 1.3, 1.03),
+          sph(az * 0.75 + sweep * 0.25, 0.92, 1.12),
+          sph(az + sweep * 0.65, 0.58, 1.13),
+          // tips dip between the eyes and at the temples, lift over each eye
+          sph(az + sweep, elEnd + 0.3 * Math.sin(Math.PI * Math.abs(u)) - 0.08 * Math.abs(u), 1.1),
+        ],
+        r0 * R,
+        profile,
+        0.5
+      )
+    );
+  }
+  return out;
+}
+
+function backRow(n: number, spread: number, elEnd: number, rEnd: number, r0: number, profile: Profile = "spike") {
+  const out: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < n; i++) {
+    const u = (i / (n - 1)) * 2 - 1;
+    const az = Math.PI + u * spread;
+    out.push(tuft([sph(az, 1.2, 1.03), sph(az, 0.6, 1.13), sph(az, 0.05, 1.14), sph(az, elEnd, rEnd)], r0 * R, profile, 0.55));
+  }
+  return out;
+}
+
+function sideLock(s: number, elEnd: number, rEnd: number, r0: number, profile: Profile = "spike") {
+  return tuft([sph(s * 0.95, 1.15, 1.04), sph(s * 1.22, 0.62, 1.12), sph(s * 1.3, 0.12, 1.12), sph(s * 1.24, elEnd, rEnd)], r0 * R, profile, 0.5);
+}
+
+const hairCache = new Map<number, { hair: THREE.BufferGeometry; accents: THREE.BufferGeometry | null }>();
+
+function hairGeometry(style: number) {
+  const s = ((style % 6) + 6) % 6;
+  const cached = hairCache.get(s);
+  if (cached) return cached;
+  const parts: THREE.BufferGeometry[] = [];
+  const accents: THREE.BufferGeometry[] = [];
+  const ball = (x: number, y: number, z: number, r: number) => {
+    const g = new THREE.SphereGeometry(r * R, 14, 10);
+    g.deleteAttribute("uv");
+    g.translate(x * R, y * R, z * R);
+    return g;
+  };
+
+  if (s === 0) {
+    // Spiky: tousled fringe, flicked-out back, a cowlick on top
+    parts.push(scalp(-0.45));
+    parts.push(...bangs(5, 0.95, 0.02, 0.1, 0.36));
+    parts.push(sideLock(1, -0.42, 1.5, 0.34), sideLock(-1, -0.42, 1.5, 0.34));
+    parts.push(...backRow(7, 1.6, -0.5, 1.6, 0.4));
+    for (let i = 0; i < 5; i++) {
+      const az = Math.PI + (i - 2) * 0.6;
+      parts.push(tuft([sph(az, 1.35, 0.95), sph(az, 1.0, 1.22), sph(az, 0.7, 1.62)], 0.34 * R, "spike", 0.6));
+    }
+    parts.push(tuft([V(0, 0.95, 0.0), V(0.03, 1.3, -0.08), V(0.2, 1.55, 0.02), V(0.42, 1.5, 0.2)], 0.11 * R, "spike", 0.8));
+  } else if (s === 1) {
+    // Bob: blunt fringe, chin-length sides curling in
+    parts.push(scalp(-0.7));
+    parts.push(...bangs(7, 1.0, 0.36, 0, 0.27, "lock"));
+    for (const sg of [1, -1]) {
+      parts.push(tuft([sph(sg * 1.0, 1.1, 1.04), sph(sg * 1.3, 0.5, 1.14), sph(sg * 1.38, -0.2, 1.16), sph(sg * 1.3, -0.72, 1.02)], 0.34 * R, "lock", 0.5));
+      parts.push(tuft([sph(sg * 1.7, 1.1, 1.04), sph(sg * 1.85, 0.4, 1.15), sph(sg * 1.9, -0.25, 1.17), sph(sg * 1.85, -0.75, 1.0)], 0.36 * R, "lock", 0.5));
+    }
+    parts.push(...backRow(7, 1.0, -0.78, 0.98, 0.38, "lock"));
+  } else if (s === 2) {
+    // Twin tails
+    parts.push(scalp(-0.5));
+    parts.push(...bangs(5, 0.9, 0.06, -0.08, 0.35));
+    parts.push(sideLock(1, -0.45, 1.1, 0.2), sideLock(-1, -0.45, 1.1, 0.2));
+    parts.push(...backRow(7, 1.4, -0.4, 1.1, 0.36, "lock"));
+    for (const sg of [1, -1]) {
+      parts.push(
+        tuft([V(sg * 0.9, 0.5, -0.2), V(sg * 1.4, 0.62, -0.3), V(sg * 1.72, 0.1, -0.3), V(sg * 1.7, -0.8, -0.2), V(sg * 1.45, -1.5, -0.1)], 0.46 * R, "tail", 0.8)
+      );
+      accents.push(ball(sg * 1.02, 0.52, -0.22, 0.2));
+    }
+  } else if (s === 3) {
+    // Long: side-swept fringe, straight curtain to the waist
+    parts.push(scalp(-0.9));
+    parts.push(...bangs(5, 0.95, 0.04, 0.14, 0.34));
+    for (const sg of [1, -1]) {
+      parts.push(tuft([sph(sg * 1.0, 1.1, 1.04), sph(sg * 1.28, 0.4, 1.13), V(sg * 1.02, -0.5, 0.42), V(sg * 0.9, -1.35, 0.4)], 0.3 * R, "lock", 0.5));
+    }
+    for (let i = 0; i < 7; i++) {
+      const az = Math.PI + ((i / 6) * 2 - 1) * 1.45;
+      const sx = Math.sin(az);
+      const cz = Math.cos(az);
+      parts.push(tuft([sph(az, 1.15, 1.04), sph(az, 0.35, 1.15), V(sx * 1.12, -0.7, cz * 1.08), V(sx * 1.0, -2.0, cz * 0.95)], 0.42 * R, "lock", 0.5));
+    }
+  } else if (s === 4) {
+    // High ponytail
+    parts.push(scalp(-0.45));
+    parts.push(...bangs(5, 0.9, 0.04, 0.16, 0.35));
+    parts.push(sideLock(1, -0.5, 1.08, 0.18), sideLock(-1, -0.5, 1.08, 0.18));
+    parts.push(...backRow(7, 1.4, -0.3, 1.06, 0.36, "lock"));
+    parts.push(tuft([V(0, 0.7, -0.75), V(0, 1.15, -1.25), V(0, 0.7, -1.8), V(0, -0.3, -1.85), V(0, -1.15, -1.55)], 0.44 * R, "tail", 0.8));
+    accents.push(ball(0, 0.78, -0.86, 0.2));
+  } else {
+    // Swept: long asymmetric fringe over one eye, short neat back
+    parts.push(scalp(-0.5));
+    parts.push(...bangs(5, 0.85, -0.02, 0.4, 0.36));
+    parts.push(sideLock(1, -0.4, 1.4, 0.32), sideLock(-1, -0.3, 1.36, 0.3));
+    parts.push(...backRow(7, 1.5, -0.5, 1.45, 0.38));
+    for (let i = 0; i < 3; i++) {
+      const az = 0.5 + i * 0.5;
+      parts.push(tuft([sph(-0.4, 1.4, 1.0), sph(az * 0.6, 1.2, 1.2), sph(az, 0.95, 1.24)], 0.3 * R, "spike", 0.6));
+    }
+  }
+
+  const strip = (g: THREE.BufferGeometry) => {
+    g.deleteAttribute("uv");
+    return g;
+  };
+  const hair = mergeGeometries(parts.map(strip))!;
+  const result = { hair, accents: accents.length ? mergeGeometries(accents)! : null };
+  hairCache.set(s, result);
+  return result;
+}
+
+const STEEL = 0xd4dcea;
+const GOLD = 0xffcf4d;
+const WOOD = 0x8a5a34;
+
+interface WeaponRig {
+  obj: THREE.Group;
+  back: THREE.Group;
+  hand: THREE.Group;
+  armed: boolean;
+}
+
+/**
+ * Class gear. The weapon is its own group that lives in a holster on the back
+ * and jumps to a mount in the hand while attacking.
+ */
+function addClassGear(torso: THREE.Object3D, arms: { L: THREE.Object3D; R: THREE.Object3D }, classId: ClassId): WeaponRig {
+  const back = new THREE.Group();
+  back.position.set(0, 0.24, -0.155);
+  torso.add(back);
+  const hand = new THREE.Group();
+  const obj = new THREE.Group();
+
+  if (classId === "bladewarden") {
+    for (const arm of [arms.L, arms.R]) {
+      const g = new THREE.SphereGeometry(0.085, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55);
+      add(arm, baked(g, { p: [0, 0.005, 0], s: [1, 0.85, 1] }), charMat(STEEL, { spec: 0.5 }));
+    }
+    // sword: origin at the grip, blade along +Y
+    const blade = new THREE.Shape();
+    blade.moveTo(-0.04, 0.05);
+    blade.lineTo(0.04, 0.05);
+    blade.lineTo(0.045, 0.5);
+    blade.lineTo(0, 0.62);
+    blade.lineTo(-0.045, 0.5);
+    blade.closePath();
+    const bladeGeo = new THREE.ExtrudeGeometry(blade, { depth: 0.02, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.008, bevelSegments: 1 });
+    add(obj, baked(bladeGeo, { p: [0, 0, -0.01] }), charMat(0xeaf2ff, { spec: 0.7 }));
+    add(obj, baked(new RoundedBoxGeometry(0.22, 0.05, 0.055, 2, 0.018), { p: [0, 0.045, 0] }), charMat(GOLD, { spec: 0.4 }));
+    add(obj, baked(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 10), { p: [0, -0.03, 0] }), charMat(WOOD));
+    add(obj, baked(new THREE.SphereGeometry(0.036, 12, 10), { p: [0, -0.1, 0] }), charMat(GOLD, { spec: 0.4 }));
+    back.rotation.z = Math.PI - 0.5; // slung blade-down across the back
+    back.position.y = 0.44;
+    back.position.x = -0.14;
+    back.position.z = -0.19;
+    arms.R.add(hand);
+    hand.position.set(0, -0.29, 0.02);
+    hand.rotation.x = Math.PI / 2; // blade points forward out of the fist
+  } else if (classId === "embermage") {
+    const cape = new THREE.LatheGeometry(
+      [new THREE.Vector2(0.2, 0.2), new THREE.Vector2(0.24, 0.19), new THREE.Vector2(0.225, 0.26), new THREE.Vector2(0.16, 0.38), new THREE.Vector2(0.07, 0.435)],
+      28
+    );
+    add(torso, baked(cape, { s: [1, 1, 0.86] }), charMat(0xc8402f));
+    // staff: origin at the grip, head along +Y
+    add(obj, baked(new THREE.CylinderGeometry(0.02, 0.024, 0.8, 10), { p: [0, 0.1, 0] }), charMat(WOOD));
+    add(obj, baked(new THREE.TorusGeometry(0.065, 0.02, 8, 18, Math.PI * 1.5), { p: [0, 0.55, 0], r: [0, 0, -Math.PI * 0.25] }), charMat(GOLD, { spec: 0.4 }));
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), new THREE.MeshBasicMaterial({ color: 0xffa23a }));
+    orb.position.set(0, 0.55, 0);
+    obj.add(orb);
+    back.rotation.z = -0.5;
+    back.position.y = 0.14;
+    arms.R.add(hand);
+    hand.position.set(0, -0.29, 0.02);
+    hand.rotation.x = 2.4; // staff head leads the hand, so a forward thrust points it at the target
+  } else {
+    add(torso, baked(new THREE.TorusGeometry(0.085, 0.042, 10, 22), { p: [0, 0.415, 0], r: [Math.PI / 2, 0, 0], s: [1, 1, 0.9] }), charMat(0x3fae6a));
+    add(torso, baked(new RoundedBoxGeometry(0.07, 0.2, 0.03, 2, 0.012), { p: [0.07, 0.3, -0.135], r: [0.25, 0, -0.2] }), charMat(0x3fae6a));
+    const quiver = new THREE.Group();
+    quiver.position.set(0.02, 0.26, -0.16);
+    quiver.rotation.z = 0.5;
+    torso.add(quiver);
+    add(quiver, baked(new THREE.CylinderGeometry(0.05, 0.042, 0.3, 12), {}), charMat(0x9a6a3c));
+    for (const dx of [-0.02, 0.015, 0.04]) {
+      add(quiver, baked(new THREE.ConeGeometry(0.018, 0.06, 6), { p: [dx, 0.18, 0] }), charMat(0xf4f1e8));
+    }
+    // bow: grip at the origin, limbs along Z, belly toward -Y (forward when the arm is raised)
+    const arc = new THREE.TorusGeometry(0.3, 0.018, 8, 24, Math.PI * 0.8);
+    arc.rotateZ(Math.PI * 0.1);
+    arc.rotateY(Math.PI / 2);
+    arc.rotateX(Math.PI);
+    arc.translate(0, 0.24, 0);
+    add(obj, baked(arc, {}), charMat(WOOD));
+    add(obj, baked(new THREE.CylinderGeometry(0.004, 0.004, 0.56, 4), { r: [Math.PI / 2, 0, 0], p: [0, 0.062, 0] }), charMat(0xf4f1e8));
+    back.rotation.set(0, Math.PI / 2, -0.5);
+    back.position.set(-0.04, 0.3, -0.19);
+    arms.L.add(hand);
+    hand.position.set(0, -0.29, 0);
+  }
+  // chibi proportions want oversized, readable weapons
+  // (a little smaller while slung on the back so they don't dwarf the body)
+  obj.userData.handScale = classId === "bladewarden" ? 1.5 : classId === "embermage" ? 1.3 : 1.4;
+  obj.userData.backScale = classId === "bladewarden" ? 1.05 : 1.1;
+  obj.scale.setScalar(obj.userData.backScale);
+  back.add(obj);
+  return { obj, back, hand, armed: false };
+}
+
+function setArmed(w: WeaponRig, armed: boolean) {
+  if (w.armed === armed) return;
+  w.armed = armed;
+  (armed ? w.hand : w.back).add(w.obj);
+  w.obj.scale.setScalar(armed ? w.obj.userData.handScale : w.obj.userData.backScale);
+}
+
+export function createCharacterMesh(opts: CharacterLook): THREE.Group {
   const root = new THREE.Group();
   root.name = "character";
+  const skinC = SKIN_TONES[((opts.skin % SKIN_TONES.length) + SKIN_TONES.length) % SKIN_TONES.length];
+  const hairC = HAIR_COLORS[((opts.hairColor % HAIR_COLORS.length) + HAIR_COLORS.length) % HAIR_COLORS.length];
+  const outfit = OUTFITS[((opts.outfit % OUTFITS.length) + OUTFITS.length) % OUTFITS.length];
+  const skin = charMat(skinC);
+  const top = charMat(outfit.top);
+  const trim = charMat(outfit.trim);
+  const bottom = charMat(outfit.bottom);
+  const shoe = charMat(outfit.shoe);
 
-  const skin = SKIN[opts.skin % SKIN.length];
-  const hair = HAIR[opts.hairColor % HAIR.length];
-  const outfit = OUTFIT[opts.outfit % OUTFIT.length];
-  const accent = new THREE.Color(CLASSES[opts.classId].color).getHex();
+  const rig = new THREE.Group();
+  root.add(rig);
 
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.55, 4, 8), toonMat(outfit));
-  body.position.y = 0.85;
-  body.castShadow = true;
-  root.add(body);
+  /* legs: short, sturdy, planted apart */
+  const hips = new THREE.Group();
+  hips.position.y = HIP_Y;
+  rig.add(hips);
+  const legs: THREE.Group[] = [];
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Group();
+    leg.position.set(s * 0.108, 0, 0);
+    hips.add(leg);
+    const lg = new THREE.Group();
+    lg.rotation.z = s * 0.13;
+    lg.scale.set(1.16, 1, 1.16);
+    leg.add(lg);
+    add(lg, baked(new THREE.CylinderGeometry(0.098, 0.122, 0.17, 20), { p: [0, -0.055, 0] }), bottom);
+    add(lg, baked(new THREE.CylinderGeometry(0.072, 0.084, 0.2, 18), { p: [0, -0.2, 0] }), skin);
+    // big rounded shoe with a flat sole
+    const sg = new THREE.SphereGeometry(0.128, 24, 16);
+    const sp = sg.getAttribute("position") as THREE.BufferAttribute;
+    for (let i = 0; i < sp.count; i++) {
+      const y = Math.max(-0.055, sp.getY(i) * 0.82);
+      sp.setXYZ(i, sp.getX(i) * 0.95, y, sp.getZ(i) * 1.4);
+    }
+    add(lg, baked(sg, { p: [0, -0.345, 0.05] }), shoe);
+    add(lg, baked(new THREE.CylinderGeometry(0.124, 0.124, 0.026, 24), { p: [0, -0.402, 0.05], s: [0.96, 1, 1.42] }), charMat(0xffffff));
+    add(lg, baked(new THREE.TorusGeometry(0.08, 0.022, 8, 18), { p: [0, -0.285, 0.005], r: [Math.PI / 2, 0, 0] }), trim);
+    legs.push(leg);
+  }
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), toonMat(skin));
-  head.position.y = 1.55;
-  head.castShadow = true;
-  root.add(head);
-
-  const hairMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.3, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
-    toonMat(hair)
+  /* torso: a short bell that flares at the hem */
+  const torso = new THREE.Group();
+  torso.position.y = HIP_Y;
+  rig.add(torso);
+  add(torso, baked(new THREE.SphereGeometry(0.175, 22, 16), { p: [0, -0.015, 0], s: [1.12, 0.6, 0.92] }), bottom);
+  const shirt = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.0, -0.005),
+      new THREE.Vector2(0.17, -0.008),
+      new THREE.Vector2(0.203, 0.012),
+      new THREE.Vector2(0.2, 0.07),
+      new THREE.Vector2(0.176, 0.19),
+      new THREE.Vector2(0.15, 0.3),
+      new THREE.Vector2(0.118, 0.385),
+      new THREE.Vector2(0.06, 0.43),
+      new THREE.Vector2(0.0, 0.435),
+    ],
+    36
   );
-  hairMesh.position.y = 1.68;
-  hairMesh.rotation.x = 0.15 + opts.hair * 0.05;
-  root.add(hairMesh);
+  add(torso, baked(shirt, { s: [1.1, 1, 0.9] }), top);
+  add(torso, baked(new THREE.TorusGeometry(0.196, 0.018, 8, 36), { p: [0, 0.02, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1, 0.9] }), trim);
+  add(torso, baked(new THREE.TorusGeometry(0.068, 0.022, 8, 20), { p: [0, 0.418, 0], r: [Math.PI / 2, 0, 0] }), trim);
+  add(torso, baked(new THREE.CylinderGeometry(0.05, 0.055, 0.08, 14), { p: [0, 0.455, 0] }), skin);
 
-  // Eyes
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1a1a2e });
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), eyeMat);
-  const eyeR = eyeL.clone();
-  eyeL.position.set(-0.09, 1.58, 0.24);
-  eyeR.position.set(0.09, 1.58, 0.24);
-  root.add(eyeL, eyeR);
+  /* arms: held out from the body, widening down to big mitten fists */
+  const arms: THREE.Group[] = [];
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Group();
+    arm.position.set(s * 0.168, 0.35, 0);
+    arm.scale.setScalar(1.2);
+    arm.rotation.z = s * 0.44;
+    arm.userData.restZ = s * 0.44;
+    arm.rotation.order = "YXZ"; // lets an attack yaw a raised arm toward the target
+    torso.add(arm);
+    add(arm, baked(new THREE.SphereGeometry(0.068, 16, 12), {}), top);
+    add(arm, baked(new THREE.CylinderGeometry(0.064, 0.086, 0.12, 18), { p: [0, -0.055, 0] }), top);
+    add(arm, baked(new THREE.TorusGeometry(0.082, 0.015, 8, 18), { p: [0, -0.115, 0], r: [Math.PI / 2, 0, 0] }), trim);
+    add(arm, baked(new THREE.CylinderGeometry(0.05, 0.06, 0.14, 14), { p: [0, -0.17, 0] }), skin);
+    add(arm, baked(new THREE.SphereGeometry(0.076, 18, 14), { p: [0, -0.275, 0.008], s: [1, 1.05, 1.05] }), skin);
+    arms.push(arm);
+  }
 
-  // Arms
-  const armMat = toonMat(outfit);
-  const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.35, 3, 6), armMat);
-  const armR = armL.clone();
-  armL.position.set(-0.38, 0.95, 0);
-  armR.position.set(0.38, 0.95, 0);
-  root.add(armL, armR);
+  const weapon = addClassGear(torso, { L: arms[0], R: arms[1] }, opts.classId);
 
-  // Legs
-  const legMat = toonMat(0x2c3e50);
-  const legL = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.35, 3, 6), legMat);
-  const legR = legL.clone();
-  legL.position.set(-0.14, 0.3, 0);
-  legR.position.set(0.14, 0.3, 0);
-  root.add(legL, legR);
+  /* head */
+  const head = new THREE.Group();
+  head.position.set(0, 0.48 + HEAD_R * 0.86, 0);
+  torso.add(head);
+  const faceMat = headMat(skinC, faceTexture(opts));
+  add(head, headGeometry(), faceMat);
+  for (const s of [-1, 1]) {
+    add(head, baked(new THREE.SphereGeometry(0.07, 14, 10), { p: [s * 0.375, -0.07, -0.01], s: [0.45, 1, 0.8] }), skin);
+  }
+  const { hair, accents } = hairGeometry(opts.hair);
+  add(head, hair, charMat(hairC, { grad: 0.3, hair: true }));
+  if (accents) add(head, accents, charMat(outfit.top, { spec: 0.3 }));
 
-  // Weapon hint
-  const weapon = new THREE.Mesh(
-    opts.classId === "pathfinder"
-      ? new THREE.BoxGeometry(0.08, 0.8, 0.08)
-      : opts.classId === "embermage"
-        ? new THREE.CylinderGeometry(0.04, 0.06, 0.9, 6)
-        : new THREE.BoxGeometry(0.12, 0.7, 0.05),
-    toonMat(accent)
+  // contact shadow
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.3, 20),
+    new THREE.MeshBasicMaterial({ color: 0x1a1428, transparent: true, opacity: 0.26, depthWrite: false })
   );
-  weapon.position.set(0.45, 0.95, 0.1);
-  weapon.rotation.z = opts.classId === "pathfinder" ? 0.2 : -0.3;
-  root.add(weapon);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.02;
+  root.add(shadow);
 
-  // Nameplate later via CSS2D or sprite — simple sprite text substitute
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 64;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "rgba(0,0,0,0.45)";
-  ctx.roundRect(20, 12, 216, 40, 10);
-  ctx.fill();
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 28px Nunito, sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(opts.name || "Player", 128, 40);
-  const tex = new THREE.CanvasTexture(canvas);
-  const sprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false })
-  );
-  sprite.position.y = 2.15;
-  sprite.scale.set(1.6, 0.4, 1);
-  root.add(sprite);
+  if (opts.name) {
+    const tag = makeNameTag(opts.name, { style: opts.tagStyle ?? "player", title: opts.title });
+    tag.position.y = opts.title ? 1.92 : 1.8;
+    root.add(tag);
+  }
 
-  (root as any).userData.parts = { armL, armR, legL, legR, body };
+  root.userData.parts = { rig, torso, armL: arms[0], armR: arms[1], legL: legs[0], legR: legs[1], head };
+  root.userData.weapon = weapon;
+  root.userData.classId = opts.classId;
+  root.userData.face = { mat: faceMat, open: faceTexture(opts), closed: faceTexture(opts, true), seed: Math.random() * 4 };
   return root;
 }
 
+/* --------------------------------------------------------------- animation */
+
+export type AttackStyle = "slash" | "spin" | "smash" | "guard" | "dash" | "roll" | "cast" | "burst" | "shoot";
+
+const SKILL_STYLE: Record<string, AttackStyle> = {
+  bw_slash: "slash",
+  bw_cleave: "spin",
+  bw_guard: "guard",
+  bw_smash: "smash",
+  bw_dash: "dash",
+  em_bolt: "cast",
+  em_nova: "burst",
+  em_beam: "cast",
+  em_ward: "burst",
+  em_blink: "dash",
+  pf_shot: "shoot",
+  pf_volley: "shoot",
+  pf_pierce: "shoot",
+  pf_trap: "smash",
+  pf_roll: "roll",
+};
+const STYLE_DUR: Record<AttackStyle, number> = {
+  slash: 0.4,
+  spin: 0.5,
+  smash: 0.62,
+  guard: 0.7,
+  dash: 0.35,
+  roll: 0.45,
+  cast: 0.48,
+  burst: 0.65,
+  shoot: 0.5,
+};
+const CLASS_DEFAULT: Record<ClassId, AttackStyle> = { bladewarden: "slash", embermage: "cast", pathfinder: "shoot" };
+
+export function attackStyleFor(skillId: string, classId: ClassId): AttackStyle {
+  return SKILL_STYLE[skillId] ?? CLASS_DEFAULT[classId];
+}
+
+/** Start an attack animation. `t` is the same clock passed to animateCharacter. Returns the style used. */
+export function triggerAttack(root: THREE.Group, skillId: string, t: number): AttackStyle {
+  const style = attackStyleFor(skillId, (root.userData.classId ?? "bladewarden") as ClassId);
+  const prev = root.userData.attack as { style: AttackStyle; combo: number; t0: number } | undefined;
+  // alternate the basic slash direction for a simple combo feel
+  const combo = prev && prev.style === style && t - prev.t0 < 1.2 ? prev.combo + 1 : 0;
+  root.userData.attack = { style, t0: t, dur: STYLE_DUR[style], combo };
+  root.userData.armedUntil = t + STYLE_DUR[style] + 3;
+  return style;
+}
+
+/** Piecewise eased interpolation over keyframes [time, value]. */
+function key(u: number, ...k: [number, number][]) {
+  if (u <= k[0][0]) return k[0][1];
+  for (let i = 1; i < k.length; i++) {
+    if (u <= k[i][0]) {
+      const x = (u - k[i - 1][0]) / (k[i][0] - k[i - 1][0]);
+      const e = x * x * (3 - 2 * x);
+      return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * e;
+    }
+  }
+  return k[k.length - 1][1];
+}
+
 export function animateCharacter(root: THREE.Group, anim: number, t: number) {
-  const parts = (root as any).userData.parts;
-  if (!parts) return;
-  const swing = anim === 1 ? Math.sin(t * 10) * 0.45 : anim === 2 ? Math.sin(t * 20) * 0.6 : 0;
-  parts.armL.rotation.x = swing;
-  parts.armR.rotation.x = -swing;
-  parts.legL.rotation.x = -swing * 0.8;
-  parts.legR.rotation.x = swing * 0.8;
+  const p = root.userData.parts as
+    | { rig: THREE.Group; torso: THREE.Group; armL: THREE.Group; armR: THREE.Group; legL: THREE.Group; legR: THREE.Group; head: THREE.Group }
+    | undefined;
+  if (!p) return;
+
+  // blink
+  const face = root.userData.face as { mat: THREE.ShaderMaterial; open: THREE.Texture; closed: THREE.Texture; seed: number } | undefined;
+  if (face) face.mat.uniforms.uFace.value = (t + face.seed) % 3.6 < 0.13 || anim === 4 ? face.closed : face.open;
+
+  const weapon = root.userData.weapon as WeaponRig | undefined;
+  p.rig.rotation.set(0, 0, 0);
   if (anim === 4) {
-    root.rotation.x = Math.PI / 2;
-  } else {
-    root.rotation.x = 0;
+    p.rig.rotation.x = -Math.PI / 2;
+    p.rig.position.y = 0.2;
+    if (weapon) setArmed(weapon, false);
+    return;
+  }
+
+  const run = anim === 1;
+  const hurt = anim === 3;
+  const stride = Math.sin(t * 11);
+  const breathe = Math.sin(t * 2.2);
+  const armed = (root.userData.armedUntil ?? 0) > t;
+  if (weapon) setArmed(weapon, armed);
+
+  p.legL.rotation.x = run ? -stride * 0.85 : 0;
+  p.legR.rotation.x = run ? stride * 0.85 : 0;
+  p.legL.rotation.z = p.legR.rotation.z = 0;
+  p.torso.rotation.set(run ? 0.14 : hurt ? -0.25 : 0, run ? stride * 0.08 : 0, 0);
+  p.torso.position.y = HIP_Y + (run ? 0 : breathe * 0.006);
+  const restL = p.armL.userData.restZ as number;
+  const restR = p.armR.userData.restZ as number;
+  // combat stance: weapon arm held ready in front instead of dangling
+  const readyR = armed && weapon?.hand.parent === p.armR ? -0.75 : 0;
+  const readyL = armed && weapon?.hand.parent === p.armL ? -0.6 : 0;
+  p.armL.rotation.set(readyL || (run ? stride * 0.9 : breathe * 0.04), 0, restL + (run ? -0.05 : breathe * 0.02));
+  p.armR.rotation.set(readyR || (run ? -stride * 0.9 : -breathe * 0.04), 0, restR - (run ? -0.05 : breathe * 0.02));
+  p.head.rotation.set(run ? -0.08 : hurt ? 0.25 : 0, 0, run ? 0 : Math.sin(t * 1.1) * 0.035);
+  p.rig.position.y = run ? Math.abs(Math.cos(t * 11)) * 0.05 : 0;
+
+  const a = root.userData.attack as { style: AttackStyle; t0: number; dur: number; combo: number } | undefined;
+  if (!a) return;
+  const u = (t - a.t0) / a.dur;
+  if (u < 0 || u >= 1) {
+    root.userData.attack = undefined;
+    return;
+  }
+  const R = p.armR.rotation;
+  const L = p.armL.rotation;
+  const T = p.torso.rotation;
+  const flip = a.combo % 2 ? -1 : 1;
+
+  switch (a.style) {
+    case "slash": {
+      // wind up over the shoulder, cut diagonally across the body, follow through
+      R.x = key(u, [0, -0.8], [0.22, -2.9], [0.5, -0.9], [0.72, 0.15], [1, -0.75]);
+      R.z = restR + key(u, [0, 0], [0.22, 0.55 * flip], [0.6, -0.7 * flip], [1, 0]);
+      T.y = key(u, [0, 0], [0.22, -0.55 * flip], [0.6, 0.75 * flip], [1, 0]);
+      T.x = key(u, [0, 0], [0.22, -0.12], [0.55, 0.3], [1, 0]);
+      L.x = key(u, [0, 0], [0.3, 0.5], [1, 0]);
+      p.rig.position.y += key(u, [0, 0], [0.3, 0.06], [0.55, 0], [1, 0]);
+      break;
+    }
+    case "spin": {
+      p.rig.rotation.y = key(u, [0, 0], [0.12, -0.5], [0.8, Math.PI * 2 + 0.2], [1, Math.PI * 2]);
+      R.x = -1.45;
+      R.z = restR + key(u, [0, 0], [0.15, 1.1], [0.85, 1.1], [1, 0]);
+      L.z = restL - key(u, [0, 0], [0.15, 0.9], [0.85, 0.9], [1, 0]);
+      T.x = 0.12;
+      break;
+    }
+    case "smash": {
+      R.x = L.x = key(u, [0, 0], [0.38, -3.0], [0.55, -0.9], [0.8, -0.7], [1, 0]);
+      R.z = restR - 0.25;
+      L.z = restL + 0.25;
+      T.x = key(u, [0, 0], [0.38, -0.3], [0.55, 0.5], [0.8, 0.45], [1, 0]);
+      p.rig.position.y = key(u, [0, 0], [0.36, 0.42], [0.55, -0.04], [1, 0]);
+      p.legL.rotation.x = p.legR.rotation.x = key(u, [0, 0], [0.36, 0.7], [0.55, -0.2], [1, 0]);
+      break;
+    }
+    case "guard": {
+      const hold = key(u, [0, 0], [0.15, 1], [0.8, 1], [1, 0]);
+      L.x = -1.5 * hold;
+      L.z = restL + 0.9 * hold;
+      R.x = -0.9 * hold;
+      T.y = 0.4 * hold;
+      p.rig.position.y = -0.05 * hold;
+      p.legL.rotation.z = -0.25 * hold;
+      p.legR.rotation.z = 0.25 * hold;
+      break;
+    }
+    case "dash": {
+      const lean = key(u, [0, 0], [0.2, 1], [0.7, 1], [1, 0]);
+      T.x = 0.75 * lean;
+      R.x = L.x = 1.1 * lean;
+      p.head.rotation.x = -0.5 * lean;
+      p.legL.rotation.x = -0.9 * lean;
+      p.legR.rotation.x = 0.7 * lean;
+      break;
+    }
+    case "roll": {
+      p.rig.rotation.x = key(u, [0, 0], [0.85, Math.PI * 2], [1, Math.PI * 2]);
+      p.rig.position.y = 0.35 * Math.sin(Math.min(1, u / 0.85) * Math.PI);
+      T.x = 0.6;
+      R.x = L.x = -1.2;
+      p.legL.rotation.x = p.legR.rotation.x = -1.3;
+      break;
+    }
+    case "cast": {
+      // draw the staff back, then thrust it at the target
+      R.x = key(u, [0, -0.75], [0.3, -0.25], [0.5, -1.35], [0.75, -1.25], [1, -0.75]);
+      R.z = restR + key(u, [0, 0], [0.3, 0.5], [0.5, -0.25], [1, 0]);
+      L.x = key(u, [0, 0], [0.3, -0.4], [0.5, 0.5], [1, 0]);
+      T.y = key(u, [0, 0], [0.3, -0.5], [0.5, 0.35], [1, 0]);
+      T.x = key(u, [0, 0], [0.3, -0.18], [0.5, 0.22], [1, 0]);
+      break;
+    }
+    case "burst": {
+      const up = key(u, [0, 0], [0.35, 1], [0.7, 1], [1, 0]);
+      R.x = -2.9 * up;
+      L.x = -2.9 * up;
+      R.z = restR + 0.35 * up;
+      L.z = restL - 0.35 * up;
+      T.x = -0.15 * up;
+      p.head.rotation.x = -0.3 * up;
+      p.rig.position.y = key(u, [0, 0], [0.35, 0.2], [0.7, 0.24], [1, 0]);
+      break;
+    }
+    case "shoot": {
+      // side-on stance, bow arm out, draw hand pulls back then snaps forward
+      const aim = key(u, [0, 0], [0.18, 1], [0.8, 1], [1, 0]);
+      T.y = 0.75 * aim;
+      L.y = R.y = -0.75 * aim; // cancel the body turn so the bow still points at the target
+      p.head.rotation.y = -0.7 * aim;
+      L.x = -1.57 * aim + (1 - aim) * readyL;
+      L.z = restL + 0.2 * aim;
+      R.x = -1.45 * aim;
+      R.z = restR + key(u, [0, 0], [0.2, 0.2], [0.55, 1.15], [0.62, 0.1], [1, 0]);
+      break;
+    }
   }
 }
 
+/* --------------------------------------------------------------- name tags */
+
+export type TagStyle = "self" | "player" | "npc" | "mob" | "boss" | "portal";
+
+const TAG_COLORS: Record<TagStyle, { fill: string; stroke: string }> = {
+  self: { fill: "#fff8e6", stroke: "#2b1a3c" },
+  player: { fill: "#c9f2ff", stroke: "#162a44" },
+  npc: { fill: "#ffe36b", stroke: "#3b2410" },
+  mob: { fill: "#ffffff", stroke: "#3a1630" },
+  boss: { fill: "#ffd0ff", stroke: "#2a0f3a" },
+  portal: { fill: "#e6f8ff", stroke: "#123a5a" },
+};
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/**
+ * Floating name label. Outlined text (no box) reads cleaner over a busy world.
+ * Mob tags carry a small HP bar; call sprite.userData.setHp(0..1) to update.
+ */
+export function makeNameTag(
+  name: string,
+  opts: { style: TagStyle; title?: string; level?: number; hpBar?: boolean }
+): THREE.Sprite {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext("2d")!;
+  const colors = TAG_COLORS[opts.style];
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+
+  const draw = (hp: number) => {
+    ctx.clearRect(0, 0, 512, 160);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    let y = opts.title ? 62 : 80;
+    if (opts.title) {
+      ctx.font = `800 30px "M PLUS Rounded 1c", Nunito, sans-serif`;
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = colors.stroke;
+      ctx.strokeText(`<${opts.title}>`, 256, 24);
+      ctx.fillStyle = "#fff4c2";
+      ctx.fillText(`<${opts.title}>`, 256, 24);
+    }
+    const label = opts.level != null ? `Lv.${opts.level} ${name}` : name;
+    ctx.font = `800 ${opts.style === "boss" ? 46 : 40}px "M PLUS Rounded 1c", Nunito, sans-serif`;
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = colors.stroke;
+    ctx.strokeText(label, 256, y);
+    ctx.fillStyle = colors.fill;
+    ctx.fillText(label, 256, y);
+    if (opts.hpBar) {
+      y += 42;
+      const w = opts.style === "boss" ? 300 : 200;
+      const x = 256 - w / 2;
+      ctx.fillStyle = colors.stroke;
+      roundRect(ctx, x - 5, y - 11, w + 10, 22, 11);
+      ctx.fill();
+      ctx.fillStyle = "#5a2034";
+      roundRect(ctx, x, y - 6, w, 12, 6);
+      ctx.fill();
+      if (hp > 0) {
+        const g = ctx.createLinearGradient(0, y - 6, 0, y + 6);
+        g.addColorStop(0, "#ff9aa8");
+        g.addColorStop(1, "#ff3d5e");
+        ctx.fillStyle = g;
+        roundRect(ctx, x, y - 6, Math.max(12, w * hp), 12, 6);
+        ctx.fill();
+      }
+    }
+    tex.needsUpdate = true;
+  };
+  draw(1);
+
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, fog: false }));
+  sprite.renderOrder = 10;
+  const scale = opts.style === "boss" ? 3.4 : 2.6;
+  sprite.scale.set(scale, scale * (160 / 512), 1);
+  sprite.userData.setHp = (f: number) => draw(Math.max(0, Math.min(1, f)));
+  return sprite;
+}
+
+/* -------------------------------------------------------------------- mobs */
+
 export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): THREE.Group {
   const root = new THREE.Group();
-  let color = 0x7bed9f;
+  let color = 0x7fe0a4;
   let scale = 1;
-  if (type === "meadow_sprout") color = 0x2ed573;
-  if (type === "prism_mite") color = 0x70a1ff;
+  let eye = "#33203a";
+  if (type === "meadow_sprout") color = 0x4cc47c;
+  if (type === "prism_mite") color = 0x7ea6ff;
   if (type === "sunveil_brute") {
-    color = 0xffa502;
-    scale = 1.6;
+    color = 0xffa64e;
+    scale = 1.55;
   }
   if (type === "hollow_warden" || isBoss) {
-    color = 0xa55eea;
-    scale = 2.4;
+    color = 0x9d6dff;
+    scale = 2.2;
+    eye = "#ffd56a";
   }
-  if (isElite) scale *= 1.3;
+  if (isElite) scale *= 1.25;
 
-  const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.8, 0.8, 0.8),
-    toonMat(color)
-  );
-  body.position.y = 0.45 * scale;
-  body.scale.setScalar(scale);
+  const body = new THREE.Mesh(new RoundedBoxGeometry(0.74, 0.66, 0.74, 5, 0.16), charMat(color, { spec: 0.35 }));
   body.castShadow = true;
+  body.position.y = 0.33 * scale;
+  body.scale.setScalar(scale);
   root.add(body);
+  root.userData.body = body;
+  root.userData.bodyY = 0.33 * scale;
+  root.userData.bodyScale = scale;
+
+  const faceCanvas = document.createElement("canvas");
+  faceCanvas.width = faceCanvas.height = 128;
+  const ctx = faceCanvas.getContext("2d")!;
+  for (const x of [38, 90]) {
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.ellipse(x, 60, 11, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(x - 3, 54, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = "rgba(255,120,140,0.55)";
+  ctx.beginPath();
+  ctx.ellipse(20, 82, 10, 6, 0, 0, Math.PI * 2);
+  ctx.ellipse(108, 82, 10, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#33203a";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(64, 78, 9, 0.15, Math.PI - 0.15);
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(faceCanvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const face = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.52, 0.52),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+  );
+  face.position.set(0, 0.02, 0.375);
+  body.add(face);
+
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.42 * scale, 20),
+    new THREE.MeshBasicMaterial({ color: 0x1a1428, transparent: true, opacity: 0.3, depthWrite: false })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.03;
+  root.add(shadow);
 
   if (isBoss) {
-    const crown = new THREE.Mesh(new THREE.OctahedronGeometry(0.35), toonMat(0xffeaa7));
-    crown.position.y = 1.5 * scale;
-    root.add(crown);
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.26, 5), charMat(0xffe08a, { spec: 0.5 }));
+    crown.position.y = 0.45;
+    body.add(crown);
   }
-
-  const eyes = new THREE.Mesh(
-    new THREE.BoxGeometry(0.35 * scale, 0.12 * scale, 0.1),
-    new THREE.MeshBasicMaterial({ color: 0x111111 })
-  );
-  eyes.position.set(0, 0.55 * scale, 0.42 * scale);
-  root.add(eyes);
-
   return root;
 }

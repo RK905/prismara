@@ -35,14 +35,14 @@ export function buildHousingTemplate(): MapDef {
       position: { x: 16, y: 2, z: 5 },
       radius: 2,
       spawnOnArrival: { x: 14, y: 2, z: 32 },
-      label: "Return to Solhaven",
+      label: "Solhaven",
     },
   ];
   fillBox(map, 15, 2, 4, 16, 4, 4, 17);
 
   map.npcs = [];
   map.spawns = [];
-  map.spawn = { x: 16, y: 2.1, z: 16 };
+  map.spawn = { x: 15.5, y: 2.1, z: 9.5 }; // on the deck in front of the shed, not boxed in inside it
   return map;
 }
 
