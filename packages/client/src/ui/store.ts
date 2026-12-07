@@ -10,6 +10,16 @@ export interface ChatMessage {
   at: number;
 }
 
+export interface PickedPlayer {
+  name: string;
+  level: number;
+  classId: string;
+  guild: string;
+  /** Viewport pixels of the click. */
+  x: number;
+  y: number;
+}
+
 interface AppState {
   token: string | null;
   email: string | null;
@@ -49,6 +59,9 @@ interface AppState {
   setLfg: (l: LfgListing[]) => void;
   /** Name of the player whose party invite is waiting for an answer. */
   partyInvite: string | null;
+  /** Another player the user clicked or tapped, and where on screen, for the player card. */
+  picked: PickedPlayer | null;
+  setPicked: (picked: PickedPlayer | null) => void;
   setPartyInvite: (from: string | null) => void;
   /** The player's guild, or null when guildless. */
   guild: GuildInfo | null;
@@ -131,6 +144,8 @@ export const useStore = create<AppState>((set) => ({
   lfg: [],
   setLfg: (lfg) => set({ lfg }),
   partyInvite: null,
+  picked: null,
+  setPicked: (picked) => set({ picked }),
   setPartyInvite: (partyInvite) => set({ partyInvite }),
   guild: null,
   setGuild: (guild) => set(guild ? { guild, guildInvite: null } : { guild }),

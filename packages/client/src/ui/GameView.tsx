@@ -93,6 +93,7 @@ import {
   statsFor,
   turnInNpc,
   type ClassId,
+  CLASS_LABELS,
   type EquipSlot,
   type ItemDef,
   type QuestDef,
@@ -250,6 +251,7 @@ export function GameView() {
   const progress = useStore((s) => s.progress);
   const lfg = useStore((s) => s.lfg);
   const partyInvite = useStore((s) => s.partyInvite);
+  const picked = useStore((s) => s.picked);
   const inputMode = useStore((s) => s.inputMode);
   const coresNpc = useStore((s) => s.coresNpc);
   const fullscreen = useFullscreen();
@@ -732,6 +734,25 @@ export function GameView() {
         {/* ── top centre: things going on around you ───── */}
         <div className="hud-stack top">
           <RaidBanner />
+          {partyInvite && (
+            <div className="invite-card">
+              <span>
+                <b>{partyInvite}</b> invited you to a party
+              </span>
+              <button className="shop-buy main" onClick={() => worldRef.current?.acceptParty()}>
+                Accept
+              </button>
+              <button
+                className="shop-buy"
+                onClick={() => {
+                  worldRef.current?.send({ type: "party_decline" });
+                  useStore.getState().setPartyInvite(null);
+                }}
+              >
+                Decline
+              </button>
+            </div>
+          )}
           {performances.length > 0 && (
             <div className="now-playing">
               {performances.map((p) => (
@@ -742,6 +763,47 @@ export function GameView() {
             </div>
           )}
         </div>
+
+        {/* ── the player the user clicked or tapped ── */}
+        {picked && (
+          <div
+            className="player-card"
+            style={{ left: Math.max(8, Math.min(window.innerWidth - 228, picked.x + 14)), top: Math.max(8, Math.min(window.innerHeight - 170, picked.y - 20)) }}
+          >
+            <button className="win-close" onClick={() => useStore.getState().setPicked(null)} aria-label="Close">
+              ×
+            </button>
+            <b>{picked.name}</b>
+            <small>
+              Lv.{picked.level} {CLASS_LABELS[picked.classId as ClassId] ?? picked.classId}
+              {picked.guild ? ` · ${picked.guild}` : ""}
+            </small>
+            {party.includes(picked.name) ? (
+              <span className="player-card-note">In your party</span>
+            ) : (
+              <button
+                className="shop-buy main"
+                onClick={() => {
+                  worldRef.current?.send({ type: "party_invite", targetName: picked.name });
+                  useStore.getState().setPicked(null);
+                }}
+              >
+                Invite to party
+              </button>
+            )}
+            {guild && !picked.guild && (
+              <button
+                className="shop-buy"
+                onClick={() => {
+                  worldRef.current?.send({ type: "guild_invite", targetName: picked.name });
+                  useStore.getState().setPicked(null);
+                }}
+              >
+                Invite to guild
+              </button>
+            )}
+          </div>
+        )}
 
         {/* ── bottom centre: loot, work and what E would do ── */}
         <div className="hud-stack bottom">
