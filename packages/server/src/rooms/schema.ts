@@ -1,7 +1,13 @@
 import { Schema, MapSchema, ArraySchema, defineTypes } from "@colyseus/schema";
 
+/**
+ * x, y, z, yaw and anim are not synced fields: the room sends them in `pos` messages, only to
+ * the clients close enough to care. See interest.ts.
+ */
 export class PlayerState extends Schema {
   id: string = "";
+  /** Short number that stands for this player in `pos` messages. */
+  nid: number = 0;
   characterId: string = "";
   name: string = "";
   classId: string = "";
@@ -34,11 +40,8 @@ defineTypes(PlayerState, {
   characterId: "string",
   name: "string",
   classId: "string",
+  nid: "number",
   level: "number",
-  x: "number",
-  y: "number",
-  z: "number",
-  yaw: "number",
   hp: "number",
   maxHp: "number",
   sp: "number",
@@ -53,7 +56,6 @@ defineTypes(PlayerState, {
   outfit: "number",
   weapon: "string",
   partyId: "string",
-  anim: "number",
   mount: "string",
   guild: "string",
 });
@@ -76,9 +78,10 @@ export class MobState extends Schema {
 defineTypes(MobState, {
   id: "string",
   type: "string",
-  x: "number",
-  y: "number",
-  z: "number",
+  // a chasing mob moves every tick; float32 is 5 bytes a coordinate where a double is 9
+  x: "float32",
+  y: "float32",
+  z: "float32",
   hp: "number",
   maxHp: "number",
   level: "number",
@@ -182,6 +185,7 @@ export class WorldState extends Schema {
   npcs = new ArraySchema<NpcState>();
   portals = new ArraySchema<PortalState>();
   chat = new ArraySchema<ChatLine>();
+  /** Server-side counter. Not synced: it would force a patch to every client every tick. */
   tick: number = 0;
 }
 defineTypes(WorldState, {
@@ -193,5 +197,4 @@ defineTypes(WorldState, {
   npcs: [NpcState],
   portals: [PortalState],
   chat: [ChatLine],
-  tick: "number",
 });

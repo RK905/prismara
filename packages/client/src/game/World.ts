@@ -9,6 +9,10 @@ import {
   GRAVITY,
   ITEMS,
   gearGateStatus,
+  MOVE_SEND_MS,
+  POS_STRIDE,
+  unpackPos,
+  type PosMessage,
   type RaidRecap,
   type RaidStatus,
   gearScore,
@@ -127,6 +131,9 @@ export class World {
   camDistance = 11;
   facing = Math.PI;
   seq = 0;
+  /** When we last told the server where we are, and what we said. */
+  private lastMoveSent = 0;
+  private lastMoveKey = "";
   localPos = new THREE.Vector3();
   velocity = new THREE.Vector3();
   onGround = true;
@@ -477,6 +484,37 @@ export class World {
       }
     );
 
+    // Positions arrive here, not in the synced state, and only for players near us. They are written
+    // onto the state's player objects so everything that reads p.x keeps working; `near` marks who is in view.
+    const byNid = new Map<number, any>();
+    room.onMessage("pos", (msg: PosMessage) => {
+      const players = (room.state as any).players;
+      const find = (nid: number) => {
+        let p = byNid.get(nid);
+        if (!p || players?.get(p.id) !== p) {
+          byNid.clear();
+          players?.forEach((q: any) => byNid.set(q.nid, q));
+          p = byNid.get(nid);
+        }
+        return p;
+      };
+      for (let i = 0; i < msg.p.length; i += POS_STRIDE) {
+        const u = unpackPos(msg.p, i);
+        const p = find(u.nid);
+        if (!p) continue;
+        p.x = u.x;
+        p.y = u.y;
+        p.z = u.z;
+        p.yaw = u.yaw;
+        p.anim = u.anim;
+        p.near = true;
+      }
+      for (const nid of msg.g ?? []) {
+        const p = find(nid);
+        if (p) p.near = false;
+      }
+    });
+
     room.onMessage("telegraph", (msg) => this.spawnTelegraph(msg));
     useStore.getState().setRaid(null);
     room.onMessage("raid", (msg: RaidStatus) => useStore.getState().setRaid(msg));
@@ -557,6 +595,8 @@ export class World {
 
     const seenPlayers = new Set<string>();
     state.players?.forEach((p: any, id: string) => {
+      // out of view, or no position heard yet: not drawn. The mesh comes back when they do.
+      if (!p.near) return;
       seenPlayers.add(id);
       let mesh = this.playerMeshes.get(id);
       // a different weapon means a different model in the hand, a different guild a different tag: rebuild
@@ -955,17 +995,15 @@ export class World {
     next.z = Math.max(0.5, Math.min(this.map.size.z - 0.5, next.z));
     this.localPos.copy(next);
 
-    this.seq++;
-    this.send({
-      type: "move",
-      seq: this.seq,
-      x: this.localPos.x,
-      y: this.localPos.y,
-      z: this.localPos.z,
-      yaw: this.facing,
-      vx: this.velocity.x,
-      vz: this.velocity.z,
-    });
+    // Tell the server at its own tick rate, and only when something changed. The frame rate is ours alone.
+    const nowMs = performance.now();
+    const p = this.localPos;
+    const key = `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)},${this.facing.toFixed(2)}`;
+    if (key !== this.lastMoveKey && nowMs - this.lastMoveSent >= MOVE_SEND_MS - 4) {
+      this.lastMoveSent = nowMs;
+      this.lastMoveKey = key;
+      this.send({ type: "move", seq: ++this.seq, x: p.x, y: p.y, z: p.z, yaw: this.facing, vx: this.velocity.x, vz: this.velocity.z });
+    }
 
     state.drops?.forEach((d: any, id: string) => {
       if (this.localPos.distanceTo(new THREE.Vector3(d.x, d.y, d.z)) < 1.8) this.send({ type: "pickup", dropId: id });
@@ -1711,7 +1749,7 @@ export class World {
     state?.mobs?.forEach((m: any) => m.alive && dot(m.x, m.z, m.isBoss ? "#c06bff" : "#ff5d73", m.isBoss ? 4.5 : 2.6));
     state?.portals?.forEach((p: any) => dot(p.x, p.z, "#7ad8ff", 4));
     state?.npcs?.forEach((n: any) => dot(n.x, n.z, "#ffd23f", 3.5));
-    state?.players?.forEach((p: any, id: string) => id !== this.localId && dot(p.x, p.z, "#7dffb0", 2.6));
+    state?.players?.forEach((p: any, id: string) => id !== this.localId && p.near && dot(p.x, p.z, "#7dffb0", 2.6));
     ctx.restore();
 
     // player arrow (always points up in a camera-aligned map)

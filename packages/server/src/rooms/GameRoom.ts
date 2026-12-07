@@ -112,12 +112,14 @@ import {
   type QuestState,
   CLASSES,
   CORES,
+  REGEN_FLUSH_TICKS,
   coreBuyBlocker,
   coreTotals,
   isRaidMap,
 } from "@prismara/shared";
 import { prisma } from "../db.js";
 import { RAID_TEST_SIZE, RaidDirector, raidLockedOut } from "./raid.js";
+import { PositionSync, inEarshot } from "./interest.js";
 import { verifyToken } from "../auth/routes.js";
 import { NodeState,
   DropState,
@@ -143,6 +145,9 @@ interface InternalPlayer {
   progress: CharacterProgress;
   skillCd: Map<string, number>;
   lastEpUse: number;
+  /** Regen earned but not yet handed out; it reaches the synced value in whole points. */
+  regen: { hp: number; sp: number; ep: number };
+  lastMoveAt: number;
   guardUntil: number;
   /** share of damage the active guard soaks, from the ranked skill */
   guardBlock?: number;
@@ -231,6 +236,8 @@ export class GameRoom extends Room<WorldState> {
   private housingTemplate: MapDef | null = null;
   /** Set on the raid map only. */
   private raid: RaidDirector | null = null;
+  private positions = new PositionSync();
+  private nextNid = 1;
   private simulationInterval?: ReturnType<typeof setInterval>;
   private saveInterval?: ReturnType<typeof setInterval>;
 
@@ -395,6 +402,7 @@ export class GameRoom extends Room<WorldState> {
     const hpBonus = gear.hp;
 
     const player = new PlayerState();
+    player.nid = this.nextNid++;
     player.id = client.sessionId;
     player.characterId = character.id;
     player.name = character.name;
@@ -434,6 +442,8 @@ export class GameRoom extends Room<WorldState> {
       progress,
       skillCd: new Map(),
       lastEpUse: 0,
+      regen: { hp: 0, sp: 0, ep: 0 },
+      lastMoveAt: 0,
       guardUntil: 0,
       partyId: "",
       seq: 0,
@@ -487,6 +497,7 @@ export class GameRoom extends Room<WorldState> {
     }
     this.state.players.delete(client.sessionId);
     this.internals.delete(client.sessionId);
+    this.positions.remove(client.sessionId);
   }
 
   onDispose() {
@@ -736,6 +747,7 @@ export class GameRoom extends Room<WorldState> {
     player.yaw = msg.yaw;
     internal.vx = msg.vx;
     internal.vz = msg.vz;
+    internal.lastMoveAt = Date.now();
     player.anim = distXZ > 0.02 ? 1 : internal.performing ? 5 : 0;
   }
 
@@ -747,6 +759,7 @@ export class GameRoom extends Room<WorldState> {
   ) {
     const baseSkill = getSkill(player.classId as ClassId, msg.skillId);
     if (!baseSkill || !skillUnlocked(baseSkill, player.level)) return;
+    this.flushRegen(player, internal); // so a skill is never refused over regen that is owed
     const skill = rankedSkill(baseSkill, internal.progress.skillRanks[baseSkill.id] || 0);
     const now = Date.now();
     const last = internal.skillCd.get(skill.id) || 0;
@@ -765,7 +778,7 @@ export class GameRoom extends Room<WorldState> {
       internal.guardBlock = skill.blockReduction;
     }
     if (skill.healMul) {
-      player.hp = Math.min(player.maxHp, player.hp + player.maxHp * skill.healMul);
+      player.hp = Math.min(player.maxHp, Math.round(player.hp + player.maxHp * skill.healMul));
     }
 
     // Dash
@@ -823,7 +836,7 @@ export class GameRoom extends Room<WorldState> {
       if (mob.hp <= 0) this.killMob(mobId, sessionId);
     });
 
-    this.broadcast("combat", { events, casterId: sessionId, skillId: skill.id, x: origin.x, y: origin.y, z: origin.z });
+    this.broadcastNear(player.x, player.z, "combat", { events, casterId: sessionId, skillId: skill.id, x: origin.x, y: origin.y, z: origin.z });
   }
 
   /** Height a walker at (x, z) near `fromY` stands at: steps up small ledges, drops into dips. */
@@ -907,7 +920,7 @@ export class GameRoom extends Room<WorldState> {
     const killerClient = this.clients.find((c) => c.sessionId === killerSessionId);
     if (killerClient) this.questEvent(killerClient, "kill", mi.type);
     const cores = coreTotals(internal.progress.cores);
-    if (cores.healOnKill && !killer.dead) killer.hp = Math.min(killer.maxHp, killer.hp + killer.maxHp * cores.healOnKill);
+    if (cores.healOnKill && !killer.dead) killer.hp = Math.min(killer.maxHp, Math.round(killer.hp + killer.maxHp * cores.healOnKill));
     if (cores.spOnKill) killer.sp = Math.min(MAX_SP, killer.sp + cores.spOnKill);
 
     // Drops
@@ -2151,6 +2164,28 @@ export class GameRoom extends Room<WorldState> {
     void internal;
   }
 
+  /** Pay out banked regen in whole points. */
+  private flushRegen(player: PlayerState, internal: InternalPlayer) {
+    const bank = internal.regen;
+    const pay = (key: "hp" | "sp" | "ep", max: number) => {
+      const whole = Math.floor(bank[key]);
+      if (whole < 1) return;
+      bank[key] -= whole;
+      player[key] = Math.min(max, player[key] + whole);
+    };
+    pay("hp", player.maxHp);
+    pay("sp", MAX_SP);
+    pay("ep", MAX_EP);
+  }
+
+  /** Send to the clients whose players are near (x, z). Fight effects are no use to anyone further off. */
+  private broadcastNear(x: number, z: number, type: string, msg: unknown) {
+    for (const client of this.clients) {
+      const p = this.state.players.get(client.sessionId);
+      if (p && inEarshot(p, x, z)) client.send(type, msg);
+    }
+  }
+
   private tick() {
     this.state.tick++;
     const now = Date.now();
@@ -2160,18 +2195,17 @@ export class GameRoom extends Room<WorldState> {
     this.state.players.forEach((player, sid) => {
       const internal = this.internals.get(sid);
       if (!internal || player.dead) return;
+      // Regen is banked here and paid out in whole points a few times a second (flushRegen),
+      // so a room of idle players does not change every tick.
       const cores = coreTotals(internal.progress.cores);
-      player.sp = Math.min(MAX_SP, player.sp + SP_REGEN_PER_SEC * cores.spRegenMul * dt);
-      if (now - internal.lastEpUse >= EP_REGEN_DELAY_MS) {
-        player.ep = Math.min(MAX_EP, player.ep + EP_REGEN_PER_SEC * dt);
-      }
-      if (!this.map.safeZone) {
-        // slight combat regen only out of combat — always slow HP regen for MVP
-        player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * cores.hpRegenMul * dt);
-      } else {
-        player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * 2 * cores.hpRegenMul * dt);
-      }
+      const bank = internal.regen;
+      bank.sp = player.sp < MAX_SP ? bank.sp + SP_REGEN_PER_SEC * cores.spRegenMul * dt : 0;
+      bank.ep = player.ep < MAX_EP && now - internal.lastEpUse >= EP_REGEN_DELAY_MS ? bank.ep + EP_REGEN_PER_SEC * dt : player.ep < MAX_EP ? bank.ep : 0;
+      bank.hp = player.hp < player.maxHp ? bank.hp + HP_REGEN_PER_SEC * (this.map.safeZone ? 2 : 1) * cores.hpRegenMul * dt : 0;
+      if ((this.state.tick + player.nid) % REGEN_FLUSH_TICKS === 0) this.flushRegen(player, internal);
       if (player.anim === 2 && this.state.tick % 10 === 0) player.anim = 0;
+      // moves only arrive while something changes, so a walker who stops is stood still here
+      if (player.anim === 1 && now - internal.lastMoveAt > 200) player.anim = internal.performing ? 5 : 0;
       if (internal.gathering || internal.crafting) this.tickWork(sid, player, internal, now);
       if (internal.fishing) this.tickFishing(sid, player, internal, now);
       if (internal.progress.assistant?.job && now >= internal.progress.assistant.job.finishAt && this.state.tick % 20 === 0)
@@ -2191,6 +2225,7 @@ export class GameRoom extends Room<WorldState> {
     }
 
     this.raid?.tick(now);
+    this.positions.tick(this.state.tick, this.state.players, this.clients);
 
     // Mob AI
     this.state.mobs.forEach((mob, mobId) => {
@@ -2319,7 +2354,7 @@ export class GameRoom extends Room<WorldState> {
     player.hp = Math.max(0, player.hp - dmg);
     player.anim = 3;
     player.mount = ""; // a hit knocks the rider off
-    this.broadcast("combat", {
+    this.broadcastNear(player.x, player.z, "combat", {
       events: [{ sourceId, targetId: sessionId, damage: dmg, crit: false, skillId: "melee" }],
       casterId: sourceId,
       skillId: "melee",
