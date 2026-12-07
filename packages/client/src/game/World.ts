@@ -2053,6 +2053,8 @@ export class World {
   private onPointerDown = (e: PointerEvent) => {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.pinch = 0;
+    // one finger or button going down may turn out to be a tap on a player rather than a camera drag
+    this.tap = this.pointers.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now(), moved: 0 } : null;
     this.input.used(e.pointerType === "touch" ? "touch" : "kbm");
     (document.activeElement as HTMLElement | null)?.blur?.();
     try {
@@ -2064,13 +2066,42 @@ export class World {
   private onPointerUp = (e: PointerEvent) => {
     this.pointers.delete(e.pointerId);
     this.pinch = 0;
+    const tap = this.tap;
+    if (!tap || tap.id !== e.pointerId) return;
+    this.tap = null;
+    if (e.type === "pointerup" && tap.moved < 8 && performance.now() - tap.at < 500) this.pickPlayer(tap.x, tap.y);
   };
+
+  private tap: { id: number; x: number; y: number; at: number; moved: number } | null = null;
+
+  /** A click or tap on the view: open the card of the player under it, or close the card. */
+  private pickPlayer(clientX: number, clientY: number) {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const state = this.room?.state as any;
+    let best: { id: string; d: number } | null = null;
+    const body = new THREE.Sphere(new THREE.Vector3(), 0.7);
+    const hit = new THREE.Vector3();
+    for (const [id, mesh] of this.playerMeshes) {
+      if (id === this.localId || id.startsWith("npc_") || !state?.players?.get(id)) continue;
+      // a ball around the whole chibi, head included: generous enough for a thumb
+      body.center.copy(mesh.position).y += 0.75;
+      if (!ray.ray.intersectSphere(body, hit)) continue;
+      const d = hit.distanceTo(ray.ray.origin);
+      if (!best || d < best.d) best = { id, d };
+    }
+    const p = best ? state.players.get(best.id) : null;
+    useStore.getState().setPicked(p ? { name: p.name, level: p.level, classId: p.classId, guild: p.guild ?? "", x: clientX, y: clientY } : null);
+  }
   private onPointerMove = (e: PointerEvent) => {
     const p = this.pointers.get(e.pointerId);
     if (!p) return;
     // our own deltas: movementX is unreliable for touch on some phones
     const dx = e.clientX - p.x;
     const dy = e.clientY - p.y;
+    if (this.tap?.id === e.pointerId) this.tap.moved += Math.abs(dx) + Math.abs(dy);
     p.x = e.clientX;
     p.y = e.clientY;
     if (this.pointers.size >= 2) {

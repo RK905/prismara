@@ -2016,3 +2016,37 @@ kbd.pad { border-radius: 999px; }
 @keyframes turn { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
 .mode-touch .bag-slot.tip-open > .tip::after, .mode-touch .equip-slot.tip-open > .tip::after { content: "Tap again to choose it"; color: var(--trim); font-size: 0.72rem; }
 .bag-window { z-index: 20; }
+
+/* ── a clicked player: who they are and what you can ask of them ── */
+.player-card {
+  position: fixed;
+  z-index: 46;
+  width: 220px;
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px 14px;
+  border-radius: 16px;
+  color: #fff;
+  background: linear-gradient(180deg, var(--glass-2), var(--glass));
+  box-shadow: 0 0 0 2px var(--trim), 0 0 0 4.5px var(--ink), 0 14px 30px rgba(10, 6, 40, 0.45);
+  pointer-events: auto;
+  animation: pop-in 0.15s ease-out;
+}
+.player-card > b { font: 800 1.05rem var(--display); padding-right: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-card > small { font-weight: 800; font-size: 0.74rem; color: var(--muted); margin-bottom: 4px; }
+.player-card .win-close { position: absolute; top: 6px; right: 6px; width: 28px; height: 26px; }
+.player-card .shop-buy { width: 100%; min-height: 38px; }
+.player-card-note { font-weight: 800; font-size: 0.8rem; color: var(--mint); }
+.invite-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 14px;
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.86rem;
+  background: linear-gradient(180deg, var(--glass-2), var(--glass));
+  box-shadow: 0 0 0 2px var(--trim), 0 0 0 4.5px var(--ink), 0 10px 24px rgba(10, 6, 40, 0.4);
+  pointer-events: auto;
+}
