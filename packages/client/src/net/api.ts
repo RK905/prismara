@@ -2,6 +2,13 @@ import type { Appearance, ChannelInfo, ClassId, DesignInfo } from "@lumerus/shar
 
 const API = import.meta.env.VITE_API_URL || "";
 
+/** The server no longer accepts our token: the only way forward is to log in again. */
+export class SessionExpired extends Error {
+  constructor() {
+    super("Your session has expired. Log in again.");
+  }
+}
+
 export async function register(email: string, password: string) {
   const res = await fetch(`${API}/api/auth/register`, {
     method: "POST",
@@ -55,8 +62,9 @@ export async function createCharacter(
     },
     body: JSON.stringify(body),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Create failed");
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new SessionExpired();
+  if (!res.ok) throw new Error(data.error || "The server didn't answer. Try again in a moment.");
   return data;
 }
 

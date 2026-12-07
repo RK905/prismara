@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import {
@@ -10,6 +10,7 @@ import {
   type InventorySlot,
 } from "@lumerus/shared";
 import { prisma } from "../db.js";
+import { safe } from "../safe.js";
 
 const JWT_SECRET = process.env.JWT_SECRET || "lumerus-dev-secret";
 
@@ -40,7 +41,23 @@ function parseJson<T>(raw: string, fallback: T): T {
 
 export const authRouter = Router();
 
-authRouter.post("/register", async (req, res) => {
+/**
+ * The caller's account, or null after a 401 has been sent. A token can outlive its account
+ * (the account was removed, or the token was issued against another database), so a valid
+ * signature is not enough: the account has to exist.
+ */
+async function account(req: Request, res: Response): Promise<TokenPayload | null> {
+  const auth = req.headers.authorization;
+  const payload = auth?.startsWith("Bearer ") ? verifyToken(auth.slice(7)) : null;
+  const user = payload ? await prisma.user.findUnique({ where: { id: payload.userId }, select: { id: true } }) : null;
+  if (!payload || !user) {
+    res.status(401).json({ error: "Your session has expired. Log in again." });
+    return null;
+  }
+  return payload;
+}
+
+authRouter.post("/register", safe(async (req, res) => {
   const email = String(req.body.email || "")
     .trim()
     .toLowerCase();
@@ -58,9 +75,9 @@ authRouter.post("/register", async (req, res) => {
   const user = await prisma.user.create({ data: { email, passwordHash } });
   const token = signToken({ userId: user.id, email: user.email });
   res.json({ token, user: { id: user.id, email: user.email } });
-});
+}));
 
-authRouter.post("/login", async (req, res) => {
+authRouter.post("/login", safe(async (req, res) => {
   const email = String(req.body.email || "")
     .trim()
     .toLowerCase();
@@ -72,19 +89,11 @@ authRouter.post("/login", async (req, res) => {
   }
   const token = signToken({ userId: user.id, email: user.email });
   res.json({ token, user: { id: user.id, email: user.email } });
-});
+}));
 
-authRouter.get("/me", async (req, res) => {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
-  const payload = verifyToken(auth.slice(7));
-  if (!payload) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
+authRouter.get("/me", safe(async (req, res) => {
+  const payload = await account(req, res);
+  if (!payload) return;
   const characters = await prisma.character.findMany({
     where: { userId: payload.userId },
     orderBy: { createdAt: "asc" },
@@ -100,19 +109,11 @@ authRouter.get("/me", async (req, res) => {
       mapId: c.mapId,
     })),
   });
-});
+}));
 
-authRouter.post("/characters", async (req, res) => {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
-  const payload = verifyToken(auth.slice(7));
-  if (!payload) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
+authRouter.post("/characters", safe(async (req, res) => {
+  const payload = await account(req, res);
+  if (!payload) return;
 
   const name = String(req.body.name || "").trim();
   const classId = String(req.body.classId || "") as ClassId;
@@ -181,21 +182,13 @@ authRouter.post("/characters", async (req, res) => {
       appearance: parseJson(character.appearance, {}),
     },
   });
-});
+}));
 
-authRouter.get("/characters/:id", async (req, res) => {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
-  const payload = verifyToken(auth.slice(7));
-  if (!payload) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
+authRouter.get("/characters/:id", safe(async (req, res) => {
+  const payload = await account(req, res);
+  if (!payload) return;
   const character = await prisma.character.findFirst({
-    where: { id: req.params.id, userId: payload.userId },
+    where: { id: String(req.params.id), userId: payload.userId },
   });
   if (!character) {
     res.status(404).json({ error: "Not found" });
@@ -217,4 +210,4 @@ authRouter.get("/characters/:id", async (req, res) => {
       pos: { x: character.posX, y: character.posY, z: character.posZ },
     },
   });
-});
+}));
