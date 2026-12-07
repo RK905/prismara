@@ -37,6 +37,7 @@ model Character {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   guildMember  GuildMember?
+  designs      Design[]
 
   @@index([userId])
 }
@@ -67,4 +68,22 @@ model GuildMember {
   donatedToday Int       @default(0)
 
   @@index([guildId])
+}
+
+/// A player-painted outfit. The image itself lives in object storage; this row keeps only its key.
+model Design {
+  id          String    @id @default(cuid())
+  characterId String
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  slot        String    @default("shirt")
+  name        String
+  /// Object storage key of the PNG.
+  key         String
+  bytes       Int
+  /// "private" until a moderator review exists; nothing else is accepted yet.
+  status      String    @default("private")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([characterId])
 }

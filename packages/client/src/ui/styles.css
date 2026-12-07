@@ -1647,3 +1647,35 @@ kbd {
 .build-chip span { display: grid; text-align: left; }
 .build-chip small { font-size: 0.6rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .build-chip b { font: 800 0.8rem var(--display); }
+
+/* ── tailor ───────────────────────────────────────── */
+.tailor-window { width: 548px; top: 84px; left: 18px; right: auto; animation: none; }
+.tailor-shelf { display: flex; gap: 6px; margin-bottom: 10px; overflow-x: auto; }
+.tailor-slot { position: relative; flex: none; display: grid; gap: 3px; width: 80px; padding: 5px; border: 0; border-radius: 10px; color: #fff; cursor: pointer; background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.12); }
+.tailor-slot.on { box-shadow: inset 0 0 0 2px var(--trim); }
+.tailor-slot img, .tailor-slot span { display: grid; place-items: center; width: 70px; height: 35px; border-radius: 6px; image-rendering: pixelated; background: rgba(255, 255, 255, 0.08); font: 800 1.1rem var(--display); color: var(--muted); }
+.tailor-slot b { font-size: 0.66rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tailor-slot em { position: absolute; top: 3px; right: 3px; padding: 1px 5px; border-radius: 6px; font: normal 800 0.56rem var(--display); color: #3a2a05; background: var(--trim); }
+.tailor-canvas { position: relative; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.2); }
+.tailor-canvas canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none; cursor: crosshair; }
+.tailor-canvas canvas.tool-pick { cursor: copy; }
+.tailor-guides { position: absolute; inset: 0; pointer-events: none; }
+.tailor-guides i { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgba(255, 255, 255, 0.35); mix-blend-mode: difference; }
+.tailor-guides i.mid { border-left-style: solid; border-left-color: rgba(255, 255, 255, 0.55); }
+.tailor-ruler { display: grid; grid-template-columns: 1fr 2fr 2fr 2fr 1fr; margin: 4px 0 10px; font-size: 0.64rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; text-align: center; color: var(--muted); }
+.tailor-ruler .mid { color: #fff; }
+.tailor-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.tailor-group { display: flex; align-items: center; gap: 4px; }
+.tailor-size { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; cursor: pointer; background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.12); }
+.tailor-size.on { box-shadow: inset 0 0 0 2px var(--trim); }
+.tailor-size i { display: block; background: #fff; }
+.tailor-check { display: flex; align-items: center; gap: 5px; margin-left: auto; font-size: 0.76rem; font-weight: 800; color: #fff; cursor: pointer; }
+.tailor-palette { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.tailor-palette button, .tailor-custom { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; cursor: pointer; box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.35), 0 0 0 1.5px rgba(255, 255, 255, 0.14); }
+.tailor-palette button.on { box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.35), 0 0 0 2.5px var(--trim); }
+.tailor-custom { position: relative; overflow: hidden; background: conic-gradient(#e84c42, #ffd24c, #5aba6c, #5db2ff, #9160dc, #e84c42); }
+.tailor-custom input { position: absolute; inset: -6px; width: 40px; height: 40px; opacity: 0; cursor: pointer; }
+.tailor-foot { display: flex; gap: 6px; }
+.tailor-foot input { flex: 1; min-width: 0; padding: 7px 10px; border: 0; border-radius: 10px; font: 700 0.82rem var(--body, inherit); color: #fff; background: rgba(0, 0, 0, 0.35); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.14); }
+.tailor-status { margin: 8px 0 0; font-size: 0.74rem; font-weight: 700; line-height: 1.35; color: var(--muted); }
+.tailor-status.bad { color: #ff9a9a; }

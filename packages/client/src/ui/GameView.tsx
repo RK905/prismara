@@ -90,6 +90,7 @@ import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
 import { playScore, type Playback } from "../game/audio";
 import { useStore } from "./store";
+import { Tailor } from "./Tailor";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
 const MAP_SUBTITLES: Record<string, string> = {
@@ -208,6 +209,7 @@ export function GameView() {
   const work = useStore((s) => s.work);
   const performances = useStore((s) => s.performances);
   const [showMusic, setShowMusic] = useState(false);
+  const [showTailor, setShowTailor] = useState(false);
   const [scoreSlot, setScoreSlot] = useState(0);
   const [scoreName, setScoreName] = useState("");
   const [scoreText, setScoreText] = useState("");
@@ -328,6 +330,7 @@ export function GameView() {
         setShowGuild(false);
         setShowMusic(false);
       }
+      if (e.code === "KeyT") setShowTailor((v) => !v);
       if (e.code === "KeyM") {
         setShowMusic((v) => !v);
         setShowParty(false);
@@ -346,6 +349,7 @@ export function GameView() {
         setShowParty(false);
         setShowGuild(false);
         setShowMusic(false);
+        setShowTailor(false);
         useStore.getState().setStation(null);
         useStore.getState().setAssistantWin(null);
         useStore.getState().setDialogue(null);
@@ -541,6 +545,12 @@ export function GameView() {
               </svg>
               <kbd>M</kbd>
             </button>
+            <button className={`menu-btn ${showTailor ? "on" : ""}`} onClick={() => setShowTailor((v) => !v)} title="Tailor (T)">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+                <path d="M8.500 3 4 5.500 1.500 10l3.300 1.800L6 10.200V21h12V10.200l1.200 1.600L22.500 10 20 5.500 15.500 3a3.500 3.500 0 0 1-7 0z" />
+              </svg>
+              <kbd>T</kbd>
+            </button>
             <button
               className={`menu-btn ${showGuild ? "on" : ""}`}
               onClick={() => {
@@ -719,6 +729,7 @@ export function GameView() {
             <div><kbd>E</kbd> Talk / Travel</div>
             <div><kbd>I</kbd> Bag <kbd>K</kbd> Skills</div>
             <div><kbd>O</kbd> Party <kbd>G</kbd> Guild <kbd>M</kbd> Music</div>
+            <div><kbd>T</kbd> Tailor</div>
             {progress.mounts.length > 0 && (
               <div>
                 <kbd>V</kbd> Mount
@@ -1556,6 +1567,8 @@ export function GameView() {
               </div>
             );
           })()}
+
+        {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
 
         {/* ── what F will place ────────────────────────── */}
         {(mapId === "housing" || (mapId === "guild_house" && guild && guild.me.role !== "member")) &&

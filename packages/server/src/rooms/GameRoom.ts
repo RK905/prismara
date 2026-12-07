@@ -519,6 +519,9 @@ export class GameRoom extends Room<WorldState> {
       case "remove_block":
         if (this.mapId === "housing" || this.mapId === "guild_house") this.handleRemoveBlock(client, player, internal, msg);
         break;
+      case "design_wear":
+        void this.handleDesignWear(client, internal, msg.id);
+        break;
       case "assistant_hire":
       case "assistant_renew":
       case "assistant_talk":
@@ -1676,6 +1679,18 @@ export class GameRoom extends Room<WorldState> {
       where: { id: characterId },
       data: { housing: JSON.stringify(edits) },
     });
+  }
+
+  /** Wear one of your own saved designs, or none. Only the owner's client ever draws it. */
+  private async handleDesignWear(client: Client, internal: InternalPlayer, id: string | null) {
+    if (id != null) {
+      const design = typeof id === "string" ? await prisma.design.findFirst({ where: { id, characterId: internal.characterId } }) : null;
+      if (!design) return client.send("notice", { text: "That design isn't yours to wear" });
+    }
+    if (!this.internals.has(client.sessionId)) return;
+    internal.progress.design = id;
+    client.send("progress", internal.progress);
+    void this.persistPlayer(client.sessionId);
   }
 
   /* -------------------------------------------------------------- assistant */

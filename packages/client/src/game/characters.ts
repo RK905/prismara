@@ -52,7 +52,13 @@ const charVert = /* glsl */ `
   varying vec3 vWorld;
   varying vec3 vObj;
   varying vec3 vObjN;
+  #ifdef DESIGN
+  varying vec2 vUv;
+  #endif
   void main() {
+    #ifdef DESIGN
+    vUv = uv;
+    #endif
     vObj = position;
     vObjN = normal;
     vec4 world = modelMatrix * vec4(position, 1.0);
@@ -73,6 +79,10 @@ const charFrag = /* glsl */ `
   uniform sampler2D uFace;
   uniform float uR;
   #endif
+  #ifdef DESIGN
+  uniform sampler2D uMap;
+  varying vec2 vUv;
+  #endif
   varying vec3 vNormal;
   varying vec3 vWorld;
   varying vec3 vObj;
@@ -81,6 +91,9 @@ const charFrag = /* glsl */ `
     vec3 n = normalize(vNormal);
     vec3 v = normalize(cameraPosition - vWorld);
     vec3 base = uColor;
+    #ifdef DESIGN
+    base = texture2D(uMap, vUv).rgb;
+    #endif
     // top-to-bottom depth so big shapes (hair) don't read flat
     base *= mix(1.0 - uGrad, 1.0, smoothstep(-0.45, 0.4, vObj.y));
     #ifdef FACE
@@ -797,9 +810,18 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
       new THREE.Vector2(0.06, 0.43),
       new THREE.Vector2(0.0, 0.435),
     ],
-    36
+    36,
+    // start the sweep at the back, so a painted design has its seam behind and the chest in the middle
+    Math.PI
   );
-  add(torso, baked(shirt, { s: [1.1, 1, 0.9] }), top);
+  // map the design by height, hem at the bottom of the image and collar at the top, so none of it hides under the caps
+  {
+    const pos = shirt.getAttribute("position") as THREE.BufferAttribute;
+    const uv = shirt.getAttribute("uv") as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, Math.min(1, Math.max(0, (pos.getY(i) + 0.008) / 0.443)));
+  }
+  const shirtMesh = add(torso, baked(shirt, { s: [1.1, 1, 0.9] }), top);
+  const sleeves: THREE.Mesh[] = [];
   add(torso, baked(new THREE.TorusGeometry(0.196, 0.018, 8, 36), { p: [0, 0.02, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1, 0.9] }), trim);
   add(torso, baked(new THREE.TorusGeometry(0.068, 0.022, 8, 20), { p: [0, 0.418, 0], r: [Math.PI / 2, 0, 0] }), trim);
   add(torso, baked(new THREE.CylinderGeometry(0.05, 0.055, 0.08, 14), { p: [0, 0.455, 0] }), skin);
@@ -814,8 +836,8 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
     arm.userData.restZ = s * 0.44;
     arm.rotation.order = "YXZ"; // lets an attack yaw a raised arm toward the target
     torso.add(arm);
-    add(arm, baked(new THREE.SphereGeometry(0.068, 16, 12), {}), top);
-    add(arm, baked(new THREE.CylinderGeometry(0.064, 0.086, 0.12, 18), { p: [0, -0.055, 0] }), top);
+    sleeves.push(add(arm, baked(new THREE.SphereGeometry(0.068, 16, 12), {}), top));
+    sleeves.push(add(arm, baked(new THREE.CylinderGeometry(0.064, 0.086, 0.12, 18), { p: [0, -0.055, 0] }), top));
     add(arm, baked(new THREE.TorusGeometry(0.082, 0.015, 8, 18), { p: [0, -0.115, 0], r: [Math.PI / 2, 0, 0] }), trim);
     add(arm, baked(new THREE.CylinderGeometry(0.05, 0.06, 0.14, 14), { p: [0, -0.17, 0] }), skin);
     add(arm, baked(new THREE.SphereGeometry(0.076, 18, 14), { p: [0, -0.275, 0.008], s: [1, 1.05, 1.05] }), skin);
@@ -853,6 +875,7 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
   }
 
   root.userData.parts = { rig, torso, armL: arms[0], armR: arms[1], legL: legs[0], legR: legs[1], head };
+  root.userData.shirt = { mesh: shirtMesh, sleeves, stock: top };
   root.userData.weapon = weapon;
   root.userData.classId = opts.classId;
   root.userData.face = { mat: faceMat, open: faceTexture(opts), closed: faceTexture(opts, true), seed: Math.random() * 4 };
@@ -860,6 +883,37 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
 }
 
 /* --------------------------------------------------------------- animation */
+
+/**
+ * Dress a character in a painted shirt, or pass null to put the stock one back.
+ * The texture wraps once around the torso; the sleeves take a single matching colour.
+ */
+export function setShirtDesign(root: THREE.Object3D, tex: THREE.Texture | null, sleeve = 0xffffff) {
+  const shirt = root.userData.shirt as { mesh: THREE.Mesh; sleeves: THREE.Mesh[]; stock: THREE.Material } | undefined;
+  if (!shirt) return;
+  const old = shirt.mesh.material as THREE.ShaderMaterial;
+  if (old !== shirt.stock) old.dispose();
+  if (!tex) {
+    shirt.mesh.material = shirt.stock;
+    for (const s of shirt.sleeves) s.material = shirt.stock;
+    return;
+  }
+  shirt.mesh.material = new THREE.ShaderMaterial({
+    defines: { DESIGN: "" },
+    uniforms: {
+      uColor: { value: new THREE.Color(0xffffff) },
+      uShade: { value: SHADE_COOL },
+      uLight: { value: LIGHT_DIR },
+      uSpec: { value: 0 },
+      uGrad: { value: 0 },
+      uWrap: { value: 0 },
+      uMap: { value: tex },
+    },
+    vertexShader: charVert,
+    fragmentShader: charFrag,
+  });
+  for (const s of shirt.sleeves) s.material = charMat(sleeve);
+}
 
 export type AttackStyle = "slash" | "spin" | "smash" | "guard" | "dash" | "roll" | "cast" | "burst" | "shoot";
 

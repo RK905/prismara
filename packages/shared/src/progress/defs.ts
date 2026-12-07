@@ -25,6 +25,8 @@ export interface CharacterProgress {
   music: { day: number; xp: number; played: string[] };
   /** The hired housing assistant, or null if there has never been one. */
   assistant: AssistantState | null;
+  /** Id of the worn shirt design, or null for the stock outfit. Only the owner's client draws it. */
+  design: string | null;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -46,6 +48,7 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
           job: raw.assistant.job ? { ...raw.assistant.job } : null,
         }
       : null,
+    design: typeof raw?.design === "string" ? raw.design : null,
   };
 }
 

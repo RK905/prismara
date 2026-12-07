@@ -38,10 +38,10 @@ import {
   type MapDef,
   type MapId,
 } from "@prismara/shared";
-import { gameServerUrl } from "../net/api";
+import { gameServerUrl, loadDesignImage } from "../net/api";
 import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
-import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, makeNameTag, triggerAttack, type AttackStyle } from "./characters";
+import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, makeNameTag, setShirtDesign, triggerAttack, type AttackStyle } from "./characters";
 import { BORDER, buildTerrain, disposeGroup, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
 import { spriteTexture } from "./textures";
 
@@ -491,7 +491,11 @@ export class World {
       await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, mapId);
     });
 
-    room.onMessage("progress", (msg) => useStore.getState().setProgress(normalizeProgress(msg)));
+    room.onMessage("progress", (msg) => {
+      const progress = normalizeProgress(msg);
+      useStore.getState().setProgress(progress);
+      void this.syncWornDesign(progress.design);
+    });
     room.onMessage("lfg", (msg) => useStore.getState().setLfg(msg.listings || []));
     room.onMessage("party_invite", (msg) => {
       useStore.getState().setPartyInvite(msg.from);
@@ -569,6 +573,7 @@ export class World {
         this.playerMeshes.set(id, mesh);
         this.entityGroup.add(mesh);
         mesh.position.set(p.x, p.y, p.z);
+        if (id === this.localId) this.dressLocal();
       }
       if (id === this.localId) {
         if (this.localPos.lengthSq() === 0 || this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z)) > 3) {
@@ -1210,6 +1215,95 @@ export class World {
     if (it.kind === "portal") this.send({ type: "portal", portalId: it.id });
     else if (it.kind === "node") this.send(useStore.getState().work?.kind === "fish" ? { type: "reel" } : { type: "gather", nodeId: it.id });
     else this.send({ type: "interact", targetId: it.id });
+  }
+
+  /* ---------------------------------------------------------- own design */
+
+  private wornDesign: { id: string; tex: THREE.CanvasTexture; sleeve: number } | null = null;
+  private previewDesign: { canvas: HTMLCanvasElement; tex: THREE.CanvasTexture; sleeve: number } | null = null;
+  private wornLoading: string | null = null;
+
+  private designTexture(source: HTMLCanvasElement | ImageBitmap) {
+    const tex = new THREE.CanvasTexture(source);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.magFilter = THREE.NearestFilter;
+    return tex;
+  }
+
+  /** One colour for the sleeves: the average of the whole design. */
+  private sleeveColor(source: HTMLCanvasElement | ImageBitmap): number {
+    const c = document.createElement("canvas");
+    c.width = source.width;
+    c.height = source.height;
+    const ctx = c.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(source, 0, 0);
+    // a true mean over every pixel; scaling the image down to one pixel just samples a single spot
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      r += d[i];
+      g += d[i + 1];
+      b += d[i + 2];
+    }
+    const n = d.length / 4;
+    return (Math.round(r / n) << 16) | (Math.round(g / n) << 8) | Math.round(b / n);
+  }
+
+  /** Put the design being painted, else the worn one, else the stock shirt on our own character. */
+  private dressLocal() {
+    const mesh = this.playerMeshes.get(this.localId);
+    if (!mesh) return;
+    const d = this.previewDesign ?? this.wornDesign;
+    setShirtDesign(mesh, d?.tex ?? null, d?.sleeve);
+  }
+
+  /**
+   * Follow the worn design in our progress. Designs are private: this only ever loads our own,
+   * for our own character, and other players are always drawn in their stock outfit.
+   */
+  async syncWornDesign(id: string | null, force = false) {
+    if (!force && (this.wornDesign?.id ?? null) === id) return;
+    if (!id) {
+      this.wornDesign?.tex.dispose();
+      this.wornDesign = null;
+      this.wornLoading = null;
+      return this.dressLocal();
+    }
+    const { token, selectedCharacterId } = useStore.getState();
+    if (!token || !selectedCharacterId) return;
+    this.wornLoading = id;
+    try {
+      const image = await loadDesignImage(token, selectedCharacterId, id);
+      if (this.wornLoading !== id) return; // something newer was asked for while this loaded
+      this.wornDesign?.tex.dispose();
+      this.wornDesign = { id, tex: this.designTexture(image), sleeve: this.sleeveColor(image) };
+    } catch {
+      // deleted, or the server is unreachable: fall back to the stock shirt
+      if (this.wornLoading !== id) return;
+      this.wornDesign = null;
+    }
+    this.dressLocal();
+  }
+
+  /** Show the canvas being painted on our character, live. Pass null to stop previewing. */
+  setDesignPreview(canvas: HTMLCanvasElement | null) {
+    this.previewDesign?.tex.dispose();
+    this.previewDesign = canvas ? { canvas, tex: this.designTexture(canvas), sleeve: this.sleeveColor(canvas) } : null;
+    this.dressLocal();
+  }
+
+  /** The painted canvas changed: push the new pixels to the character. */
+  refreshDesignPreview(recolorSleeves = false) {
+    const p = this.previewDesign;
+    if (!p) return;
+    p.tex.needsUpdate = true;
+    if (recolorSleeves) {
+      p.sleeve = this.sleeveColor(p.canvas);
+      this.dressLocal();
+    }
   }
 
   /** Placeable items in the bag, in bag order. */

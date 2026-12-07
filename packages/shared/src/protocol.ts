@@ -86,7 +86,8 @@ export type ClientMessage =
   | { type: "assistant_renew" }
   | { type: "assistant_talk" }
   | { type: "assistant_job"; recipeId: string; qty: number }
-  | { type: "assistant_cancel" };
+  | { type: "assistant_cancel" }
+  | { type: "design_wear"; id: string | null };
 
 export interface ChatEvent {
   channel: string;
