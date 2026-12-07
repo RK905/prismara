@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { Client, Room } from "colyseus.js";
 import {
@@ -108,6 +109,22 @@ const RIDE_HEIGHT = 0.5;
 
 /** Half-width of the player for wall collision. Must stay above the camera's side probes. */
 const BODY_RADIUS = 0.3;
+
+/**
+ * Runs before bloom and replaces any pixel that is not a real colour. Bloom blurs the picture at
+ * several sizes, so a single NaN pixel from any shader comes out as a screen-sized black rectangle.
+ */
+const SCRUB = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      bool bad = !(c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0) || c.r > 1e4 || c.g > 1e4 || c.b > 1e4;
+      gl_FragColor = bad ? vec4(0.0, 0.0, 0.0, 1.0) : c;
+    }`,
+};
 
 export class World {
   renderer: THREE.WebGLRenderer;
@@ -227,6 +244,7 @@ export class World {
     // Post: subtle bloom so glow blocks, drops and skill FX pop.
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(new ShaderPass(SCRUB));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.55, 0.88);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
@@ -266,7 +284,7 @@ export class World {
         uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; varying vec3 vDir;
         void main(){
           float h = vDir.y;
-          vec3 c = h > 0.0 ? mix(horizon, top, pow(smoothstep(0.0, 0.85, h), 0.7)) : mix(horizon, bottom, smoothstep(0.0, -0.4, h));
+          vec3 c = h > 0.0 ? mix(horizon, top, pow(clamp(h / 0.85, 0.0, 1.0), 0.7)) : mix(horizon, bottom, clamp(h / -0.4, 0.0, 1.0));
           gl_FragColor = vec4(c, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -1606,7 +1624,7 @@ export class World {
           // the blade edge sweeps along u; everything behind it trails off
           float head = uP * 1.5;
           float trail = smoothstep(head - 0.95, head, vUv.x) * (1.0 - step(head, vUv.x));
-          float edge = pow(vUv.y, 1.6);
+          float edge = pow(clamp(vUv.y, 0.0, 1.0), 1.6);
           float a = trail * (0.62 + 0.38 * edge) * (1.0 - smoothstep(0.75, 1.0, uP));
           // plain alpha blend: additive washes out over sunlit ground
           vec3 c = mix(uColor * 1.25, vec3(1.0), smoothstep(0.35, 1.0, edge)) * 1.5;

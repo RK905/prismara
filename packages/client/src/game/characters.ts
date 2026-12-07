@@ -92,7 +92,8 @@ const charFrag = /* glsl */ `
   varying vec3 vObj;
   varying vec3 vObjN;
   void main() {
-    vec3 n = normalize(vNormal);
+    // every normalize and pow here is guarded: a NaN pixel is smeared by the bloom pass into a big black box
+    vec3 n = dot(vNormal, vNormal) > 1e-8 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
     vec3 v = normalize(cameraPosition - vWorld);
     vec3 base = uColor;
     #ifdef DESIGN
@@ -113,17 +114,17 @@ const charFrag = /* glsl */ `
     float lit = smoothstep(0.22, 0.8, w);
     vec3 col = mix(base * uShade, base, lit);
     col += base * 0.08 * max(n.y, 0.0);
-    float fres = pow(1.0 - max(dot(n, v), 0.0), 2.6);
+    float fres = pow(clamp(1.0 - dot(n, v), 0.0, 1.0), 2.6);
     col += vec3(1.0, 0.96, 0.9) * fres * 0.2 * (0.35 + 0.65 * lit);
     #ifdef HAIR
     // broad silky sheen around the crown, broken into soft strands
-    vec3 on = normalize(vObjN);
-    float az = atan(on.x, on.z);
+    vec3 on = dot(vObjN, vObjN) > 1e-8 ? normalize(vObjN) : vec3(0.0, 1.0, 0.0);
+    float az = abs(on.x) + abs(on.z) > 1e-5 ? atan(on.x, on.z) : 0.0;
     float streak = 0.5 + 0.5 * sin(az * 17.0 + sin(az * 5.0) * 2.5);
     float band = smoothstep(0.12, 0.5, on.y) * (1.0 - smoothstep(0.5, 0.92, on.y));
     col += mix(uColor, vec3(1.0), 0.45) * band * (0.35 + 0.65 * streak) * 0.5 * (0.35 + 0.65 * lit);
     #else
-    float spec = smoothstep(0.55, 0.95, pow(max(dot(n, normalize(normalize(uLight) + v)), 0.0), 18.0));
+    float spec = smoothstep(0.55, 0.95, pow(clamp(dot(n, normalize(normalize(uLight) + v + vec3(0.0, 1e-4, 0.0))), 0.0, 1.0), 18.0));
     col += vec3(1.0) * spec * uSpec * 0.6;
     #endif
     gl_FragColor = vec4(col, 1.0);
