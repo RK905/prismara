@@ -1,4 +1,5 @@
 import { Room, type Client } from "@colyseus/core";
+import { clampChannel } from "@lumerus/shared";
 import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
   applyHousingBlueprint,
@@ -260,10 +261,17 @@ export class GameRoom extends Room<WorldState> {
   private simulationInterval?: ReturnType<typeof setInterval>;
   private saveInterval?: ReturnType<typeof setInterval>;
 
-  async onCreate(options: { mapId?: MapId; housingOwnerId?: string }) {
+  /** 1..CHANNEL_COUNT on Solhaven and Sunveil, undefined on every private instance. */
+  private channel: number | undefined;
+
+  async onCreate(options: { mapId?: MapId; housingOwnerId?: string; channel?: number }) {
     this.setState(new WorldState());
     this.mapId = (options.mapId || "solhaven") as MapId;
     this.housingOwnerId = options.housingOwnerId || null;
+    // the matchmaker filed this room under whatever the client sent; file it under the real channel
+    this.channel = clampChannel(this.mapId, options.channel);
+    if (this.channel === undefined) delete this.listing.channel;
+    else this.listing.channel = this.channel;
 
     let map = getMap(this.mapId);
     if (this.mapId === "guild_house") {
@@ -288,7 +296,7 @@ export class GameRoom extends Room<WorldState> {
         npcs: [...map.npcs],
         spawns: map.spawns.map((s) => ({ ...s, position: { ...s.position } })),
       };
-      this.setMetadata({ mapId: this.mapId });
+      this.setMetadata({ mapId: this.mapId, channel: this.channel });
     }
 
     this.map = map;
@@ -377,8 +385,10 @@ export class GameRoom extends Room<WorldState> {
     this.setSeatReservationTime(20);
   }
 
-  async onAuth(_client: Client, options: { token?: string; characterId?: string }) {
+  async onAuth(_client: Client, options: { token?: string; characterId?: string; channel?: unknown }) {
     if (!options?.token || !options?.characterId) throw new Error("Missing auth");
+    // a channel that is out of range, or sent for a private instance, would open a stray copy of the map
+    if (options.channel !== undefined && options.channel !== this.channel) throw new Error("No such channel");
     const payload = verifyToken(options.token);
     if (!payload) throw new Error("Invalid token");
     const character = await prisma.character.findFirst({
@@ -427,7 +437,9 @@ export class GameRoom extends Room<WorldState> {
     player.name = character.name;
     player.classId = classId;
     player.level = character.level;
-    const arrival = this.arrivalPoint(options?.fromMapId);
+    // a channel switch arrives from the same map: stand where you stood
+    const sameSpot = options?.fromMapId === this.mapId && character.mapId === this.mapId && this.channel !== undefined;
+    const arrival = sameSpot ? { x: character.posX, y: character.posY, z: character.posZ } : this.arrivalPoint(options?.fromMapId);
     player.x = arrival.x;
     player.z = arrival.z;
     // stand on whatever ground is actually there, never inside it
@@ -487,6 +499,7 @@ export class GameRoom extends Room<WorldState> {
       if (this.raid) client.send("raid", this.raid.status());
       client.send("map_meta", {
         mapId: this.mapId,
+        channel: this.channel,
         size: this.map.size,
         safeZone: this.map.safeZone,
         voxels: Buffer.from(this.map.voxels).toString("base64"),
@@ -639,6 +652,9 @@ export class GameRoom extends Room<WorldState> {
         break;
       case "portal":
         this.handlePortal(client, player, msg.portalId);
+        break;
+      case "channel":
+        void this.handleChannel(client, player, msg.channel);
         break;
       case "party_invite":
         this.handlePartyInvite(client.sessionId, player, msg.targetName);
@@ -2038,6 +2054,8 @@ export class GameRoom extends Room<WorldState> {
     const go = () =>
       client.send("transfer", {
         mapId: portal.to,
+        // walking between the channelled maps keeps you on your channel
+        channel: this.channel === undefined ? undefined : clampChannel(portal.to, this.channel),
         spawn: portal.spawnOnArrival,
         housingOwnerId: portal.to === "housing" ? this.internals.get(client.sessionId)?.characterId : undefined,
       });
@@ -2049,6 +2067,19 @@ export class GameRoom extends Room<WorldState> {
       return;
     }
     go();
+  }
+
+  /** A channel switch is a transfer to another copy of this map. The save goes first so the new room finds you where you stand. */
+  private async handleChannel(client: Client, player: PlayerState, raw: number) {
+    const channel = clampChannel(this.mapId, raw);
+    if (this.channel === undefined || channel === undefined) return;
+    if (channel === this.channel) return;
+    if (player.dead) {
+      client.send("notice", { text: "You can't change channel while you are down." });
+      return;
+    }
+    await this.persistPlayer(client.sessionId);
+    client.send("transfer", { mapId: this.mapId, channel });
   }
 
   /* ------------------------------------------------------------ core shards */

@@ -562,6 +562,57 @@ kbd {
   -webkit-text-stroke: 3px var(--ink);
   paint-order: stroke fill;
 }
+.map-under { position: relative; display: flex; align-items: center; gap: 8px; }
+.channel-picker { position: static; }
+.channel-pill {
+  padding: 2px 10px 3px;
+  font: 800 0.72rem var(--display);
+  color: #fff;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #6a5cf0, #4a39c9);
+  box-shadow: 0 0 0 2px var(--ink), 0 2px 0 rgba(20, 12, 44, 0.5);
+  cursor: pointer;
+}
+.channel-pill:hover, .channel-pill.on { background: linear-gradient(180deg, #8577ff, #5b49e0); }
+.channel-list {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 50%;
+  transform: translateX(50%);
+  z-index: 30;
+  width: 216px;
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border-radius: 14px;
+  background: #2a2566;
+  border: 2px solid var(--trim);
+  box-shadow: 0 0 0 2px var(--ink), 0 10px 24px rgba(10, 6, 40, 0.45);
+}
+.channel-head { font: 800 0.66rem var(--display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--trim); }
+.channel-note { font: 700 0.76rem Nunito, sans-serif; color: var(--muted); }
+.channel-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 3px 8px;
+  padding: 6px 9px 7px;
+  text-align: left;
+  color: var(--text);
+  border: 0;
+  border-radius: 9px;
+  background: var(--glass-hi);
+  cursor: pointer;
+}
+.channel-row:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); }
+.channel-row:disabled { cursor: default; opacity: 0.75; }
+.channel-row.here { opacity: 1; box-shadow: inset 0 0 0 2px var(--mint); }
+.channel-row b { font: 800 0.82rem var(--display); }
+.channel-row small { font: 700 0.68rem Nunito, sans-serif; color: var(--muted); }
+.channel-row.here small { color: var(--mint); }
+.channel-bar { grid-column: 1 / -1; grid-row: 2; height: 5px; border-radius: 3px; background: rgba(0, 0, 0, 0.35); overflow: hidden; }
+.channel-bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--mint), #ffd23f); }
 .menu-row { display: flex; gap: 8px; }
 .menu-btn {
   position: relative;

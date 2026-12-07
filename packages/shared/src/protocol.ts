@@ -60,6 +60,7 @@ export type ClientMessage =
   | { type: "dismantle"; slot: number; itemId: string }
   | { type: "core_buy"; npcId: string; coreId: string }
   | { type: "core_equip"; slot: number; coreId: string | null }
+  | { type: "channel"; channel: number }
   | { type: "mount"; mountId: string | null }
   | { type: "lfg_post"; activity: string; note: string }
   | { type: "lfg_remove" }

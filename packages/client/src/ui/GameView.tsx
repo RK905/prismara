@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CoresWindow, RaidBanner, RaidRecapCard } from "./Raid";
+import { ChannelPicker } from "./Channels";
 import {
   CLASSES,
   ENCHANT_MATERIAL,
@@ -528,8 +529,11 @@ export function GameView() {
             <canvas ref={minimapRef} width={360} height={360} />
             <span className="compass">N</span>
           </div>
-          <div className="map-coords">
-            {Math.floor(hud.x)}, {Math.floor(hud.z)}
+          <div className="map-under">
+            <div className="map-coords">
+              {Math.floor(hud.x)}, {Math.floor(hud.z)}
+            </div>
+            <ChannelPicker send={(m) => worldRef.current?.send(m)} />
           </div>
           <div className="menu-row">
             <button className={`menu-btn ${showInv ? "on" : ""}`} onClick={() => setShowInv((v) => !v)} title="Bag (I)">

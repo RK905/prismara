@@ -20,6 +20,28 @@ export const MAX_LEVEL = 20;
 
 export const ROOM_CAPACITY = 64;
 
+/**
+ * Channels: the two busy open maps run as several copies side by side. Everything else is a
+ * private instance (a home, a guild hall, a dungeon, the raid) and has no channel.
+ */
+export const CHANNEL_MAPS: readonly string[] = ["solhaven", "sunveil"];
+export const CHANNEL_COUNT = 4;
+export const hasChannels = (mapId: string) => CHANNEL_MAPS.includes(mapId);
+
+/** The channel a request for `mapId` lands in: 1..CHANNEL_COUNT on a channelled map, none anywhere else. */
+export function clampChannel(mapId: string, raw: unknown): number | undefined {
+  if (!hasChannels(mapId)) return undefined;
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) ? Math.min(CHANNEL_COUNT, Math.max(1, n)) : 1;
+}
+
+/** One row of the channel list. `players` counts every room running that channel. */
+export interface ChannelInfo {
+  channel: number;
+  players: number;
+  capacity: number;
+}
+
 export const VOXEL_SIZE = 1;
 
 export type ClassId = "bladewarden" | "embermage" | "pathfinder";

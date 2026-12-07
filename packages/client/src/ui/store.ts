@@ -87,6 +87,9 @@ interface AppState {
   setInventory: (inv: InventorySlot[], eq: Equipment, shards: number) => void;
   pushChat: (m: ChatMessage) => void;
   setMapId: (id: MapId) => void;
+  /** The channel of the map you are on; null in a private instance. */
+  channel: number | null;
+  setChannel: (channel: number | null) => void;
   setDialogue: (d: AppState["dialogue"]) => void;
   setParty: (p: string[]) => void;
   setDead: (d: boolean) => void;
@@ -156,6 +159,8 @@ export const useStore = create<AppState>((set) => ({
   setInventory: (inventory, equipment, shards) => set({ inventory, equipment, shards }),
   pushChat: (m) => set((s) => ({ chat: [...s.chat.slice(-80), m] })),
   setMapId: (mapId) => set({ mapId }),
+  channel: null,
+  setChannel: (channel) => set({ channel }),
   setDialogue: (dialogue) => set({ dialogue }),
   setParty: (party) => set({ party }),
   setDead: (dead) => set({ dead }),

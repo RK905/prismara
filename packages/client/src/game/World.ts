@@ -5,6 +5,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { Client, Room } from "colyseus.js";
 import {
+  clampChannel,
   CLASSES,
   GRAVITY,
   ITEMS,
@@ -374,19 +375,29 @@ export class World {
 
   /* ------------------------------------------------------------- network */
 
-  async connect(token: string, characterId: string, mapId: MapId = "solhaven", housingOwnerId?: string, fromMapId?: MapId) {
+  /** The channel you are on, or were last on. Kept while you are in a dungeon so you come back to it. */
+  channel = clampChannel("solhaven", localStorage.getItem("lumerus_channel")) ?? 1;
+
+  async connect(token: string, characterId: string, mapId: MapId = "solhaven", housingOwnerId?: string, fromMapId?: MapId, toChannel?: number) {
     if (this.room) {
       this.room.leave();
       this.room = null;
     }
     this.clearEntities();
 
-    const room = await this.client.joinOrCreate("game", { token, characterId, mapId, housingOwnerId, fromMapId });
+    // only the open maps have channels; a private instance must not be sent one
+    const channel = clampChannel(mapId, toChannel ?? this.channel);
+    const room = await this.client.joinOrCreate("game", { token, characterId, mapId, housingOwnerId, fromMapId, channel });
     this.room = room;
     this.localId = room.sessionId;
     useStore.getState().setMapId(mapId);
 
-    room.onMessage("map_meta", (msg: { mapId: MapId; size: MapDef["size"]; safeZone: boolean; voxels: string }) => {
+    room.onMessage("map_meta", (msg: { mapId: MapId; channel?: number; size: MapDef["size"]; safeZone: boolean; voxels: string }) => {
+      if (msg.channel) {
+        this.channel = msg.channel;
+        localStorage.setItem("lumerus_channel", String(msg.channel));
+      }
+      useStore.getState().setChannel(msg.channel ?? null);
       const voxels = Uint8Array.from(atob(msg.voxels), (c) => c.charCodeAt(0));
       this.map = {
         id: msg.mapId,
@@ -538,6 +549,8 @@ export class World {
         p.yaw = u.yaw;
         p.anim = u.anim;
         p.near = true;
+        // our own position arrives here, not in the room state, and a quiet room may send no state at all
+        if (p.id === this.localId) this.placeLocal(p);
       }
       for (const nid of msg.g ?? []) {
         const p = find(nid);
@@ -563,10 +576,10 @@ export class World {
       this.buildMinimapBase();
     });
 
-    room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string }) => {
+    room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string; channel?: number }) => {
       const { token: t, selectedCharacterId } = useStore.getState();
       if (!t || !selectedCharacterId) return;
-      await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, mapId);
+      await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, mapId, msg.channel);
     });
 
     room.onMessage("progress", (msg) => {
@@ -619,6 +632,14 @@ export class World {
     this.room?.send("msg", msg);
   }
 
+  /** Stand where the server has us: on arrival, and whenever we have drifted too far from it. */
+  private placeLocal(p: { x: number; y: number; z: number }) {
+    if (this.localPos.lengthSq() !== 0 && this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z)) <= 3) return;
+    this.localPos.set(p.x, p.y, p.z);
+    this.velocity.set(0, 0, 0);
+    this.faceOpenSpace();
+  }
+
   private syncFromState() {
     if (!this.room) return;
     const state = this.room.state as any;
@@ -656,10 +677,7 @@ export class World {
         if (id === this.localId) this.dressLocal();
       }
       if (id === this.localId) {
-        if (this.localPos.lengthSq() === 0 || this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z)) > 3) {
-          this.localPos.set(p.x, p.y, p.z);
-          this.faceOpenSpace();
-        }
+        this.placeLocal(p);
         useStore.getState().setDead(!!p.dead);
       }
       mesh.userData.mountId = p.mount || "";
@@ -967,6 +985,8 @@ export class World {
     const state = this.room.state as any;
     const me = state.players?.get(this.localId);
     if (!me || me.dead) return;
+    // not placed yet: the server has not said where we stand, so there is nothing to walk on
+    if (this.localPos.lengthSq() === 0) return;
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "");
 
     let ix = 0;
