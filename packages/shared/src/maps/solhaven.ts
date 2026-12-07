@@ -133,7 +133,8 @@ export function buildSolhaven(): MapDef {
       id: "mira",
       name: "Mira the Guide",
       role: "guide",
-      position: { x: 30, y: 2, z: 34 },
+      // a step clear of the monument's base (30..34), beside the path from the spawn point
+      position: { x: 29, y: 2, z: 35.5 },
       dialogue: [
         "Welcome to Solhaven, Corebound!",
         "Take the south path to Sunveil Meadows to hunt.",
