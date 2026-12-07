@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DESIGN_NAME_MAX, DESIGN_SLOTS_PER_CHARACTER, DESIGN_TEMPLATES, designNameBlocker, type DesignInfo } from "@prismara/shared";
+import { DESIGN_NAME_MAX, DESIGN_SLOTS_PER_CHARACTER, DESIGN_TEMPLATES, designNameBlocker, type DesignInfo } from "@lumerus/shared";
 import { OUTFITS } from "../game/characters";
 import type { World } from "../game/World";
 import { deleteDesign, listDesigns, loadDesignImage, saveDesign } from "../net/api";

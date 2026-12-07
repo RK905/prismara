@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import type { Appearance, ClassId } from "@prismara/shared";
+import type { Appearance, ClassId } from "@lumerus/shared";
 import { animateCharacter, createCharacterMesh } from "../game/characters";
 import { blockTexture, spriteTexture } from "../game/textures";
 

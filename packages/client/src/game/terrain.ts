@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { MapDef } from "@prismara/shared";
+import type { MapDef } from "@lumerus/shared";
 import { blockTexture, spriteTexture, type FaceKind } from "./textures";
 
 /**
@@ -20,7 +20,7 @@ const EMISSIVE: Record<number, number> = { 7: 0.55, 15: 0.45, 17: 0.9, 23: 0.95,
 export type Theme = "meadow" | "cavern";
 
 /** Look of a map: which blocks ring it and how it is lit. Theme only decides the shape of the surroundings. */
-export type Biome = "meadow" | "cavern" | "ember" | "frost" | "forge";
+export type Biome = "meadow" | "cavern" | "ember" | "frost" | "forge" | "glass";
 
 export function biomeFor(mapId: string): Biome {
   switch (mapId) {
@@ -28,6 +28,8 @@ export function biomeFor(mapId: string): Biome {
       return "cavern";
     case "cinder_vault":
       return "forge";
+    case "glass_cathedral":
+      return "glass";
     case "emberfall":
       return "ember";
     case "frostmere":
@@ -39,7 +41,7 @@ export function biomeFor(mapId: string): Biome {
 
 export function themeFor(mapId: string): Theme {
   const b = biomeFor(mapId);
-  return b === "cavern" || b === "forge" ? "cavern" : "meadow";
+  return b === "cavern" || b === "forge" || b === "glass" ? "cavern" : "meadow";
 }
 
 export const terrainUniforms = { uTime: { value: 0 } };
@@ -105,8 +107,8 @@ export function buildVolume(map: MapDef, theme: Theme): ExtVolume {
   };
 
   const biome = biomeFor(map.id);
-  const surface = biome === "forge" ? 22 : biome === "cavern" ? 16 : biome === "ember" ? 26 : biome === "frost" ? 20 : BORDER_GRASS;
-  const under = biome === "forge" || biome === "ember" ? 22 : biome === "cavern" ? 16 : biome === "frost" ? 3 : 2;
+  const surface = biome === "forge" ? 22 : biome === "cavern" || biome === "glass" ? 16 : biome === "ember" ? 26 : biome === "frost" ? 20 : BORDER_GRASS;
+  const under = biome === "forge" || biome === "ember" ? 22 : biome === "cavern" || biome === "glass" ? 16 : biome === "frost" ? 3 : 2;
   const needles = biome === "ember" ? 24 : biome === "frost" ? 25 : PINE;
   const trees: [number, number, number][] = [];
 

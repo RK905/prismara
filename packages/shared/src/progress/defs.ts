@@ -2,6 +2,7 @@ import type { ClassId } from "../constants.js";
 import { CLASSES, type SkillDef } from "../classes/defs.js";
 import { ITEMS, type EquipSlot, type ItemDef } from "../items/defs.js";
 import type { AssistantState } from "../professions/assistant.js";
+import { normalizeCores, type CoreState } from "../raid/defs.js";
 
 /** Long-term character growth beyond level and gear. Stored as one JSON blob per character. */
 export interface CharacterProgress {
@@ -27,6 +28,12 @@ export interface CharacterProgress {
   assistant: AssistantState | null;
   /** Id of the worn shirt design, or null for the stock outfit. Only the owner's client draws it. */
   design: string | null;
+  /** Charges banked from failed enchant attempts. */
+  enchantCharges: number;
+  /** Core shards owned and the four equipped. */
+  cores: CoreState;
+  /** Raid currency. Only core shards cost it. */
+  sigils: number;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -49,6 +56,9 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
         }
       : null,
     design: typeof raw?.design === "string" ? raw.design : null,
+    enchantCharges: Math.max(0, Math.min(30, Math.floor(raw?.enchantCharges ?? 0))),
+    cores: normalizeCores(raw?.cores),
+    sigils: Math.max(0, Math.floor(raw?.sigils ?? 0)),
   };
 }
 
@@ -104,12 +114,45 @@ export function skillUpgradeBlocker(classId: ClassId, skillId: string, level: nu
 
 /* ---------------------------------------------------------------- enchant */
 
-export const MAX_ENCHANT = 5;
+/** Weapon and chest go to +10. The other slots stop at +5. */
+export const MAX_ENCHANT = 10;
+export const MAX_ENCHANT_MINOR = 5;
 export const ENCHANT_MATERIAL = "shard_core";
+/** Made by dismantling unwanted gear. Needed from +4 up. */
+export const ENCHANT_DUST = "prism_dust";
+/** Banked from failed attempts. Each one spent adds a point of success chance to one attempt. */
+export const ENCHANT_CHARGE_CAP = 30;
 
-/** Cost of taking a slot from `level` to `level + 1`. */
-export function enchantCost(level: number): { shards: number; cores: number } {
-  return { shards: 30 + 40 * level, cores: level + 1 };
+export function maxEnchant(slot: EquipSlot): number {
+  return slot === "weapon" || slot === "chest" ? MAX_ENCHANT : MAX_ENCHANT_MINOR;
+}
+
+/** Cost of one attempt at taking a slot from `level` to `level + 1`. Paid whether or not it succeeds. */
+export function enchantCost(level: number): { shards: number; cores: number; dust: number } {
+  return {
+    shards: level < 5 ? 30 + 40 * level : 300 + 175 * (level - 5),
+    cores: Math.min(level + 1, 6),
+    dust: level < 3 ? 0 : (level - 2) * 3,
+  };
+}
+
+const ENCHANT_CHANCE = [1, 1, 1, 0.9, 0.8, 0.65, 0.5, 0.4, 0.3, 0.2];
+
+/** Chance in percent that an attempt from `level` succeeds, with `charges` spent on it. */
+export function enchantChance(level: number, charges = 0): number {
+  const base = Math.round((ENCHANT_CHANCE[level] ?? 0) * 100);
+  return Math.min(100, base + Math.max(0, Math.floor(charges)));
+}
+
+/** The most charges worth spending on an attempt from `level`: enough to reach 100%, or all there are. */
+export function usefulCharges(level: number, banked: number): number {
+  return Math.max(0, Math.min(Math.floor(banked), 100 - enchantChance(level)));
+}
+
+/** Dust from dismantling one piece of gear, or 0 for anything that can't be dismantled. */
+export function dismantleYield(def: ItemDef | undefined): number {
+  if (!def || !def.slot || (def.type !== "weapon" && def.type !== "armor")) return 0;
+  return { common: 1, uncommon: 3, rare: 8, epic: 20 }[def.rarity] ?? 0;
 }
 
 /** Extra stats an item gains from its slot's enchant level: 10% per level, at least +1 per level on each stat it has. */
@@ -145,12 +188,61 @@ export function enchantBlocker(
 ): string | null {
   if (!equipment[slot]) return "Nothing equipped";
   const level = enchants[slot] || 0;
-  if (level >= MAX_ENCHANT) return "Max enchant";
+  if (level >= maxEnchant(slot)) return "Max enchant";
   const cost = enchantCost(level);
   if (shards < cost.shards) return "Not enough shards";
-  const cores = inventory.reduce((n, s) => (s.itemId === ENCHANT_MATERIAL ? n + s.qty : n), 0);
-  if (cores < cost.cores) return "Not enough Shard Cores";
+  if (countOf(inventory, ENCHANT_MATERIAL) < cost.cores) return "Not enough Shard Cores";
+  if (countOf(inventory, ENCHANT_DUST) < cost.dust) return "Not enough Prism Dust. Dismantle gear you don't need.";
   return null;
+}
+
+function countOf(inventory: { itemId: string; qty: number }[], itemId: string): number {
+  return inventory.reduce((n, s) => (s.itemId === itemId ? n + s.qty : n), 0);
+}
+
+/* ------------------------------------------------------------- gear score */
+
+/** One number for how strong a piece of gear is, from the stats it gives. */
+export function itemScore(def: ItemDef | undefined): number {
+  if (!def?.slot) return 0;
+  return Math.round((def.atk ?? 0) * 4 + (def.def ?? 0) * 5 + (def.hp ?? 0) * 0.6);
+}
+
+/** Score an item adds at an enchant level: 5% of its own score per level, at least 1 per level. */
+export function enchantScore(def: ItemDef | undefined, level: number): number {
+  const base = itemScore(def);
+  return base && level > 0 ? Math.max(level, Math.round(base * 0.05 * level)) : 0;
+}
+
+/** Gear score: the equipped items' scores plus what their slots' enchants add. */
+export function gearScore(equipment: Partial<Record<EquipSlot, string>>, enchants: Partial<Record<EquipSlot, number>> = {}): number {
+  let total = 0;
+  for (const [slot, id] of Object.entries(equipment) as [EquipSlot, string | undefined][]) {
+    const def = id ? ITEMS[id] : undefined;
+    if (def) total += itemScore(def) + enchantScore(def, enchants[slot] || 0);
+  }
+  return total;
+}
+
+/**
+ * Gear score doors. A soft door only warns: the player is told once and may walk in anyway.
+ * A hard door refuses entry, at the portal and again when the room is joined.
+ */
+export interface GearGate {
+  score: number;
+  hard: boolean;
+}
+
+export const GEAR_GATES: Partial<Record<string, GearGate>> = {
+  cinder_vault: { score: 260, hard: false },
+  glass_cathedral: { score: 450, hard: true },
+};
+
+/** How a character's score stands against a map's door: null when the map has none or the score is enough. */
+export function gearGateStatus(mapId: string, score: number): (GearGate & { short: number }) | null {
+  const gate = Object.hasOwn(GEAR_GATES, mapId) ? GEAR_GATES[mapId] : undefined;
+  if (!gate || score >= gate.score) return null;
+  return { ...gate, short: gate.score - score };
 }
 
 /* ----------------------------------------------------------------- mounts */

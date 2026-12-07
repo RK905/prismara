@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CLASS_LABELS, MAX_CHARS_PER_ACCOUNT, type ClassId, type Appearance } from "@prismara/shared";
+import { CLASS_LABELS, MAX_CHARS_PER_ACCOUNT, type ClassId, type Appearance } from "@lumerus/shared";
 import { EYE_COLORS, EYE_SHAPES, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, eyeColorOf, eyeShapeOf } from "../game/characters";
 import { createCharacter, fetchMe, login, register } from "../net/api";
 import { useStore } from "./store";
@@ -29,8 +29,8 @@ export function App() {
 
 function AuthScreen() {
   const setAuth = useStore((s) => s.setAuth);
-  const [email, setEmail] = useState("hero@prismara.local");
-  const [password, setPassword] = useState("prismara");
+  const [email, setEmail] = useState("hero@lumerus.local");
+  const [password, setPassword] = useState("lumerus");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -50,7 +50,7 @@ function AuthScreen() {
   return (
     <div className="auth-shell">
       <div>
-        <h1 className="brand">PRISMARA</h1>
+        <h1 className="brand">LUMERUS</h1>
         <p className="tagline">Cube worlds. Corebound hearts. Adventure in your browser.</p>
         <div className="panel">
           <h2>Enter the shard</h2>
@@ -85,6 +85,7 @@ function CharsScreen() {
   const setScreen = useStore((s) => s.setScreen);
   const logout = useStore((s) => s.logout);
   const email = useStore((s) => s.email);
+  const lobbyNotice = useStore((s) => s.lobbyNotice);
   const [pickedId, setPickedId] = useState<string | null>(null);
   const picked = characters.find((c) => c.id === pickedId) ?? characters[0];
   const emptySlots = Math.max(0, MAX_CHARS_PER_ACCOUNT - characters.length);
@@ -113,6 +114,7 @@ function CharsScreen() {
           <h2>Select Character</h2>
           <span>{email}</span>
         </header>
+        {lobbyNotice && <div className="error">{lobbyNotice}</div>}
         <div className="slot-list">
           {characters.map((c) => (
             <button

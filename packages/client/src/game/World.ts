@@ -5,9 +5,20 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { Client, Room } from "colyseus.js";
 import {
+  clampChannel,
   CLASSES,
   GRAVITY,
   ITEMS,
+  gearGateStatus,
+  MOVE_SEND_MS,
+  MOB_STRIDE,
+  POS_STRIDE,
+  unpackMob,
+  unpackPos,
+  type PosMessage,
+  type RaidRecap,
+  type RaidStatus,
+  gearScore,
   QUESTS,
   npcQuest,
   type QuestState,
@@ -37,7 +48,7 @@ import {
   type ClientMessage,
   type MapDef,
   type MapId,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { gameServerUrl, loadDesignImage } from "../net/api";
 import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
@@ -84,6 +95,7 @@ const SKY: Record<Biome, Look> = {
   cavern: { top: "#1a1240", horizon: "#6a4fa8", bottom: "#2a1f4a", fog: [22, 70], hemi: [0xb7a4ff, 0x2a1f4a, 1.2], sun: [0xd8c8ff, 1.4], motes: 0xb89cff, bloom: 0.55, clouds: false },
   ember: { top: "#5a2a3a", horizon: "#ffb27a", bottom: "#ffd9b0", fog: [34, 88], hemi: [0xffd9c0, 0x5a3a34, 1.45], sun: [0xffc48a, 2.2], motes: 0xff9a4a, bloom: 0.5, clouds: false },
   frost: { top: "#6fa8e8", horizon: "#e6f4ff", bottom: "#f6fbff", fog: [30, 82], hemi: [0xe6f3ff, 0x9fb4c8, 1.7], sun: [0xf2f8ff, 2.0], motes: 0xffffff, bloom: 0.38, clouds: true },
+  glass: { top: "#0c1638", horizon: "#86b8ff", bottom: "#182448", fog: [26, 78], hemi: [0xdcecff, 0x2a3558, 1.5], sun: [0xf0f6ff, 1.7], motes: 0xeaf4ff, bloom: 0.6, clouds: false },
   forge: { top: "#1c0c10", horizon: "#a8442a", bottom: "#2c1414", fog: [20, 66], hemi: [0xffb08a, 0x3a1a16, 1.15], sun: [0xffc8a0, 1.4], motes: 0xff8a3a, bloom: 0.62, clouds: false },
 };
 
@@ -122,6 +134,9 @@ export class World {
   camDistance = 11;
   facing = Math.PI;
   seq = 0;
+  /** When we last told the server where we are, and what we said. */
+  private lastMoveSent = 0;
+  private lastMoveKey = "";
   localPos = new THREE.Vector3();
   velocity = new THREE.Vector3();
   onGround = true;
@@ -132,6 +147,8 @@ export class World {
   mountMeshes = new Map<string, THREE.Group>();
   mobMeshes = new Map<string, THREE.Group>();
   dropMeshes = new Map<string, THREE.Group>();
+  /** Drops near us, as the server last described them. They are not part of the synced state. */
+  private drops = new Map<string, { itemId: string; qty: number; x: number; y: number; z: number }>();
   nodeMeshes = new Map<string, THREE.Group>();
   private lastSwing = 0;
   private bobber: THREE.Mesh | null = null;
@@ -358,19 +375,29 @@ export class World {
 
   /* ------------------------------------------------------------- network */
 
-  async connect(token: string, characterId: string, mapId: MapId = "solhaven", housingOwnerId?: string, fromMapId?: MapId) {
+  /** The channel you are on, or were last on. Kept while you are in a dungeon so you come back to it. */
+  channel = clampChannel("solhaven", localStorage.getItem("lumerus_channel")) ?? 1;
+
+  async connect(token: string, characterId: string, mapId: MapId = "solhaven", housingOwnerId?: string, fromMapId?: MapId, toChannel?: number) {
     if (this.room) {
       this.room.leave();
       this.room = null;
     }
     this.clearEntities();
 
-    const room = await this.client.joinOrCreate("game", { token, characterId, mapId, housingOwnerId, fromMapId });
+    // only the open maps have channels; a private instance must not be sent one
+    const channel = clampChannel(mapId, toChannel ?? this.channel);
+    const room = await this.client.joinOrCreate("game", { token, characterId, mapId, housingOwnerId, fromMapId, channel });
     this.room = room;
     this.localId = room.sessionId;
     useStore.getState().setMapId(mapId);
 
-    room.onMessage("map_meta", (msg: { mapId: MapId; size: MapDef["size"]; safeZone: boolean; voxels: string }) => {
+    room.onMessage("map_meta", (msg: { mapId: MapId; channel?: number; size: MapDef["size"]; safeZone: boolean; voxels: string }) => {
+      if (msg.channel) {
+        this.channel = msg.channel;
+        localStorage.setItem("lumerus_channel", String(msg.channel));
+      }
+      useStore.getState().setChannel(msg.channel ?? null);
       const voxels = Uint8Array.from(atob(msg.voxels), (c) => c.charCodeAt(0));
       this.map = {
         id: msg.mapId,
@@ -392,6 +419,12 @@ export class World {
     });
 
     room.onMessage("inventory", (msg) => useStore.getState().setInventory(msg.inventory, msg.equipment, msg.shards));
+    // 4010: this character was opened in another window, which now holds it
+    room.onLeave((code) => {
+      if (code !== 4010 || this.room !== room) return;
+      this.room = null;
+      useStore.getState().backToLobby("This character was opened somewhere else.");
+    });
     room.onMessage("notice", (msg: { text: string }) => useStore.getState().showToast(msg.text));
     room.onMessage("loot", (msg: { itemId: string; qty: number }) => {
       const def = ITEMS[msg.itemId];
@@ -405,6 +438,7 @@ export class World {
         lines: msg.lines,
         quest: msg.quest,
         shop: msg.shop,
+        cores: msg.cores,
         station: msg.station ? { npcId: msg.id, kind: msg.station } : undefined,
       })
     );
@@ -471,8 +505,80 @@ export class World {
       }
     );
 
-    room.onMessage("telegraph", (msg: { kind: number; x: number; y: number; z: number; until: number }) => {
-      this.spawnTelegraph(msg.kind, msg.x, msg.y, msg.z, msg.until);
+    // Positions arrive here, not in the synced state, and only for what is near us. They are written
+    // onto the state's player and mob objects so everything that reads p.x keeps working; `near` marks what is in view.
+    const byNid = new Map<number, any>();
+    const mobByNid = new Map<number, any>();
+    this.drops.clear();
+    room.onMessage("pos", (msg: PosMessage) => {
+      const players = (room.state as any).players;
+      const find = (nid: number) => {
+        let p = byNid.get(nid);
+        if (!p || players?.get(p.id) !== p) {
+          byNid.clear();
+          players?.forEach((q: any) => byNid.set(q.nid, q));
+          p = byNid.get(nid);
+        }
+        return p;
+      };
+      let appeared = false;
+      const mobs = (room.state as any).mobs;
+      const findMob = (nid: number) => {
+        if (!mobByNid.has(nid)) mobs?.forEach((q: any) => mobByNid.set(q.nid, q));
+        return mobByNid.get(nid);
+      };
+      const mm = msg.m ?? [];
+      for (let i = 0; i < mm.length; i += MOB_STRIDE) {
+        const u = unpackMob(mm, i);
+        const m = findMob(u.nid);
+        if (!m) continue;
+        m.x = u.x;
+        m.y = u.y;
+        m.z = u.z;
+        m.hp = u.hp;
+        if (!m.near) appeared = true;
+        m.near = true;
+      }
+      for (const nid of msg.mg ?? []) {
+        const m = findMob(nid);
+        if (m) m.near = false;
+        appeared = true;
+      }
+      for (const [id, itemId, qty, x, y, z] of msg.d ?? []) this.drops.set(id, { itemId, qty, x, y, z });
+      for (const id of msg.dg ?? []) this.drops.delete(id);
+      if (msg.d || msg.dg) appeared = true;
+
+            const pp = msg.p ?? [];
+      for (let i = 0; i < pp.length; i += POS_STRIDE) {
+        const u = unpackPos(pp, i);
+        const p = find(u.nid);
+        if (!p) continue;
+        if (!p.near) appeared = true;
+        p.x = u.x;
+        p.y = u.y;
+        p.z = u.z;
+        p.yaw = u.yaw;
+        p.anim = u.anim;
+        p.near = true;
+        // our own position arrives here, not in the room state, and a quiet room may send no state at all
+        if (p.id === this.localId) this.placeLocal(p);
+      }
+      for (const nid of msg.g ?? []) {
+        const p = find(nid);
+        if (p) p.near = false;
+        appeared = true;
+      }
+      // someone came into or left view (ourselves included, on arrival): draw that now.
+      // A quiet room sends no state change to trigger it.
+      if (appeared) this.syncFromState();
+    });
+
+    room.onMessage("telegraph", (msg) => this.spawnTelegraph(msg));
+    useStore.getState().setRaid(null);
+    room.onMessage("raid", (msg: RaidStatus) => useStore.getState().setRaid(msg));
+    room.onMessage("raid_clear", (msg: RaidRecap) => {
+      useStore.getState().setDead(false);
+      useStore.getState().setRaidRecap(msg);
     });
 
     room.onMessage("voxel", (msg: { x: number; y: number; z: number; id: number }) => {
@@ -485,10 +591,10 @@ export class World {
       this.buildMinimapBase();
     });
 
-    room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string }) => {
+    room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string; channel?: number }) => {
       const { token: t, selectedCharacterId } = useStore.getState();
       if (!t || !selectedCharacterId) return;
-      await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, mapId);
+      await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, mapId, msg.channel);
     });
 
     room.onMessage("progress", (msg) => {
@@ -541,12 +647,22 @@ export class World {
     this.room?.send("msg", msg);
   }
 
+  /** Stand where the server has us: on arrival, and whenever we have drifted too far from it. */
+  private placeLocal(p: { x: number; y: number; z: number }) {
+    if (this.localPos.lengthSq() !== 0 && this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z)) <= 3) return;
+    this.localPos.set(p.x, p.y, p.z);
+    this.velocity.set(0, 0, 0);
+    this.faceOpenSpace();
+  }
+
   private syncFromState() {
     if (!this.room) return;
     const state = this.room.state as any;
 
     const seenPlayers = new Set<string>();
     state.players?.forEach((p: any, id: string) => {
+      // out of view, or no position heard yet: not drawn. The mesh comes back when they do.
+      if (!p.near) return;
       seenPlayers.add(id);
       let mesh = this.playerMeshes.get(id);
       // a different weapon means a different model in the hand, a different guild a different tag: rebuild
@@ -576,10 +692,7 @@ export class World {
         if (id === this.localId) this.dressLocal();
       }
       if (id === this.localId) {
-        if (this.localPos.lengthSq() === 0 || this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z)) > 3) {
-          this.localPos.set(p.x, p.y, p.z);
-          this.faceOpenSpace();
-        }
+        this.placeLocal(p);
         useStore.getState().setDead(!!p.dead);
       }
       mesh.userData.mountId = p.mount || "";
@@ -601,6 +714,11 @@ export class World {
 
     state.mobs?.forEach((m: any, id: string) => {
       let mesh = this.mobMeshes.get(id);
+      if (!m.near) {
+        // out of view: we are not told where it is, so it is not drawn
+        if (mesh) mesh.visible = false;
+        return;
+      }
       if (!mesh) {
         mesh = createMobMesh(m.type, m.isBoss, m.isElite);
         mesh.position.set(m.x, m.y, m.z);
@@ -621,7 +739,7 @@ export class World {
     });
 
     const seenDrops = new Set<string>();
-    state.drops?.forEach((d: any, id: string) => {
+    this.drops.forEach((d, id) => {
       seenDrops.add(id);
       if (!this.dropMeshes.has(id)) {
         const g = makeDrop();
@@ -670,7 +788,7 @@ export class World {
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -882,6 +1000,8 @@ export class World {
     const state = this.room.state as any;
     const me = state.players?.get(this.localId);
     if (!me || me.dead) return;
+    // not placed yet: the server has not said where we stand, so there is nothing to walk on
+    if (this.localPos.lengthSq() === 0) return;
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "");
 
     let ix = 0;
@@ -945,19 +1065,17 @@ export class World {
     next.z = Math.max(0.5, Math.min(this.map.size.z - 0.5, next.z));
     this.localPos.copy(next);
 
-    this.seq++;
-    this.send({
-      type: "move",
-      seq: this.seq,
-      x: this.localPos.x,
-      y: this.localPos.y,
-      z: this.localPos.z,
-      yaw: this.facing,
-      vx: this.velocity.x,
-      vz: this.velocity.z,
-    });
+    // Tell the server at its own tick rate, and only when something changed. The frame rate is ours alone.
+    const nowMs = performance.now();
+    const p = this.localPos;
+    const key = `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)},${this.facing.toFixed(2)}`;
+    if (key !== this.lastMoveKey && nowMs - this.lastMoveSent >= MOVE_SEND_MS - 4) {
+      this.lastMoveSent = nowMs;
+      this.lastMoveKey = key;
+      this.send({ type: "move", seq: ++this.seq, x: p.x, y: p.y, z: p.z, yaw: this.facing, vx: this.velocity.x, vz: this.velocity.z });
+    }
 
-    state.drops?.forEach((d: any, id: string) => {
+    this.drops.forEach((d, id) => {
       if (this.localPos.distanceTo(new THREE.Vector3(d.x, d.y, d.z)) < 1.8) this.send({ type: "pickup", dropId: id });
     });
   }
@@ -1080,7 +1198,7 @@ export class World {
     let targetId: string | undefined;
     let best = 999;
     state.mobs?.forEach((m: any, id: string) => {
-      if (!m.alive) return;
+      if (!m.alive || !m.near) return;
       const d = this.localPos.distanceTo(new THREE.Vector3(m.x, m.y, m.z));
       if (d < best && d <= skill.range + 2) {
         best = d;
@@ -1151,7 +1269,13 @@ export class World {
     });
     state.portals?.forEach((p: any) => {
       const d = this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z));
-      if (d < p.radius + 1.2) best = { kind: "portal", id: p.id, label: `Travel to ${p.label}` };
+      if (d < p.radius + 1.2) {
+        const { equipment, progress } = useStore.getState();
+        const score = gearScore(equipment, progress.enchants);
+        const gate = gearGateStatus(p.to, score);
+        const door = gate ? ` · gear score ${gate.score} ${gate.hard ? "required" : "recommended"}, yours ${score}` : "";
+        best = { kind: "portal", id: p.id, label: `Travel to ${p.label}${door}` };
+      }
     });
     return best;
   }
@@ -1573,30 +1697,69 @@ export class World {
     animate();
   }
 
-  private spawnTelegraph(kind: number, x: number, y: number, z: number, until: number) {
-    const geo =
-      kind === 2 ? new THREE.RingGeometry(3, 7, 48) : kind === 3 ? new THREE.PlaneGeometry(2, 14) : new THREE.CircleGeometry(4, 40);
-    const mat = new THREE.MeshBasicMaterial({ color: 0xff3d5e, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false });
-    const edge = new THREE.Mesh(
-      kind === 2 ? new THREE.RingGeometry(6.8, 7, 48) : kind === 3 ? new THREE.PlaneGeometry(2.15, 14.15) : new THREE.RingGeometry(3.85, 4, 40),
-      new THREE.MeshBasicMaterial({ color: 0xffd0d8, transparent: true, opacity: kind === 3 ? 0.25 : 0.9, side: THREE.DoubleSide, depthWrite: false })
-    );
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, y + 0.06, z);
-    edge.rotation.x = -Math.PI / 2;
-    edge.position.set(x, y + 0.07, z);
-    this.fxGroup.add(mesh, edge);
+  /**
+   * Ground warning for a boss attack. Kinds 1–3 are the dungeon bosses' fixed shapes; 4–6 are the
+   * Glass Seraph's: a lance along `ang`, a circle of radius `r`, and Requiem, where everything
+   * burns except the circle at (x, z).
+   */
+  private spawnTelegraph(msg: { kind: number; x: number; y: number; z: number; until: number; r?: number; ang?: number; len?: number }) {
+    const { kind, x, y, z, until } = msg;
+    const r = msg.r ?? 4;
+    const group = new THREE.Group();
+    group.position.set(x, y + 0.06, z);
+    const DANGER = 0xff3d5e;
+    const flat = (geo: THREE.BufferGeometry, color: number, opacity: number, lift = 0) => {
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = lift;
+      group.add(mesh);
+      return mesh;
+    };
+    const fills: THREE.MeshBasicMaterial[] = [];
+    const fill = (geo: THREE.BufferGeometry) => {
+      const m = flat(geo, DANGER, 0);
+      fills.push(m.material as THREE.MeshBasicMaterial);
+      return m;
+    };
+    if (kind === 2) {
+      fill(new THREE.RingGeometry(3, 7, 48));
+      flat(new THREE.RingGeometry(6.8, 7, 48), 0xffd0d8, 0.9, 0.01);
+    } else if (kind === 3) {
+      fill(new THREE.PlaneGeometry(2, 14));
+      flat(new THREE.PlaneGeometry(2.15, 14.15), 0xffd0d8, 0.25, 0.01);
+    } else if (kind === 4) {
+      const len = msg.len ?? 20;
+      group.rotation.y = msg.ang ?? 0;
+      fill(new THREE.PlaneGeometry(r * 2, len)).position.z = len / 2;
+      for (const side of [-1, 1]) {
+        const rail = flat(new THREE.PlaneGeometry(0.14, len), 0xffe2e8, 0.9, 0.01);
+        rail.position.set(side * r, 0.01, len / 2);
+      }
+    } else if (kind === 6) {
+      fill(new THREE.RingGeometry(r, 60, 64));
+      flat(new THREE.CircleGeometry(r, 48), 0x6dffb0, 0.22, 0.01);
+      flat(new THREE.RingGeometry(r - 0.22, r, 48), 0xd8ffe9, 0.95, 0.02);
+    } else {
+      fill(new THREE.CircleGeometry(r, 40));
+      flat(new THREE.RingGeometry(r - 0.15, r, 40), 0xffd0d8, 0.9, 0.01);
+    }
+    this.fxGroup.add(group);
     const total = Math.max(200, until - Date.now());
     const start = performance.now();
     const pulse = () => {
       const t = (performance.now() - start) / total;
-      mat.opacity = 0.18 + t * 0.35 + Math.sin(t * 30) * 0.05;
+      const o = 0.18 + t * 0.35 + Math.sin(t * 30) * 0.05;
+      for (const m of fills) m.opacity = o;
       if (t < 1) requestAnimationFrame(pulse);
       else {
-        this.fxGroup.remove(mesh, edge);
-        geo.dispose();
-        mat.dispose();
+        this.fxGroup.remove(group);
+        group.traverse((c) => {
+          const mesh = c as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.geometry.dispose();
+          (mesh.material as THREE.Material).dispose();
+        });
       }
     };
     pulse();
@@ -1653,10 +1816,10 @@ export class World {
       ctx.stroke();
     };
     const state = this.room?.state as any;
-    state?.mobs?.forEach((m: any) => m.alive && dot(m.x, m.z, m.isBoss ? "#c06bff" : "#ff5d73", m.isBoss ? 4.5 : 2.6));
+    state?.mobs?.forEach((m: any) => m.alive && m.near && dot(m.x, m.z, m.isBoss ? "#c06bff" : "#ff5d73", m.isBoss ? 4.5 : 2.6));
     state?.portals?.forEach((p: any) => dot(p.x, p.z, "#7ad8ff", 4));
     state?.npcs?.forEach((n: any) => dot(n.x, n.z, "#ffd23f", 3.5));
-    state?.players?.forEach((p: any, id: string) => id !== this.localId && dot(p.x, p.z, "#7dffb0", 2.6));
+    state?.players?.forEach((p: any, id: string) => id !== this.localId && p.near && dot(p.x, p.z, "#7dffb0", 2.6));
     ctx.restore();
 
     // player arrow (always points up in a camera-aligned map)
@@ -1694,6 +1857,7 @@ export class World {
     this.playerMeshes.clear();
     this.mobMeshes.clear();
     this.dropMeshes.clear();
+    this.drops.clear();
     this.localPos.set(0, 0, 0);
     this.targetId = null;
   }
@@ -1778,7 +1942,7 @@ export class World {
     // bosses always show while alive and nearby
     if (!target) {
       state?.mobs?.forEach((m: any) => {
-        if (m.isBoss && m.alive && this.localPos.distanceTo(new THREE.Vector3(m.x, m.y, m.z)) < 25) {
+        if (m.isBoss && m.alive && m.near && this.localPos.distanceTo(new THREE.Vector3(m.x, m.y, m.z)) < 25) {
           target = { name: mobName(m.type), level: m.level, hp: m.hp, maxHp: m.maxHp, boss: true, elite: false };
         }
       });

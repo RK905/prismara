@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CoresWindow, RaidBanner, RaidRecapCard } from "./Raid";
+import { ChannelPicker } from "./Channels";
 import {
   CLASSES,
   ENCHANT_MATERIAL,
+  GEAR_GATES,
+  gearScore,
+  itemScore,
+  ENCHANT_DUST,
+  dismantleYield,
+  enchantChance,
+  maxEnchant,
+  usefulCharges,
   CLASS_INSTRUMENT,
   EXAMPLE_SCORES,
   FISH_DAILY_CAP,
@@ -53,7 +63,6 @@ import {
   msToGuildReset,
   ITEMS,
   LFG_ACTIVITIES,
-  MAX_ENCHANT,
   MAX_SKILL_RANK,
   MOUNTS,
   enchantBlocker,
@@ -85,7 +94,7 @@ import {
   type EquipSlot,
   type ItemDef,
   type QuestDef,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
 import { playScore, type Playback } from "../game/audio";
@@ -102,6 +111,7 @@ const MAP_SUBTITLES: Record<string, string> = {
   emberfall: "Field · Recommended Lv 8–14",
   frostmere: "Field · Recommended Lv 14–20",
   cinder_vault: "Dungeon · Recommended Lv 12+ · Party of up to 4",
+  glass_cathedral: "Raid · Exactly 10 players · Once a week",
 };
 
 const CHANNELS = [
@@ -160,6 +170,7 @@ function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: It
       <strong className={`r-${item.rarity}`}>{item.name}</strong>
       <em>
         {item.rarity} {item.slot ?? item.type}
+        {item.slot ? ` · score ${itemScore(item)}` : ""}
       </em>
       {rows.map(([label, v, old]) => {
         if (!v && !(versus !== undefined && old)) return null;
@@ -194,6 +205,7 @@ export function GameView() {
   const dialogue = useStore((s) => s.dialogue);
   const party = useStore((s) => s.party);
   const dead = useStore((s) => s.dead);
+  const raid = useStore((s) => s.raid);
   const banner = useStore((s) => s.banner);
   const toast = useStore((s) => s.toast);
   const loot = useStore((s) => s.loot);
@@ -238,6 +250,11 @@ export function GameView() {
   const [noticeDraft, setNoticeDraft] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [enchantSlot, setEnchantSlot] = useState<EquipSlot | null>(null);
+  const [useCharges, setUseCharges] = useState(true);
+  /** Dismantle mode in the bag, and the slot armed by a first click (a second click confirms). */
+  const [dismantling, setDismantling] = useState(false);
+  const [armed, setArmed] = useState<number | null>(null);
+
   const [lfgActivity, setLfgActivity] = useState<string>(LFG_ACTIVITIES[0]);
   const [lfgNote, setLfgNote] = useState("");
   const [inviteName, setInviteName] = useState("");
@@ -255,6 +272,12 @@ export function GameView() {
   const [hud, setHud] = useState<HudInfo>({ prompt: null, target: null, xp: 0, xpNext: 1, cooldowns: [], x: 0, z: 0 });
   const [chatText, setChatText] = useState("");
   const [showInv, setShowInv] = useState(false);
+  useEffect(() => {
+    if (!showInv) {
+      setDismantling(false);
+      setArmed(null);
+    }
+  }, [showInv]);
   const [showKeys, setShowKeys] = useState(true);
   const [page, setPage] = useState(0);
   const portraitRef = useRef<HTMLCanvasElement>(null);
@@ -354,6 +377,7 @@ export function GameView() {
         useStore.getState().setAssistantWin(null);
         useStore.getState().setDialogue(null);
         useStore.getState().setShop(null);
+        useStore.getState().setCoresNpc(null);
       }
       if (e.code === "Enter") {
         e.preventDefault();
@@ -505,8 +529,11 @@ export function GameView() {
             <canvas ref={minimapRef} width={360} height={360} />
             <span className="compass">N</span>
           </div>
-          <div className="map-coords">
-            {Math.floor(hud.x)}, {Math.floor(hud.z)}
+          <div className="map-under">
+            <div className="map-coords">
+              {Math.floor(hud.x)}, {Math.floor(hud.z)}
+            </div>
+            <ChannelPicker send={(m) => worldRef.current?.send(m)} />
           </div>
           <div className="menu-row">
             <button className={`menu-btn ${showInv ? "on" : ""}`} onClick={() => setShowInv((v) => !v)} title="Bag (I)">
@@ -582,6 +609,7 @@ export function GameView() {
             </div>
           </div>
         )}
+        <RaidBanner />
         {performances.length > 0 && (
           <div className="now-playing">
             {performances.map((p) => (
@@ -884,6 +912,10 @@ export function GameView() {
                     Lv.{vitals.level} {CLASSES[vitals.classId].name}
                   </small>
                 </div>
+                <div className="gear-score" title="The score of everything you have equipped, plus what enchants add. Some dungeons ask for a minimum.">
+                  <span>Gear score</span>
+                  <b>{gearScore(equipment, progress.enchants)}</b>
+                </div>
                 <Stat label="Attack" base={sheet.base.atk} bonus={sheet.gear.atk} />
                 <Stat label="Defense" base={sheet.base.def} bonus={sheet.gear.def} />
                 <Stat label="Max HP" base={sheet.base.maxHp} bonus={sheet.gear.hp} />
@@ -891,14 +923,24 @@ export function GameView() {
                   <span>Crit</span>
                   <b>{Math.round(sheet.base.critChance * 100)}%</b>
                 </div>
+                {Object.entries(GEAR_GATES).map(([map, gate]) =>
+                  gate ? (
+                    <small key={map} className={`gear-gate ${gearScore(equipment, progress.enchants) >= gate.score ? "ok" : ""}`}>
+                      {MAP_LABELS[map as keyof typeof MAP_LABELS]}: {gate.score} {gate.hard ? "required" : "recommended"}
+                    </small>
+                  ) : null
+                )}
               </div>
             </div>
             {enchantSlot &&
               (() => {
                 const item = ITEMS[equipment[enchantSlot] ?? ""];
                 const level = progress.enchants[enchantSlot] || 0;
-                const maxed = level >= MAX_ENCHANT;
+                const maxed = level >= maxEnchant(enchantSlot);
                 const cost = enchantCost(level);
+                const dust = inventory.reduce((n, s) => (s.itemId === ENCHANT_DUST ? n + s.qty : n), 0);
+                const spend = useCharges ? usefulCharges(level, progress.enchantCharges) : 0;
+                const chance = enchantChance(level, spend);
                 const blocker = enchantBlocker(enchantSlot, equipment, progress.enchants, shards, inventory);
                 const cores = inventory.reduce((n, s) => (s.itemId === ENCHANT_MATERIAL ? n + s.qty : n), 0);
                 const now = enchantBonus(item, level);
@@ -911,7 +953,9 @@ export function GameView() {
                         Enchant {enchantSlot} slot <i className="ench">+{level}</i>
                         {!maxed && <> → <i className="ench">+{level + 1}</i></>}
                       </b>
-                      <small>The enchant belongs to the slot, so it stays when you change gear.</small>
+                      <small>
+                        The enchant belongs to the slot, so it stays when you change gear. {enchantSlot === "weapon" || enchantSlot === "chest" ? "Goes to +10." : "Goes to +5."}
+                      </small>
                       <button className="shop-buy" onClick={() => setEnchantSlot(null)}>
                         Back to bag
                       </button>
@@ -926,14 +970,36 @@ export function GameView() {
                         <span className={cores < cost.cores ? "bad" : ""}>
                           <ItemIcon item={ITEMS[ENCHANT_MATERIAL]} size={16} /> {cores}/{cost.cores} Shard Cores
                         </span>
+                        {cost.dust > 0 && (
+                          <span className={dust < cost.dust ? "bad" : ""}>
+                            <ItemIcon item={ITEMS[ENCHANT_DUST]} size={16} /> {dust}/{cost.dust} Dust
+                          </span>
+                        )}
                         <span className="gain">{gains.join(" · ") || "No stats to raise"}</span>
                         <button
                           className="shop-buy main"
                           disabled={!!blocker || mapId !== "solhaven"}
-                          onClick={() => worldRef.current?.send({ type: "enchant", equipSlot: enchantSlot })}
+                          onClick={() => worldRef.current?.send({ type: "enchant", equipSlot: enchantSlot, charges: spend })}
                         >
-                          Enchant
+                          Enchant · {chance}%
                         </button>
+                      </div>
+                    )}
+                    {!maxed && (enchantChance(level) < 100 || progress.enchantCharges > 0) && (
+                      <div className="enchant-odds">
+                        <span>
+                          {enchantChance(level) < 100
+                            ? `${enchantChance(level)}% to succeed. A miss keeps the slot at +${level}, uses the materials and banks a charge.`
+                            : "This step always succeeds."}
+                        </span>
+                        {usefulCharges(level, progress.enchantCharges) > 0 ? (
+                          <label>
+                            <input type="checkbox" checked={useCharges} onChange={(e) => setUseCharges(e.target.checked)} /> Spend{" "}
+                            {usefulCharges(level, progress.enchantCharges)} of {progress.enchantCharges} charges (+{usefulCharges(level, progress.enchantCharges)}%)
+                          </label>
+                        ) : (
+                          <em>{progress.enchantCharges} charges banked</em>
+                        )}
                       </div>
                     )}
                     {!maxed && (mapId !== "solhaven" || blocker) && (
@@ -952,6 +1018,25 @@ export function GameView() {
                 const blocker = item?.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
                 const canEquip = !!item?.slot && !blocker;
                 const worn = item?.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
+                const dustOut = dismantleYield(item);
+                if (dismantling)
+                  return (
+                    <button
+                      key={`${slot.itemId}-${i}`}
+                      className={`bag-slot r-${item?.rarity ?? "common"} ${dustOut ? "" : "locked"} ${armed === i ? "armed" : ""}`}
+                      disabled={!dustOut}
+                      onClick={() => {
+                        if (armed !== i) return setArmed(i);
+                        worldRef.current?.send({ type: "dismantle", slot: i, itemId: slot.itemId });
+                        setArmed(null);
+                      }}
+                    >
+                      <ItemIcon item={item} size={30} />
+                      {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
+                      {armed === i && <span className="armed-tag">Sure?</span>}
+                      {item && <ItemTip item={item} action={dustOut ? (armed === i ? `Click again to destroy it for ${dustOut} dust` : `Dismantle for ${dustOut} Prism Dust`) : "Can't be dismantled"} />}
+                    </button>
+                  );
                 return (
                   <button
                     key={`${slot.itemId}-${i}`}
@@ -976,8 +1061,22 @@ export function GameView() {
               })}
             </div>
             )}
+            {dismantling && !enchantSlot && (
+              <p className="enchant-note dismantle-note">Dismantling destroys the item for Prism Dust. Click a piece of gear, then click it again to confirm.</p>
+            )}
             <div className="bag-footer">
               <i className="shard-gem" /> {shards.toLocaleString()} shards
+              {!enchantSlot && (
+                <button
+                  className={`shop-buy dismantle-toggle ${dismantling ? "main" : ""}`}
+                  onClick={() => {
+                    setDismantling((d) => !d);
+                    setArmed(null);
+                  }}
+                >
+                  {dismantling ? "Done dismantling" : "Dismantle"}
+                </button>
+              )}
               <span className="bag-count">
                 {inventory.length} / 40
               </span>
@@ -1737,6 +1836,8 @@ export function GameView() {
             );
           })()}
 
+        <CoresWindow send={(m) => worldRef.current?.send(m)} />
+
         {/* ── forge ────────────────────────────────────── */}
         {station && !shop && (
           <div className="bag-window party-window forge-window">
@@ -1988,7 +2089,7 @@ export function GameView() {
                   </button>
                 </>
               ) : (
-                <button className={`btn ${dialogue.shop || dialogue.station ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
+                <button className={`btn ${dialogue.shop || dialogue.station || dialogue.cores ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
                   Farewell
                 </button>
               )}
@@ -2003,6 +2104,17 @@ export function GameView() {
                   }}
                 >
                   Use the forge
+                </button>
+              )}
+              {dialogue.cores && page === dialogue.lines.length - 1 && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    useStore.getState().setCoresNpc(dialogue.cores!);
+                    useStore.getState().setDialogue(null);
+                  }}
+                >
+                  Core shards
                 </button>
               )}
               {dialogue.shop && page === dialogue.lines.length - 1 && (
@@ -2055,12 +2167,17 @@ export function GameView() {
           </div>
         )}
 
+        <RaidRecapCard />
         {dead && (
           <div className="death-overlay">
             <div className="death-card">
               <h2>You were knocked out</h2>
-              <p>Your Prism Core will carry you back to the shrine.</p>
-              <button
+              <p>
+                {raid?.phase === "boss" || raid?.phase === "wipe"
+                  ? "You stay down until the Seraph falls or the raid does."
+                  : "Your Prism Core will carry you back to the shrine."}
+              </p>
+              {!(raid?.phase === "boss" || raid?.phase === "wipe") && <button
                 className="btn"
                 onClick={() => {
                   worldRef.current?.send({ type: "respawn" });
@@ -2068,7 +2185,7 @@ export function GameView() {
                 }}
               >
                 Revive <kbd>R</kbd>
-              </button>
+              </button>}
             </div>
           </div>
         )}

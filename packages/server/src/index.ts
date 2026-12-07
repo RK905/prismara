@@ -1,7 +1,8 @@
 import express from "express";
 import cors from "cors";
 import { createServer } from "http";
-import { Server } from "@colyseus/core";
+import { Server, matchMaker } from "@colyseus/core";
+import { CHANNEL_COUNT, ROOM_CAPACITY, hasChannels, type ChannelInfo } from "@lumerus/shared";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { authRouter } from "./auth/routes.js";
 import { designRouter } from "./designs/routes.js";
@@ -12,7 +13,7 @@ const PORT = Number(process.env.PORT || 2567);
 const app = express();
 app.use(cors());
 app.use(express.json());
-app.get("/health", (_req, res) => res.json({ ok: true, name: "prismara" }));
+app.get("/health", (_req, res) => res.json({ ok: true, name: "lumerus" }));
 app.use("/api/auth", authRouter);
 app.use("/api/designs", designRouter);
 
@@ -22,8 +23,23 @@ const gameServer = new Server({
   transport: new WebSocketTransport({ server: httpServer }),
 });
 
-gameServer.define("game", GameRoom).filterBy(["mapId", "housingOwnerId"]);
+gameServer.define("game", GameRoom).filterBy(["mapId", "housingOwnerId", "channel"]);
+
+/** Player counts per channel, straight from the matchmaker's room list. */
+app.get("/api/channels", async (req, res) => {
+  const mapId = String(req.query.mapId || "");
+  if (!hasChannels(mapId)) return res.json({ channels: [] });
+  const rooms = await matchMaker.query({ name: "game", mapId });
+  const channels: ChannelInfo[] = Array.from({ length: CHANNEL_COUNT }, (_, i) => ({ channel: i + 1, players: 0, capacity: ROOM_CAPACITY }));
+  for (const room of rooms) {
+    const row = channels[Number(room.channel) - 1];
+    if (!row) continue;
+    row.players += room.clients;
+    row.capacity = room.maxClients;
+  }
+  res.json({ channels });
+});
 
 httpServer.listen(PORT, () => {
-  console.log(`Prismara server listening on http://localhost:${PORT}`);
+  console.log(`Lumerus server listening on http://localhost:${PORT}`);
 });

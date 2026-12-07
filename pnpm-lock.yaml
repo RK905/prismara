@@ -10,7 +10,7 @@ importers:
 
   packages/client:
     dependencies:
-      '@prismara/shared':
+      '@lumerus/shared':
         specifier: workspace:*
         version: link:../shared
       colyseus.js:
@@ -59,12 +59,12 @@ importers:
       '@colyseus/ws-transport':
         specifier: ^0.15.3
         version: 0.15.3(@colyseus/core@0.15.57(@colyseus/schema@2.0.37))(@colyseus/schema@2.0.37)
+      '@lumerus/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@prisma/client':
         specifier: ^6.1.0
         version: 6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3)
-      '@prismara/shared':
-        specifier: workspace:*
-        version: link:../shared
       bcryptjs:
         specifier: ^2.4.3
         version: 2.4.3

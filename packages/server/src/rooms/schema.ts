@@ -1,7 +1,13 @@
 import { Schema, MapSchema, ArraySchema, defineTypes } from "@colyseus/schema";
 
+/**
+ * x, y, z, yaw and anim are not synced fields: the room sends them in `pos` messages, only to
+ * the clients close enough to care. See interest.ts.
+ */
 export class PlayerState extends Schema {
   id: string = "";
+  /** Short number that stands for this player in `pos` messages. */
+  nid: number = 0;
   characterId: string = "";
   name: string = "";
   classId: string = "";
@@ -34,11 +40,8 @@ defineTypes(PlayerState, {
   characterId: "string",
   name: "string",
   classId: "string",
+  nid: "number",
   level: "number",
-  x: "number",
-  y: "number",
-  z: "number",
-  yaw: "number",
   hp: "number",
   maxHp: "number",
   sp: "number",
@@ -53,13 +56,14 @@ defineTypes(PlayerState, {
   outfit: "number",
   weapon: "string",
   partyId: "string",
-  anim: "number",
   mount: "string",
   guild: "string",
 });
 
+/** x, y, z and hp are not synced fields: like player positions they go out in `pos` messages to clients in view. */
 export class MobState extends Schema {
   id: string = "";
+  nid: number = 0;
   type: string = "";
   x: number = 0;
   y: number = 0;
@@ -75,11 +79,8 @@ export class MobState extends Schema {
 }
 defineTypes(MobState, {
   id: "string",
+  nid: "number",
   type: "string",
-  x: "number",
-  y: "number",
-  z: "number",
-  hp: "number",
   maxHp: "number",
   level: "number",
   alive: "boolean",
@@ -89,7 +90,8 @@ defineTypes(MobState, {
   telegraphUntil: "number",
 });
 
-export class DropState extends Schema {
+/** Drops are not in the synced state at all; clients hear about the ones near them. */
+export class DropState {
   id: string = "";
   itemId: string = "";
   qty: number = 1;
@@ -97,14 +99,6 @@ export class DropState extends Schema {
   y: number = 0;
   z: number = 0;
 }
-defineTypes(DropState, {
-  id: "string",
-  itemId: "string",
-  qty: "number",
-  x: "number",
-  y: "number",
-  z: "number",
-});
 
 export class NodeState extends Schema {
   id: string = "";
@@ -160,38 +154,23 @@ defineTypes(PortalState, {
   radius: "number",
 });
 
-export class ChatLine extends Schema {
-  channel: string = "";
-  from: string = "";
-  text: string = "";
-  at: number = 0;
-}
-defineTypes(ChatLine, {
-  channel: "string",
-  from: "string",
-  text: "string",
-  at: "number",
-});
-
 export class WorldState extends Schema {
   mapId: string = "";
   players = new MapSchema<PlayerState>();
   mobs = new MapSchema<MobState>();
-  drops = new MapSchema<DropState>();
+  /** Server-side only. */
+  drops = new Map<string, DropState>();
   nodes = new MapSchema<NodeState>();
   npcs = new ArraySchema<NpcState>();
   portals = new ArraySchema<PortalState>();
-  chat = new ArraySchema<ChatLine>();
+  /** Server-side counter. Not synced: it would force a patch to every client every tick. */
   tick: number = 0;
 }
 defineTypes(WorldState, {
   mapId: "string",
   players: { map: PlayerState },
   mobs: { map: MobState },
-  drops: { map: DropState },
   nodes: { map: NodeState },
   npcs: [NpcState],
   portals: [PortalState],
-  chat: [ChatLine],
-  tick: "number",
 });

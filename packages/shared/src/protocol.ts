@@ -56,7 +56,11 @@ export type ClientMessage =
   | { type: "shop_buy"; npcId: string; itemId: string; qty: number }
   | { type: "shop_sell"; npcId: string; slot: number; qty: number }
   | { type: "skill_upgrade"; skillId: string }
-  | { type: "enchant"; equipSlot: keyof Equipment }
+  | { type: "enchant"; equipSlot: keyof Equipment; charges?: number }
+  | { type: "dismantle"; slot: number; itemId: string }
+  | { type: "core_buy"; npcId: string; coreId: string }
+  | { type: "core_equip"; slot: number; coreId: string | null }
+  | { type: "channel"; channel: number }
   | { type: "mount"; mountId: string | null }
   | { type: "lfg_post"; activity: string; note: string }
   | { type: "lfg_remove" }

@@ -1,4 +1,4 @@
-import type { Appearance, ClassId, DesignInfo } from "@prismara/shared";
+import type { Appearance, ChannelInfo, ClassId, DesignInfo } from "@lumerus/shared";
 
 const API = import.meta.env.VITE_API_URL || "";
 
@@ -98,4 +98,11 @@ export async function loadDesignImage(token: string, characterId: string, id: st
 
 export async function deleteDesign(token: string, characterId: string, id: string): Promise<void> {
   await designCall(token, `/${encodeURIComponent(id)}?characterId=${encodeURIComponent(characterId)}`, { method: "DELETE" });
+}
+
+/** Player counts per channel for a map. Empty for maps without channels. */
+export async function fetchChannels(mapId: string) {
+  const res = await fetch(`${API}/api/channels?mapId=${encodeURIComponent(mapId)}`);
+  if (!res.ok) throw new Error("Could not load channels");
+  return ((await res.json()) as { channels: ChannelInfo[] }).channels;
 }

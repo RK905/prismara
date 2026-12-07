@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { normalizeProgress } from "@prismara/shared";
-import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId } from "@prismara/shared";
+import { normalizeProgress } from "@lumerus/shared";
+import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, RaidRecap, RaidStatus } from "@lumerus/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -27,7 +27,15 @@ interface AppState {
   shards: number;
   chat: ChatMessage[];
   mapId: MapId;
-  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string; station?: { npcId: string; kind: string } } | null;
+  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string; cores?: string; station?: { npcId: string; kind: string } } | null;
+  /** The raid room's state, or null outside the raid. */
+  raid: RaidStatus | null;
+  setRaid: (r: RaidStatus | null) => void;
+  raidRecap: RaidRecap | null;
+  setRaidRecap: (r: RaidRecap | null) => void;
+  /** NPC id of the core keeper whose window is open. */
+  coresNpc: string | null;
+  setCoresNpc: (npcId: string | null) => void;
   /** NPC id of the shop being browsed. */
   shop: string | null;
   setShop: (npcId: string | null) => void;
@@ -79,24 +87,37 @@ interface AppState {
   setInventory: (inv: InventorySlot[], eq: Equipment, shards: number) => void;
   pushChat: (m: ChatMessage) => void;
   setMapId: (id: MapId) => void;
+  /** The channel of the map you are on; null in a private instance. */
+  channel: number | null;
+  setChannel: (channel: number | null) => void;
   setDialogue: (d: AppState["dialogue"]) => void;
   setParty: (p: string[]) => void;
   setDead: (d: boolean) => void;
   logout: () => void;
+  /** Why the game put you back on the character list, if it did. */
+  lobbyNotice: string | null;
+  /** Leave the world for the character list, with a line saying why. */
+  backToLobby: (why: string) => void;
 }
 
 export const useStore = create<AppState>((set) => ({
-  token: localStorage.getItem("prismara_token"),
-  email: localStorage.getItem("prismara_email"),
+  token: localStorage.getItem("lumerus_token"),
+  email: localStorage.getItem("lumerus_email"),
   characters: [],
   selectedCharacterId: null,
-  screen: localStorage.getItem("prismara_token") ? "chars" : "auth",
+  screen: localStorage.getItem("lumerus_token") ? "chars" : "auth",
   inventory: [],
   equipment: {},
   shards: 0,
   chat: [],
   mapId: "solhaven",
   dialogue: null,
+  raid: null,
+  setRaid: (raid) => set({ raid }),
+  raidRecap: null,
+  setRaidRecap: (raidRecap) => set({ raidRecap }),
+  coresNpc: null,
+  setCoresNpc: (coresNpc) => set({ coresNpc }),
   shop: null,
   setShop: (shop) => set({ shop }),
   quests: {},
@@ -132,22 +153,26 @@ export const useStore = create<AppState>((set) => ({
   showBanner: (mapId) => set({ banner: { mapId, at: Date.now() } }),
   showToast: (text) => set({ toast: { text, at: Date.now() } }),
   setAuth: (token, email) => {
-    localStorage.setItem("prismara_token", token);
-    localStorage.setItem("prismara_email", email);
+    localStorage.setItem("lumerus_token", token);
+    localStorage.setItem("lumerus_email", email);
     set({ token, email, screen: "chars" });
   },
   setCharacters: (characters) => set({ characters }),
   setScreen: (screen) => set({ screen }),
-  selectCharacter: (id) => set({ selectedCharacterId: id, screen: "game" }),
+  selectCharacter: (id) => set({ selectedCharacterId: id, screen: "game", lobbyNotice: null }),
+  lobbyNotice: null,
+  backToLobby: (why) => set({ selectedCharacterId: null, screen: "chars", lobbyNotice: why }),
   setInventory: (inventory, equipment, shards) => set({ inventory, equipment, shards }),
   pushChat: (m) => set((s) => ({ chat: [...s.chat.slice(-80), m] })),
   setMapId: (mapId) => set({ mapId }),
+  channel: null,
+  setChannel: (channel) => set({ channel }),
   setDialogue: (dialogue) => set({ dialogue }),
   setParty: (party) => set({ party }),
   setDead: (dead) => set({ dead }),
   logout: () => {
-    localStorage.removeItem("prismara_token");
-    localStorage.removeItem("prismara_email");
+    localStorage.removeItem("lumerus_token");
+    localStorage.removeItem("lumerus_email");
     set({
       token: null,
       email: null,

@@ -151,6 +151,16 @@ export function buildSolhaven(): MapDef {
       ],
     },
     {
+      id: "vael",
+      name: "Sister Vael",
+      role: "cores",
+      position: { x: 26, y: 2, z: 30 },
+      dialogue: [
+        "The Cathedral under Frostmere sings once a week. Ten voices, no fewer.",
+        "Bring me its sigils and I will set a core shard for you.",
+      ],
+    },
+    {
       id: "garrik",
       name: "Garrik the Smith",
       role: "smith",

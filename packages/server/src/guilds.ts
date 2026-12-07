@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import type { Client } from "@colyseus/core";
 import {
   canInvite,
@@ -20,7 +21,7 @@ import {
   type GuildRole,
   type MapId,
   getMap,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { prisma } from "./db.js";
 import type { PlayerState } from "./rooms/schema.js";
 
@@ -166,11 +167,14 @@ export function isGuildMessage(msg: ClientMessage): msg is GuildMessage {
 // One guild action per character at a time, so two quick clicks can't both pass the same check.
 const busy = new Set<string>();
 
-export async function handleGuildMessage(characterId: string, client: Client, player: PlayerState, msg: GuildMessage): Promise<void> {
+/** Saves the character in one transaction with the given writes, and returns their results. */
+type Commit = (ops: Prisma.PrismaPromise<unknown>[]) => Promise<unknown[]>;
+
+export async function handleGuildMessage(characterId: string, client: Client, player: PlayerState, msg: GuildMessage, commit: Commit): Promise<void> {
   if (busy.has(characterId)) return;
   busy.add(characterId);
   try {
-    await run(characterId, client, player, msg);
+    await run(characterId, client, player, msg, commit);
   } catch (err) {
     console.error("guild action failed", msg.type, err);
     notice(client, "That guild action failed. Try again.");
@@ -179,7 +183,7 @@ export async function handleGuildMessage(characterId: string, client: Client, pl
   }
 }
 
-async function run(characterId: string, client: Client, player: PlayerState, msg: GuildMessage): Promise<void> {
+async function run(characterId: string, client: Client, player: PlayerState, msg: GuildMessage, commit: Commit): Promise<void> {
   const me = await prisma.guildMember.findUnique({ where: { characterId } });
   const role = me?.role as GuildRole | undefined;
   const today = guildDay(Date.now());
@@ -209,10 +213,15 @@ async function run(characterId: string, client: Client, player: PlayerState, msg
       // SQLite compares case-sensitively; guild names should not differ only by case
       const all = await prisma.guild.findMany({ select: { name: true } });
       if (all.some((g) => g.name.toLowerCase() === name.toLowerCase())) return notice(client, "That guild name is taken");
-      const guild = await prisma.guild.create({
-        data: { name, members: { create: { characterId, role: "leader", founder: true } } },
-      });
+      // the fee leaves with the guild's creation or not at all
       player.shards -= GUILD_CREATE_COST;
+      let guild: { id: string };
+      try {
+        [guild] = (await commit([prisma.guild.create({ data: { name, members: { create: { characterId, role: "leader", founder: true } } } })])) as [{ id: string }];
+      } catch (err) {
+        player.shards += GUILD_CREATE_COST;
+        throw err;
+      }
       invites.delete(characterId);
       await pushGuild(guild.id);
       notice(client, `You founded ${name}`);
@@ -334,14 +343,20 @@ async function run(characterId: string, client: Client, player: PlayerState, msg
       if (blocker) return notice(client, blocker);
       const before = await prisma.guild.findUnique({ where: { id: me.guildId }, select: { xp: true } });
       const gained = donationXp(amount);
+      // the shards leave the character in the same write that credits the guild
       player.shards -= amount;
-      await prisma.$transaction([
-        prisma.guildMember.update({
-          where: { characterId },
-          data: { donatedDay: today, donatedToday: donatedToday + amount, contribution: { increment: gained } },
-        }),
-        prisma.guild.update({ where: { id: me.guildId }, data: { funds: { increment: amount }, xp: { increment: gained } } }),
-      ]);
+      try {
+        await commit([
+          prisma.guildMember.update({
+            where: { characterId },
+            data: { donatedDay: today, donatedToday: donatedToday + amount, contribution: { increment: gained } },
+          }),
+          prisma.guild.update({ where: { id: me.guildId }, data: { funds: { increment: amount }, xp: { increment: gained } } }),
+        ]);
+      } catch (err) {
+        player.shards += amount;
+        throw err;
+      }
       if (before && guildLevel(before.xp + gained) > guildLevel(before.xp))
         tellGuild(me.guildId, `The guild reached level ${guildLevel(before.xp + gained)}!`);
       await pushGuild(me.guildId);
