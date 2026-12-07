@@ -1209,7 +1209,8 @@ export class World {
   }
 
   tryPlaceOrBreak(place: boolean) {
-    if (!this.map || useStore.getState().mapId !== "housing") return;
+    const mapId = useStore.getState().mapId;
+    if (!this.map || (mapId !== "housing" && mapId !== "guild_house")) return;
     const forward = new THREE.Vector3(Math.sin(this.facing), 0, Math.cos(this.facing));
     const target = this.localPos.clone().add(forward.multiplyScalar(1.6));
     const x = Math.floor(target.x);

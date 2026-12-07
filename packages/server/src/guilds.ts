@@ -18,6 +18,8 @@ import {
   type ClientMessage,
   type GuildInfo,
   type GuildRole,
+  type MapId,
+  getMap,
 } from "@prismara/shared";
 import { prisma } from "./db.js";
 import type { PlayerState } from "./rooms/schema.js";
@@ -32,6 +34,7 @@ interface OnlineEntry {
   player: PlayerState;
   mapId: string;
   guildId: string | null;
+  role: GuildRole | null;
 }
 
 const online = new Map<string, OnlineEntry>();
@@ -43,7 +46,7 @@ const notice = (client: Client, text: string) => client.send("notice", { text })
 export async function guildOnJoin(characterId: string, client: Client, player: PlayerState, mapId: string): Promise<void> {
   const membership = await prisma.guildMember.findUnique({ where: { characterId }, include: { guild: true } });
   player.guild = membership?.guild.name ?? "";
-  online.set(characterId, { client, player, mapId, guildId: membership?.guildId ?? null });
+  online.set(characterId, { client, player, mapId, guildId: membership?.guildId ?? null, role: (membership?.role as GuildRole) ?? null });
   if (membership) await pushGuild(membership.guildId);
   else client.send("guild", { guild: null });
   const invite = invites.get(characterId);
@@ -113,6 +116,7 @@ async function pushGuild(guildId: string): Promise<void> {
     const entry = online.get(characterId);
     if (!entry) continue;
     entry.guildId = guildId;
+    entry.role = me.role;
     entry.player.guild = rest.name;
     entry.client.send("guild", { guild: { ...rest, me } satisfies GuildInfo });
   }
@@ -123,8 +127,17 @@ function clearMember(characterId: string): void {
   const entry = online.get(characterId);
   if (!entry) return;
   entry.guildId = null;
+  entry.role = null;
   entry.player.guild = "";
   entry.client.send("guild", { guild: null });
+  // the hall is members only: anyone who leaves or is removed while inside is shown out
+  if (entry.mapId === "guild_house") entry.client.send("transfer", { mapId: "solhaven" });
+}
+
+/** The guild and role of a connected character, as of the last roster push. */
+export function guildSeat(characterId: string): { guildId: string; role: GuildRole } | null {
+  const entry = online.get(characterId);
+  return entry?.guildId && entry.role ? { guildId: entry.guildId, role: entry.role } : null;
 }
 
 function tellGuild(guildId: string, text: string): void {
@@ -172,6 +185,15 @@ async function run(characterId: string, client: Client, player: PlayerState, msg
   const today = guildDay(Date.now());
 
   switch (msg.type) {
+    case "guild_house": {
+      if (!me) return notice(client, "You are not in a guild");
+      const from = online.get(characterId)?.mapId;
+      if (from === "guild_house") return;
+      if (!from || !getMap(from as MapId).safeZone) return notice(client, "Head back to town to visit the guild hall");
+      client.send("transfer", { mapId: "guild_house", housingOwnerId: me.guildId });
+      return;
+    }
+
     case "guild_info": {
       if (me) await pushGuild(me.guildId);
       else client.send("guild", { guild: null });

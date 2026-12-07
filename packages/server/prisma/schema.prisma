@@ -47,6 +47,7 @@ model Guild {
   funds     Int           @default(0)
   xp        Int           @default(0)
   notice    String        @default("")
+  housing   String        @default("[]") // JSON block edits for the guild hall
   createdAt DateTime      @default(now())
   members   GuildMember[]
 }

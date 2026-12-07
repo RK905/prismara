@@ -1,7 +1,10 @@
 import { Room, type Client } from "@colyseus/core";
-import { guildChat, guildOnJoin, guildOnLeave, handleGuildMessage, isGuildMessage } from "../guilds.js";
+import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
   applyHousingBlueprint,
+  buildGuildHouse,
+  guildLevel,
+  inGuildPlot,
   applyResourceCosts,
   BLOCKS,
   canAffordSkill,
@@ -121,6 +124,7 @@ interface InternalPlayer {
   /** A forge batch in progress, one item every CRAFT_MS. */
   crafting?: { recipeId: string; npcId: string; left: number; nextAt: number };
   /** A line in the water. `biteUntil` is set once something bites. */
+  lastBuildNotice?: number;
   fishing?: { nodeId: string; biteAt: number; biteUntil?: number; x: number; z: number };
   /** A piece being performed, and the XP it pays if it is finished. */
   performing?: { endsAt: number; xp: number; key: string; x: number; z: number };
@@ -193,6 +197,9 @@ export class GameRoom extends Room<WorldState> {
   private parties = new Map<string, Set<string>>();
   private dropSeq = 0;
   private housingOwnerId: string | null = null;
+  /** Guild hall only: the guild level the plot was laid out for, and the template edits are diffed against. */
+  private guildPlotLevel = 1;
+  private housingTemplate: MapDef | null = null;
   private simulationInterval?: ReturnType<typeof setInterval>;
   private saveInterval?: ReturnType<typeof setInterval>;
 
@@ -202,7 +209,15 @@ export class GameRoom extends Room<WorldState> {
     this.housingOwnerId = options.housingOwnerId || null;
 
     let map = getMap(this.mapId);
-    if (this.mapId === "housing" && this.housingOwnerId) {
+    if (this.mapId === "guild_house") {
+      // one private hall per guild; the plot is as big as the guild's level allows
+      const guild = this.housingOwnerId ? await prisma.guild.findUnique({ where: { id: this.housingOwnerId } }) : null;
+      if (!guild) throw new Error("No such guild");
+      this.guildPlotLevel = guildLevel(guild.xp);
+      this.housingTemplate = buildGuildHouse(this.guildPlotLevel);
+      map = applyHousingBlueprint(this.housingTemplate, parseJson<{ x: number; y: number; z: number; id: number }[]>(guild.housing, []));
+      this.setMetadata({ mapId: this.mapId, housingOwnerId: this.housingOwnerId });
+    } else if (this.mapId === "housing" && this.housingOwnerId) {
       const char = await prisma.character.findUnique({ where: { id: this.housingOwnerId } });
       const edits = char ? parseJson<{ x: number; y: number; z: number; id: number }[]>(char.housing, []) : [];
       map = applyHousingBlueprint(getMap("housing"), edits);
@@ -282,6 +297,10 @@ export class GameRoom extends Room<WorldState> {
       where: { id: options.characterId, userId: payload.userId },
     });
     if (!character) throw new Error("Character not found");
+    if (this.mapId === "guild_house") {
+      const membership = await prisma.guildMember.findUnique({ where: { characterId: character.id } });
+      if (!membership || membership.guildId !== this.housingOwnerId) throw new Error("Guild members only");
+    }
     return { userId: payload.userId, character };
   }
 
@@ -479,10 +498,10 @@ export class GameRoom extends Room<WorldState> {
         this.handleUnequip(client, player, internal, msg.equipSlot);
         break;
       case "place_block":
-        if (this.mapId === "housing") this.handlePlaceBlock(client, player, internal, msg);
+        if (this.mapId === "housing" || this.mapId === "guild_house") this.handlePlaceBlock(client, player, internal, msg);
         break;
       case "remove_block":
-        if (this.mapId === "housing") this.handleRemoveBlock(client, player, internal, msg);
+        if (this.mapId === "housing" || this.mapId === "guild_house") this.handleRemoveBlock(client, player, internal, msg);
         break;
       case "portal":
         this.handlePortal(client, player, msg.portalId);
@@ -1519,11 +1538,9 @@ export class GameRoom extends Room<WorldState> {
     internal: InternalPlayer,
     msg: Extract<ClientMessage, { type: "place_block" }>
   ) {
-    if (this.housingOwnerId && internal.characterId !== this.housingOwnerId) {
-      // visitors cannot edit
-      return;
-    }
     const { x, y, z, blockId } = msg;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) return;
+    if (!this.canBuildAt(client, internal, x, y, z)) return;
     if (!BLOCKS[blockId] || blockId === 0) return;
     if (x < 1 || y < 1 || z < 1 || x >= this.map.size.x - 1 || y >= this.map.size.y - 1 || z >= this.map.size.z - 1)
       return;
@@ -1556,9 +1573,10 @@ export class GameRoom extends Room<WorldState> {
     internal: InternalPlayer,
     msg: Extract<ClientMessage, { type: "remove_block" }>
   ) {
-    if (this.housingOwnerId && internal.characterId !== this.housingOwnerId) return;
     const { x, y, z } = msg;
-    if (y <= 0) return;
+    if (y <= 0 || !Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) return;
+    if (x < 0 || z < 0 || x >= this.map.size.x || y >= this.map.size.y || z >= this.map.size.z) return;
+    if (!this.canBuildAt(client, internal, x, y, z)) return;
     if (dist(player.x, player.y, player.z, x + 0.5, y, z + 0.5) > 6) return;
     const i = y * this.map.size.x * this.map.size.z + z * this.map.size.x + x;
     const prev = this.map.voxels[i];
@@ -1578,9 +1596,36 @@ export class GameRoom extends Room<WorldState> {
     void this.saveHousing(internal.characterId);
   }
 
+  /** Homesteads belong to one character. A guild hall is built by its leader and officers, inside the plot. */
+  private canBuildAt(client: Client, internal: InternalPlayer, x: number, y: number, z: number): boolean {
+    if (this.mapId === "guild_house") {
+      const seat = guildSeat(internal.characterId);
+      if (!seat || seat.guildId !== this.housingOwnerId) return false;
+      if (seat.role === "member") {
+        this.buildNotice(client, internal, "Only the leader and officers can build here");
+        return false;
+      }
+      if (!inGuildPlot(this.guildPlotLevel, x, y, z)) {
+        this.buildNotice(client, internal, "Build inside the plot. It grows as the guild levels up.");
+        return false;
+      }
+      return true;
+    }
+    // visitors cannot edit
+    return !this.housingOwnerId || internal.characterId === this.housingOwnerId;
+  }
+
+  /** Refusals repeat while a key is held, so say why at most every few seconds. */
+  private buildNotice(client: Client, internal: InternalPlayer, text: string) {
+    const now = Date.now();
+    if (now - (internal.lastBuildNotice ?? 0) < 4000) return;
+    internal.lastBuildNotice = now;
+    client.send("notice", { text });
+  }
+
   private async saveHousing(characterId: string) {
-    if (this.mapId !== "housing") return;
-    const template = getMap("housing");
+    if (this.mapId !== "housing" && this.mapId !== "guild_house") return;
+    const template = this.housingTemplate ?? getMap("housing");
     const edits: { x: number; y: number; z: number; id: number }[] = [];
     for (let y = 0; y < this.map.size.y; y++) {
       for (let z = 0; z < this.map.size.z; z++) {
@@ -1590,6 +1635,11 @@ export class GameRoom extends Room<WorldState> {
           if (id !== base) edits.push({ x, y, z, id });
         }
       }
+    }
+    if (this.mapId === "guild_house") {
+      // the guild may have been disbanded while someone was still inside
+      await prisma.guild.updateMany({ where: { id: this.housingOwnerId ?? "" }, data: { housing: JSON.stringify(edits) } });
+      return;
     }
     await prisma.character.update({
       where: { id: characterId },

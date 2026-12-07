@@ -80,7 +80,8 @@ export type ClientMessage =
   | { type: "guild_role"; characterId: string; role: "leader" | "officer" | "member" }
   | { type: "guild_checkin" }
   | { type: "guild_donate"; amount: number }
-  | { type: "guild_notice"; text: string };
+  | { type: "guild_notice"; text: string }
+  | { type: "guild_house" };
 
 export interface ChatEvent {
   channel: string;

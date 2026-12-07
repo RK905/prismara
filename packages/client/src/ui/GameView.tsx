@@ -28,6 +28,8 @@ import {
   GUILD_CREATE_COST,
   GUILD_DONATION_DAILY_CAP,
   GUILD_DONATION_STEP,
+  guildPlotSize,
+  GUILD_PLOT_MAX,
   GUILD_MAX_MEMBERS,
   GUILD_NOTICE_MAX,
   ROLE_LABELS,
@@ -81,6 +83,7 @@ const MAP_SUBTITLES: Record<string, string> = {
   solhaven: "Town of the Prism Core",
   sunveil: "Field · Recommended Lv 1–8",
   housing: "Your Homestead",
+  guild_house: "Members only",
   hollow_prism: "Dungeon · Party of up to 4",
   emberfall: "Field · Recommended Lv 8–14",
   frostmere: "Field · Recommended Lv 14–20",
@@ -302,8 +305,8 @@ export function GameView() {
         setShowParty(false);
         setShowGuild(false);
       }
-      // G removes a block while building at home, so the guild window is menu-only there
-      if (e.code === "KeyG" && useStore.getState().mapId !== "housing") {
+      // G removes a block while building at home or in the guild hall, so the guild window is menu-only there
+      if (e.code === "KeyG" && useStore.getState().mapId !== "housing" && useStore.getState().mapId !== "guild_house") {
         setShowGuild((v) => !v);
         setShowParty(false);
         setShowMusic(false);
@@ -692,7 +695,7 @@ export function GameView() {
                 <kbd>V</kbd> Mount
               </div>
             )}
-            {mapId === "housing" && (
+            {(mapId === "housing" || (mapId === "guild_house" && guild && guild.me.role !== "member")) && (
               <div>
                 <kbd>F</kbd>/<kbd>G</kbd> Place / Break
               </div>
@@ -1223,6 +1226,29 @@ export function GameView() {
                         </button>
                       </div>
                     )}
+
+                    <div className="pf-section">
+                      <div className="shop-head">
+                        Guild Hall{" "}
+                        <small>
+                          Plot {guildPlotSize(guild.level)} × {guildPlotSize(guild.level)}
+                          {guildPlotSize(guild.level) < GUILD_PLOT_MAX ? " · grows with guild level" : ""}
+                        </small>
+                      </div>
+                      <div className="guild-daily">
+                        <button
+                          className="shop-buy main"
+                          disabled={mapId === "guild_house"}
+                          onClick={() => {
+                            worldRef.current?.send({ type: "guild_house" });
+                            setShowGuild(false);
+                          }}
+                        >
+                          {mapId === "guild_house" ? "You are in the hall" : "Enter the hall"}
+                        </button>
+                        <small>{me.role === "member" ? "Leader and officers build here" : "You can build here: F places, G breaks"}</small>
+                      </div>
+                    </div>
 
                     <div className="pf-section">
                       <div className="shop-head">

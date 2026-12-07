@@ -3,6 +3,7 @@ import type { MapDef } from "./builder.js";
 import { buildSolhaven } from "./solhaven.js";
 import { buildSunveil } from "./sunveil.js";
 import { buildHousingTemplate } from "./housing.js";
+import { buildGuildHouse } from "./guild_house.js";
 import { buildHollowPrism } from "./hollow_prism.js";
 import { buildEmberfall } from "./emberfall.js";
 import { buildFrostmere } from "./frostmere.js";
@@ -22,6 +23,9 @@ export function getMap(id: MapId): MapDef {
         break;
       case "housing":
         map = buildHousingTemplate();
+        break;
+      case "guild_house":
+        map = buildGuildHouse();
         break;
       case "hollow_prism":
         map = buildHollowPrism();
@@ -49,3 +53,4 @@ export function cloneMapVoxels(map: MapDef): Uint8Array {
 
 export * from "./builder.js";
 export * from "./housing.js";
+export * from "./guild_house.js";

@@ -23,7 +23,7 @@ export const ROOM_CAPACITY = 64;
 export const VOXEL_SIZE = 1;
 
 export type ClassId = "bladewarden" | "embermage" | "pathfinder";
-export type MapId = "solhaven" | "sunveil" | "housing" | "hollow_prism" | "emberfall" | "frostmere" | "cinder_vault";
+export type MapId = "solhaven" | "sunveil" | "housing" | "guild_house" | "hollow_prism" | "emberfall" | "frostmere" | "cinder_vault";
 
 export const CLASS_LABELS: Record<ClassId, string> = {
   bladewarden: "Bladewarden",
@@ -35,6 +35,7 @@ export const MAP_LABELS: Record<MapId, string> = {
   solhaven: "Solhaven",
   sunveil: "Sunveil Meadows",
   housing: "Homestead",
+  guild_house: "Guild Hall",
   hollow_prism: "Hollow Prism",
   emberfall: "Emberfall Ridge",
   frostmere: "Frostmere Reach",
