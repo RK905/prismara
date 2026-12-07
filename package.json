@@ -14,5 +14,8 @@
   "engines": {
     "node": ">=20"
   },
-  "packageManager": "pnpm@9.15.0"
+  "packageManager": "pnpm@9.15.0",
+  "devDependencies": {
+    "@elevenlabs/elevenlabs-js": "^2.81.0"
+  }
 }

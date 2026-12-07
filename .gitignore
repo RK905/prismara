@@ -12,3 +12,6 @@ coverage
 .vite
 packages/server/prisma/dev.db*
 packages/server/data/
+promo/raw/
+promo/out/
+promo/audio/

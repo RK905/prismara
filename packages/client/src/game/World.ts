@@ -521,7 +521,6 @@ export class World {
         }
         return p;
       };
-      let appeared = false;
       const mobs = (room.state as any).mobs;
       const findMob = (nid: number) => {
         if (!mobByNid.has(nid)) mobs?.forEach((q: any) => mobByNid.set(q.nid, q));
@@ -536,24 +535,20 @@ export class World {
         m.y = u.y;
         m.z = u.z;
         m.hp = u.hp;
-        if (!m.near) appeared = true;
         m.near = true;
       }
       for (const nid of msg.mg ?? []) {
         const m = findMob(nid);
         if (m) m.near = false;
-        appeared = true;
       }
       for (const [id, itemId, qty, x, y, z] of msg.d ?? []) this.drops.set(id, { itemId, qty, x, y, z });
       for (const id of msg.dg ?? []) this.drops.delete(id);
-      if (msg.d || msg.dg) appeared = true;
 
             const pp = msg.p ?? [];
       for (let i = 0; i < pp.length; i += POS_STRIDE) {
         const u = unpackPos(pp, i);
         const p = find(u.nid);
         if (!p) continue;
-        if (!p.near) appeared = true;
         p.x = u.x;
         p.y = u.y;
         p.z = u.z;
@@ -566,11 +561,10 @@ export class World {
       for (const nid of msg.g ?? []) {
         const p = find(nid);
         if (p) p.near = false;
-        appeared = true;
       }
-      // someone came into or left view (ourselves included, on arrival): draw that now.
-      // A quiet room sends no state change to trigger it.
-      if (appeared) this.syncFromState();
+      // Positions, mob health and who is in view all arrive here, not in the room state, and a quiet
+      // room sends no state change at all: apply them to what is drawn now.
+      this.syncFromState();
     });
 
     room.onMessage("telegraph", (msg) => this.spawnTelegraph(msg));
