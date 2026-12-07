@@ -1818,6 +1818,20 @@ body { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
 .hud button { touch-action: manipulation; }
 .auth-shell { height: 100%; overflow-y: auto; }
 
+/* world totals under the login panel */
+.world-stats { width: min(440px, 100%); margin: 14px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; animation: pop-in 0.25s ease-out; }
+.world-stats > div { padding: 9px 6px 8px; text-align: center; background: rgba(29, 20, 56, 0.8); border: 2px solid rgba(255, 255, 255, 0.16); border-radius: 14px; }
+.world-stats dd { margin: 0; font: 800 1.3rem/1.1 var(--display); color: #fff; font-variant-numeric: tabular-nums; }
+.world-stats dt { margin-top: 2px; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #c9d3ff; }
+.world-stats .live dd { color: #8dfb9a; }
+.world-stats .live dd::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #58e06a; vertical-align: 0.14em; animation: live-dot 1.8s ease-in-out infinite; }
+@keyframes live-dot { 50% { opacity: 0.35; } }
+@media (max-height: 620px) {
+  .world-stats { grid-template-columns: repeat(6, 1fr); width: min(660px, 100%); }
+  .world-stats dd { font-size: 1.05rem; }
+  .world-stats dt { font-size: 0.58rem; }
+}
+
 /* ── stacks: one column each, so nothing lands on top of anything else ── */
 .hud-stack { position: absolute; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; }
 .hud-stack.top { top: 74px; }

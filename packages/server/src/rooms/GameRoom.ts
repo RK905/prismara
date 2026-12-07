@@ -1,5 +1,6 @@
 import { Room, type Client } from "@colyseus/core";
 import { clampChannel } from "@lumerus/shared";
+import { tally } from "../stats.js";
 import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
   applyHousingBlueprint,
@@ -1039,6 +1040,7 @@ export class GameRoom extends Room<WorldState> {
     mob.hp = 0;
     mi.deadAt = Date.now();
     mi.targetId = null;
+    tally("monstersSlain");
 
     // XP + shards
     killer.shards += mi.shards;
@@ -1506,6 +1508,7 @@ export class GameRoom extends Room<WorldState> {
       player.shards += amount;
       client.send("notice", { text: `You hooked a pouch of ${amount} shards` });
     }
+    tally("fishCaught");
     internal.progress.fish.count = this.caughtToday(internal) + 1;
     this.grantProfessionXp(client, internal, "fishing", c.xp);
     this.grantXp(client.sessionId, player, internal, FISH_CHARACTER_XP);

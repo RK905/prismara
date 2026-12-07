@@ -7,6 +7,7 @@ import { WebSocketTransport } from "@colyseus/ws-transport";
 import { authRouter } from "./auth/routes.js";
 import { designRouter } from "./designs/routes.js";
 import { GameRoom } from "./rooms/GameRoom.js";
+import { worldStats } from "./stats.js";
 
 const PORT = Number(process.env.PORT || 2567);
 
@@ -38,6 +39,15 @@ app.get("/api/channels", async (req, res) => {
     row.capacity = room.maxClients;
   }
   res.json({ channels });
+});
+
+/** Public world totals for the login screen. */
+app.get("/api/stats", async (_req, res) => {
+  try {
+    res.set("Cache-Control", "public, max-age=10").json(await worldStats());
+  } catch {
+    res.status(503).json({ error: "Stats unavailable" });
+  }
 });
 
 httpServer.listen(PORT, () => {

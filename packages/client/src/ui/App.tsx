@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CLASS_LABELS, MAX_CHARS_PER_ACCOUNT, type ClassId, type Appearance } from "@lumerus/shared";
 import { EYE_COLORS, EYE_SHAPES, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, eyeColorOf, eyeShapeOf } from "../game/characters";
-import { createCharacter, fetchMe, login, register } from "../net/api";
+import { createCharacter, fetchMe, fetchWorldStats, login, register, type WorldStats } from "../net/api";
 import { useStore } from "./store";
 import { GameView } from "./GameView";
 import { CharacterPreview } from "./CharacterPreview";
@@ -75,8 +75,45 @@ function AuthScreen() {
             Create account
           </button>
         </div>
+        <WorldStatsStrip />
       </div>
     </div>
+  );
+}
+
+const STAT_TILES: [keyof WorldStats, string][] = [
+  ["online", "Online now"],
+  ["heroes", "Heroes"],
+  ["monstersSlain", "Monsters slain"],
+  ["fishCaught", "Fish caught"],
+  ["raidClears", "Raid clears"],
+  ["guilds", "Guilds"],
+];
+const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+/** Live world totals under the login panel, refreshed while the screen is open. */
+function WorldStatsStrip() {
+  const [stats, setStats] = useState<WorldStats | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () => void fetchWorldStats().then((s) => live && s && setStats(s));
+    load();
+    const timer = setInterval(load, 30_000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, []);
+  if (!stats) return null;
+  return (
+    <dl className="world-stats">
+      {STAT_TILES.map(([key, label]) => (
+        <div key={key} className={key === "online" ? "live" : undefined}>
+          <dd title={stats[key].toLocaleString()}>{stats[key] < 10_000 ? stats[key].toLocaleString() : compactNumber.format(stats[key])}</dd>
+          <dt>{label}</dt>
+        </div>
+      ))}
+    </dl>
   );
 }
 
