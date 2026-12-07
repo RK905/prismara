@@ -267,6 +267,19 @@ export function GameView() {
   const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor] = useMemo(() => PANELS.map(toggler), []);
   /** The menu and the chat fold away on small screens; these open them. */
   const [menuOpen, setMenuOpen] = useState(false);
+  // a click anywhere else, or Escape, puts the menu away
+  useEffect(() => {
+    if (!menuOpen) return;
+    const away = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as Element).closest?.(".menu-toggle, .menu-row")) setMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", away);
+    window.addEventListener("keydown", away);
+    return () => {
+      window.removeEventListener("pointerdown", away);
+      window.removeEventListener("keydown", away);
+    };
+  }, [menuOpen]);
   const [chatOpen, setChatOpen] = useState(false);
   /** In the shop: a tap sells the whole stack. What shift-click does with a mouse. */
   const [sellStack, setSellStack] = useState(false);

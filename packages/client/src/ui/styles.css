@@ -1175,7 +1175,7 @@ kbd {
 /* ── quests ───────────────────────────────────────── */
 .quest-tracker {
   position: absolute;
-  top: 316px;
+  top: 262px;
   right: 16px;
   width: 230px;
   display: grid;
@@ -1846,7 +1846,7 @@ body { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
 
 /* ── menu: its own row under the map, so the map sits in the corner ── */
 .menu-row { position: absolute; top: 262px; right: 19px; }
-.menu-btn kbd { right: -3px; bottom: -4px; }
+.menu-btn kbd { right: 3px; bottom: auto; top: 3px; }
 .menu-toggle, .chat-toggle {
   display: none;
   position: absolute;
@@ -1917,13 +1917,13 @@ kbd.pad { border-radius: 999px; }
 }
 .tip-open > .tip, .hotkey.tip-open .tip, .equip-slot.filled.tip-open .tip { opacity: 1 !important; transform: translate(-50%, 0); }
 
-/* ── folded: the menu and the chat tuck behind a button each ── */
-.folded .menu-toggle, .folded .chat-toggle { display: grid; }
-.folded .menu-toggle { right: calc(var(--map) + 30px); }
+/* ── the menu is a dropdown behind one button everywhere; folded: the chat tucks away too ── */
+.menu-toggle, .folded .chat-toggle { display: grid; }
+.menu-toggle { right: calc(var(--map) + 30px); }
 .folded .chat-toggle { right: calc(var(--map) + 84px); }
 .game-root { --map: 192px; }
-.folded .menu-row { display: none; }
-.folded .menu-row.open {
+.menu-row { display: none; }
+.menu-row.open {
   display: grid;
   grid-template-columns: repeat(3, 76px);
   gap: 10px;
@@ -1935,8 +1935,8 @@ kbd.pad { border-radius: 999px; }
   box-shadow: 0 0 0 2px var(--trim), 0 0 0 4.5px var(--ink), 0 18px 40px rgba(10, 6, 40, 0.45);
   z-index: 45;
 }
-.folded .menu-row.open .menu-btn { width: 76px; height: 62px; padding-bottom: 16px; }
-.folded .menu-row.open .menu-btn::after { content: attr(data-label); position: absolute; left: 0; right: 0; bottom: 5px; font: 800 0.62rem var(--display); color: #fff; text-align: center; }
+.menu-row.open .menu-btn { width: 76px; height: 62px; padding-bottom: 16px; }
+.menu-row.open .menu-btn::after { content: attr(data-label); position: absolute; left: 0; right: 0; bottom: 5px; font: 800 0.62rem var(--display); color: #fff; text-align: center; }
 .folded .menu-row.open .controls-btn, .mode-touch .controls-btn { display: none; }
 .folded .chat-panel { display: none; }
 .folded .chat-panel.open { display: block; left: 0; right: 0; top: 68px; bottom: auto; margin: 0 auto; width: min(440px, calc(100vw - 24px)); z-index: 45; background: rgba(20, 16, 48, 0.88); }
