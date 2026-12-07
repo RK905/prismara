@@ -5,6 +5,16 @@ import { CLASSES } from "@lumerus/shared";
 import { animateCharacter, createCharacterMesh, triggerAttack } from "../game/characters";
 
 /** Dev-only contact sheet (open /#gallery): every hair style, three angles. */
+/** #gallery?gear=1 puts a different armour set on each character. */
+const GEAR_SETS = [
+  { head: "leather_cap", chest: "cloth_vest", legs: "traveler_pants" },
+  { head: "meadow_hood", chest: "meadow_tunic", legs: "meadow_greaves" },
+  { head: "prism_helm", chest: "frost_mail", legs: "prism_greaves" },
+  { head: "ember_helm", chest: "ember_mail", legs: "ember_greaves" },
+  { head: "frost_helm", chest: "frost_mail", legs: "frost_greaves" },
+  { head: "leather_cap", chest: "meadow_tunic", legs: "" },
+];
+
 export function Gallery() {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -39,6 +49,7 @@ export function Gallery() {
           hairColor: [5, 0, 2, 4, 1, 6][i],
           eyes: i + 6 * (i % 3),
           outfit: i,
+          ...(params.has("gear") ? GEAR_SETS[i] : {}),
         });
         c.position.set((i - 2.5) * 1.5, 1.7 - row * 2.1, 0);
         c.rotation.y = angle;

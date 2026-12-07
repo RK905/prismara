@@ -29,6 +29,9 @@ export class PlayerState extends Schema {
   eyes: number = 0;
   outfit: number = 0;
   weapon: string = "";
+  head: string = "";
+  chest: string = "";
+  legs: string = "";
   partyId: string = "";
   anim: number = 0;
   mount: string = "";
@@ -55,6 +58,9 @@ defineTypes(PlayerState, {
   eyes: "number",
   outfit: "number",
   weapon: "string",
+  head: "string",
+  chest: "string",
+  legs: "string",
   partyId: "string",
   mount: "string",
   guild: "string",
