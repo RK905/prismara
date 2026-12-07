@@ -28,6 +28,19 @@ import {
   GUILD_CREATE_COST,
   GUILD_DONATION_DAILY_CAP,
   GUILD_DONATION_STEP,
+  ASSISTANT_HIRE_COST,
+  ASSISTANT_MAX_BATCH,
+  ASSISTANT_NAME,
+  ASSISTANT_STATION,
+  ASSISTANT_UPKEEP,
+  CLOSENESS_MAX_LEVEL,
+  CLOSENESS_PER_LEVEL,
+  assistantActive,
+  assistantBonusChance,
+  assistantItemMs,
+  assistantJobBlocker,
+  canTalkToday,
+  closenessLevel,
   guildPlotSize,
   GUILD_PLOT_MAX,
   GUILD_MAX_MEMBERS,
@@ -200,6 +213,21 @@ export function GameView() {
   const [scoreText, setScoreText] = useState("");
   const preview = useRef<Playback | null>(null);
   const station = useStore((s) => s.station);
+  const assistantWin = useStore((s) => s.assistantWin);
+  const buildItem = useStore((s) => s.buildItem);
+  // a clock for the apprentice's order countdown, running only while there is an order to count down
+  const [clock, setClock] = useState(() => Date.now());
+  const hasOrder = !!progress.assistant?.job;
+  useEffect(() => {
+    if (!hasOrder && !assistantWin) return;
+    setClock(Date.now());
+    const t = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [hasOrder, assistantWin]);
+  // the order window belongs to the homestead
+  useEffect(() => {
+    if (mapId !== "housing") useStore.getState().setAssistantWin(null);
+  }, [mapId]);
   const guild = useStore((s) => s.guild);
   const guildInvite = useStore((s) => s.guildInvite);
   const [showGuild, setShowGuild] = useState(false);
@@ -319,6 +347,7 @@ export function GameView() {
         setShowGuild(false);
         setShowMusic(false);
         useStore.getState().setStation(null);
+        useStore.getState().setAssistantWin(null);
         useStore.getState().setDialogue(null);
         useStore.getState().setShop(null);
       }
@@ -557,7 +586,7 @@ export function GameView() {
             <kbd>E</kbd> {work.bite ? "Reel in!" : "Waiting for a bite…"}
           </div>
         )}
-        {hud.prompt && !dialogue && !shop && !station && !work && (
+        {hud.prompt && !dialogue && !shop && !station && !assistantWin && !work && (
           <div className="interact-prompt">
             <kbd>E</kbd> {hud.prompt}
           </div>
@@ -697,7 +726,7 @@ export function GameView() {
             )}
             {(mapId === "housing" || (mapId === "guild_house" && guild && guild.me.role !== "member")) && (
               <div>
-                <kbd>F</kbd>/<kbd>G</kbd> Place / Break
+                <kbd>F</kbd>/<kbd>G</kbd> Place / Break <kbd>R</kbd> Pick block
               </div>
             )}
           </div>
@@ -1528,6 +1557,173 @@ export function GameView() {
             );
           })()}
 
+        {/* ── what F will place ────────────────────────── */}
+        {(mapId === "housing" || (mapId === "guild_house" && guild && guild.me.role !== "member")) &&
+          (() => {
+            const placeable = inventory.filter((s) => ITEMS[s.itemId]?.placeBlockId);
+            const chosen = placeable.find((s) => s.itemId === buildItem) ?? placeable[0];
+            return (
+              <button className="build-chip" onClick={() => worldRef.current?.cycleBuildChoice()} title="Change what F places">
+                {chosen ? (
+                  <>
+                    <ItemIcon item={ITEMS[chosen.itemId]} size={20} />
+                    <span>
+                      <small>Placing</small>
+                      <b>
+                        {ITEMS[chosen.itemId]?.name} ×{chosen.qty}
+                      </b>
+                    </span>
+                    {placeable.length > 1 && <kbd>R</kbd>}
+                  </>
+                ) : (
+                  <span>
+                    <small>Placing</small>
+                    <b>Nothing to place in your bag</b>
+                  </span>
+                )}
+              </button>
+            );
+          })()}
+
+        {/* ── apprentice ───────────────────────────────── */}
+        {assistantWin &&
+          progress.assistant &&
+          (() => {
+            const a = progress.assistant;
+            const send = (m: Parameters<World["send"]>[0]) => worldRef.current?.send(m);
+            const active = assistantActive(a, clock);
+            const daysLeft = Math.max(0, Math.ceil((a.hiredUntil - clock) / 86_400_000));
+            const cl = closenessLevel(a.closeness);
+            const into = cl >= CLOSENESS_MAX_LEVEL ? CLOSENESS_PER_LEVEL : a.closeness % CLOSENESS_PER_LEVEL;
+            const itemMs = assistantItemMs(a.closeness);
+            const job = a.job;
+            const jobRecipe = job ? RECIPES[job.recipeId] : undefined;
+            const jobLeft = job ? Math.max(0, job.finishAt - clock) : 0;
+            const jobPct = job ? Math.min(100, ((clock - job.startedAt) / Math.max(1, job.finishAt - job.startedAt)) * 100) : 0;
+            const span = (ms: number) => {
+              const s = Math.ceil(ms / 1000);
+              return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+            };
+            const xp = progress.professions.smithing ?? 0;
+            return (
+              <div className="bag-window party-window forge-window">
+                <div className="win-title">
+                  {ASSISTANT_NAME}
+                  <button className="win-close" onClick={() => useStore.getState().setAssistantWin(null)} aria-label="Close">
+                    ×
+                  </button>
+                </div>
+
+                <div className="asst-head">
+                  <div className="asst-card">
+                    <small>Contract</small>
+                    <b className={active ? "" : "bad"}>{active ? `${daysLeft} day${daysLeft === 1 ? "" : "s"} left` : "Run out"}</b>
+                    <button className="shop-buy" disabled={shards < ASSISTANT_UPKEEP} onClick={() => send({ type: "assistant_renew" })}>
+                      Add 30 days · <i className="shard-gem" /> {ASSISTANT_UPKEEP}
+                    </button>
+                  </div>
+                  <div className="asst-card">
+                    <small>Closeness</small>
+                    <b>
+                      Level {cl}
+                      {cl >= CLOSENESS_MAX_LEVEL ? " (max)" : ""}
+                    </b>
+                    <div className="asst-pips">
+                      {Array.from({ length: CLOSENESS_PER_LEVEL }, (_, i) => (
+                        <i key={i} className={i < into ? "on" : ""} />
+                      ))}
+                    </div>
+                    <button className="shop-buy main" disabled={!active || !canTalkToday(a, clock)} onClick={() => send({ type: "assistant_talk" })}>
+                      {canTalkToday(a, clock) ? "Catch up" : "Caught up today"}
+                    </button>
+                  </div>
+                  <div className="asst-card">
+                    <small>Working pace</small>
+                    <b>{span(itemMs)} an item</b>
+                    <span className="asst-note">
+                      {assistantBonusChance(a.closeness) > 0
+                        ? `${Math.round(assistantBonusChance(a.closeness) * 100)}% chance an item comes out doubled`
+                        : "Closeness speeds the work and can double an item"}
+                    </span>
+                  </div>
+                </div>
+
+                {!assistantWin.hasStation && (
+                  <p className="enchant-note">There is no forge station in the house yet. Pick it with R and place it with F, then talk to me again.</p>
+                )}
+
+                {job && jobRecipe ? (
+                  <div className="asst-job">
+                    <span className={`forge-icon r-${ITEMS[jobRecipe.output.itemId]?.rarity ?? "common"}`}>
+                      <ItemIcon item={ITEMS[jobRecipe.output.itemId]} size={26} />
+                    </span>
+                    <div className="asst-job-body">
+                      <b>
+                        {job.qty} × {ITEMS[jobRecipe.output.itemId]?.name}
+                      </b>
+                      <div className="asst-track">
+                        <i style={{ width: `${jobPct}%` }} />
+                      </div>
+                      <small>{jobLeft > 0 ? `Ready in ${span(jobLeft)}. It keeps going while you are away.` : "Finished. It goes straight to your bag."}</small>
+                    </div>
+                    {jobLeft > 0 && (
+                      <button className="shop-buy" onClick={() => send({ type: "assistant_cancel" })} title="The materials come back in full">
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="shop-head">
+                      Orders <small>Materials are taken up front. You get half the smithing XP.</small>
+                    </div>
+                    <div className="pf-list forge-list asst-list">
+                      {recipesFor(ASSISTANT_STATION).map((r) => {
+                        const out = ITEMS[r.output.itemId];
+                        const locked = professionLevel(xp) < r.level;
+                        const can = locked ? 0 : Math.min(ASSISTANT_MAX_BATCH, craftableCount(r, inventory));
+                        const blocker = assistantJobBlocker(a, clock, assistantWin.hasStation, r, 1, inventory, xp);
+                        return (
+                          <div key={r.id} className={`pf-row forge-row ${locked ? "locked" : ""}`}>
+                            <span className={`forge-icon r-${out?.rarity ?? "common"}`}>
+                              <ItemIcon item={out} size={26} />
+                            </span>
+                            <span className="forge-what">
+                              <b>{out?.name ?? r.id}</b>
+                              <span className="forge-inputs">
+                                {r.inputs.map((i) => {
+                                  const have = countItem(inventory, i.itemId);
+                                  return (
+                                    <em key={i.itemId} className={have < i.qty ? "bad" : ""}>
+                                      <ItemIcon item={ITEMS[i.itemId]} size={14} /> {ITEMS[i.itemId]?.name} {have}/{i.qty}
+                                    </em>
+                                  );
+                                })}
+                              </span>
+                            </span>
+                            <button
+                              className="shop-buy main"
+                              disabled={!!blocker}
+                              title={blocker ?? `Takes ${span(itemMs)}`}
+                              onClick={() => send({ type: "assistant_job", recipeId: r.id, qty: 1 })}
+                            >
+                              Order
+                            </button>
+                            {can > 1 && !blocker && (
+                              <button className="shop-buy" title={`Takes ${span(itemMs * can)}`} onClick={() => send({ type: "assistant_job", recipeId: r.id, qty: can })}>
+                                ×{can}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
         {/* ── forge ────────────────────────────────────── */}
         {station && !shop && (
           <div className="bag-window party-window forge-window">
@@ -1598,6 +1794,31 @@ export function GameView() {
                 );
               })}
             </div>
+            {station.kind === ASSISTANT_STATION && (
+              <div className="asst-offer">
+                {progress.assistant ? (
+                  <span>
+                    <b>{ASSISTANT_NAME}</b> works for you. Give orders at your homestead
+                    {progress.assistant.job ? `; the current one is ready in about ${Math.max(1, Math.ceil((progress.assistant.job.finishAt - clock) / 60_000))} min.` : "."}
+                  </span>
+                ) : (
+                  <>
+                    <span>
+                      <b>Hire my apprentice.</b> Works orders at your homestead while you are away. Comes with a forge station, 30 days, then{" "}
+                      {ASSISTANT_UPKEEP} to extend.
+                    </span>
+                    <button
+                      className="shop-buy main"
+                      disabled={shards < ASSISTANT_HIRE_COST}
+                      title={shards < ASSISTANT_HIRE_COST ? "Not enough shards" : undefined}
+                      onClick={() => worldRef.current?.send({ type: "assistant_hire", npcId: station.npcId })}
+                    >
+                      Hire · <i className="shard-gem" /> {ASSISTANT_HIRE_COST}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
             <div className="forge-foot">
               {work?.kind === "craft" ? (
                 <>

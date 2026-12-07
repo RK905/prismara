@@ -81,7 +81,12 @@ export type ClientMessage =
   | { type: "guild_checkin" }
   | { type: "guild_donate"; amount: number }
   | { type: "guild_notice"; text: string }
-  | { type: "guild_house" };
+  | { type: "guild_house" }
+  | { type: "assistant_hire"; npcId: string }
+  | { type: "assistant_renew" }
+  | { type: "assistant_talk" }
+  | { type: "assistant_job"; recipeId: string; qty: number }
+  | { type: "assistant_cancel" };
 
 export interface ChatEvent {
   channel: string;

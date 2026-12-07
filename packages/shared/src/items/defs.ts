@@ -582,6 +582,17 @@ export const ITEMS: Record<string, ItemDef> = {
     description: "Soft glowing lamp.",
     placeBlockId: 32,
   },
+  forge_station: {
+    id: "forge_station",
+    name: "Forge Station",
+    type: "furniture",
+    stackable: true,
+    maxStack: 5,
+    value: 120,
+    rarity: "uncommon",
+    description: "A compact forge and anvil. Place it in your homestead so a hired apprentice has somewhere to work.",
+    placeBlockId: 33,
+  },
   block_pack_wood: {
     id: "block_pack_wood",
     name: "Wood Blocks",

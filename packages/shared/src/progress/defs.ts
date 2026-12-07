@@ -1,6 +1,7 @@
 import type { ClassId } from "../constants.js";
 import { CLASSES, type SkillDef } from "../classes/defs.js";
 import { ITEMS, type EquipSlot, type ItemDef } from "../items/defs.js";
+import type { AssistantState } from "../professions/assistant.js";
 
 /** Long-term character growth beyond level and gear. Stored as one JSON blob per character. */
 export interface CharacterProgress {
@@ -22,6 +23,8 @@ export interface CharacterProgress {
   scores: ({ name: string; text: string } | null)[];
   /** Music XP earned on `day`, and the pieces already paid for that day. */
   music: { day: number; xp: number; played: string[] };
+  /** The hired housing assistant, or null if there has never been one. */
+  assistant: AssistantState | null;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -35,6 +38,14 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
     fish: { day: raw?.fish?.day ?? -1, count: raw?.fish?.count ?? 0 },
     scores: Array.from({ length: 5 }, (_, i) => raw?.scores?.[i] ?? null),
     music: { day: raw?.music?.day ?? -1, xp: raw?.music?.xp ?? 0, played: [...(raw?.music?.played ?? [])] },
+    assistant: raw?.assistant
+      ? {
+          hiredUntil: raw.assistant.hiredUntil ?? 0,
+          closeness: raw.assistant.closeness ?? 0,
+          talkDay: raw.assistant.talkDay ?? -1,
+          job: raw.assistant.job ? { ...raw.assistant.job } : null,
+        }
+      : null,
   };
 }
 

@@ -179,6 +179,18 @@ export const RECIPES: Record<string, RecipeDef> = {
       { itemId: "shard_core", qty: 1 },
     ],
   },
+  forge_station: {
+    id: "forge_station",
+    station: "smith",
+    profession: "smithing",
+    level: 2,
+    xp: 16,
+    output: { itemId: "forge_station", qty: 1 },
+    inputs: [
+      { itemId: "copper_ingot", qty: 4 },
+      { itemId: "shard_core", qty: 2 },
+    ],
+  },
   iron_ingot: {
     id: "iron_ingot",
     station: "smith",

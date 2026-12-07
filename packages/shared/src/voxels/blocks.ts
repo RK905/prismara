@@ -40,6 +40,7 @@ export const BLOCKS: Record<number, BlockDef> = {
   30: { id: 30, name: "chair", solid: true, color: [0.55, 0.35, 0.2], face: 4, furniture: true },
   31: { id: 31, name: "table", solid: true, color: [0.6, 0.4, 0.22], face: 4, furniture: true },
   32: { id: 32, name: "lamp", solid: true, color: [1, 0.95, 0.7], face: 17, furniture: true },
+  33: { id: 33, name: "forge_station", solid: true, color: [0.3, 0.27, 0.32], face: 33, furniture: true },
 };
 
 export function isSolid(id: number): boolean {

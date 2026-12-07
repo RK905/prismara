@@ -398,6 +398,7 @@ export class World {
       useStore.getState().pushLoot({ name: def?.name ?? msg.itemId, qty: msg.qty, rarity: def?.rarity ?? "common" });
     });
     room.onMessage("chat", (msg) => useStore.getState().pushChat(msg));
+    room.onMessage("assistant", (msg: { hasStation: boolean }) => useStore.getState().setAssistantWin({ hasStation: !!msg.hasStation }));
     room.onMessage("npc_dialogue", (msg) =>
       useStore.getState().setDialogue({
         name: msg.name,
@@ -652,6 +653,9 @@ export class World {
       for (let i = 0; i < state.npcs.length; i++) {
         const n = state.npcs[i];
         const key = `npc_${n.id}`;
+        // the apprentice moves when the forge station does
+        const placed = this.playerMeshes.get(key);
+        if (placed && (placed.position.x !== n.x || placed.position.y !== n.y || placed.position.z !== n.z)) placed.position.set(n.x, n.y, n.z);
         if (!this.playerMeshes.has(key)) {
           const mesh = createCharacterMesh({
             classId: n.role === "vendor" ? "pathfinder" : n.role === "dungeon" ? "embermage" : "bladewarden",
@@ -661,7 +665,7 @@ export class World {
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -1208,6 +1212,25 @@ export class World {
     else this.send({ type: "interact", targetId: it.id });
   }
 
+  /** Placeable items in the bag, in bag order. */
+  private placeables(): string[] {
+    return useStore.getState().inventory.filter((s) => ITEMS[s.itemId]?.placeBlockId).map((s) => s.itemId);
+  }
+
+  /** What F will place: the chosen item while it lasts, otherwise the first placeable thing. */
+  buildChoice(): string | null {
+    const list = this.placeables();
+    const chosen = useStore.getState().buildItem;
+    return chosen && list.includes(chosen) ? chosen : (list[0] ?? null);
+  }
+
+  cycleBuildChoice() {
+    const list = this.placeables();
+    if (!list.length) return;
+    const at = list.indexOf(this.buildChoice() ?? "");
+    useStore.getState().setBuildItem(list[(at + 1) % list.length]);
+  }
+
   tryPlaceOrBreak(place: boolean) {
     const mapId = useStore.getState().mapId;
     if (!this.map || (mapId !== "housing" && mapId !== "guild_house")) return;
@@ -1217,18 +1240,9 @@ export class World {
     const y = Math.floor(this.localPos.y);
     const z = Math.floor(target.z);
     if (place) {
-      const inv = useStore.getState().inventory;
-      const pack = inv.find((s) => s.itemId.startsWith("block_pack") || s.itemId.startsWith("furniture"));
-      if (!pack) return;
-      const ids: Record<string, number> = {
-        block_pack_wood: 4,
-        block_pack_stone: 3,
-        block_pack_crystal: 7,
-        furniture_chair: 30,
-        furniture_table: 31,
-        furniture_lamp: 32,
-      };
-      this.send({ type: "place_block", x, y, z, blockId: ids[pack.itemId] ?? 4 });
+      const blockId = ITEMS[this.buildChoice() ?? ""]?.placeBlockId;
+      if (!blockId) return;
+      this.send({ type: "place_block", x, y, z, blockId });
     } else {
       this.send({ type: "remove_block", x, y, z });
     }
@@ -1609,6 +1623,7 @@ export class World {
     if (e.code === "KeyE" || e.code === "KeyX") this.interactNearest();
     if (e.code === "KeyF") this.tryPlaceOrBreak(true);
     if (e.code === "KeyG") this.tryPlaceOrBreak(false);
+    if (e.code === "KeyR" && !useStore.getState().dead && ["housing", "guild_house"].includes(useStore.getState().mapId)) this.cycleBuildChoice();
     if (e.code === "KeyQ") this.yaw += Math.PI / 4;
     if (e.code === "KeyP" && (this as any)._pendingParty) {
       this.acceptParty();

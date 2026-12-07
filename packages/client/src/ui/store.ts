@@ -55,6 +55,12 @@ interface AppState {
   /** NPC whose crafting station is open, with the station kind. */
   station: { npcId: string; kind: string; name: string } | null;
   setStation: (s: AppState["station"]) => void;
+  /** The apprentice's order window, open while this is set. */
+  assistantWin: { hasStation: boolean } | null;
+  setAssistantWin: (a: AppState["assistantWin"]) => void;
+  /** Item chosen to place while building; null means the first placeable thing in the bag. */
+  buildItem: string | null;
+  setBuildItem: (id: string | null) => void;
   party: string[];
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
@@ -111,6 +117,10 @@ export const useStore = create<AppState>((set) => ({
   setPerformances: (performances) => set({ performances }),
   station: null,
   setStation: (station) => set({ station }),
+  assistantWin: null,
+  setAssistantWin: (assistantWin) => set({ assistantWin }),
+  buildItem: null,
+  setBuildItem: (buildItem) => set({ buildItem }),
   party: [],
   dead: false,
   banner: null,
