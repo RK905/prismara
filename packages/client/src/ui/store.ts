@@ -94,6 +94,10 @@ interface AppState {
   setParty: (p: string[]) => void;
   setDead: (d: boolean) => void;
   logout: () => void;
+  /** Why the game put you back on the character list, if it did. */
+  lobbyNotice: string | null;
+  /** Leave the world for the character list, with a line saying why. */
+  backToLobby: (why: string) => void;
 }
 
 export const useStore = create<AppState>((set) => ({
@@ -155,7 +159,9 @@ export const useStore = create<AppState>((set) => ({
   },
   setCharacters: (characters) => set({ characters }),
   setScreen: (screen) => set({ screen }),
-  selectCharacter: (id) => set({ selectedCharacterId: id, screen: "game" }),
+  selectCharacter: (id) => set({ selectedCharacterId: id, screen: "game", lobbyNotice: null }),
+  lobbyNotice: null,
+  backToLobby: (why) => set({ selectedCharacterId: null, screen: "chars", lobbyNotice: why }),
   setInventory: (inventory, equipment, shards) => set({ inventory, equipment, shards }),
   pushChat: (m) => set((s) => ({ chat: [...s.chat.slice(-80), m] })),
   setMapId: (mapId) => set({ mapId }),

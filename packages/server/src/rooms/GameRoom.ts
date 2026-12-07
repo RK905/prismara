@@ -123,6 +123,8 @@ import { prisma } from "../db.js";
 import { RAID_TEST_SIZE, RaidDirector, raidLockedOut } from "./raid.js";
 import { PositionSync, inEarshot } from "./interest.js";
 import { verifyToken } from "../auth/routes.js";
+import { claimCharacter, type Claim } from "../sessions.js";
+import type { Prisma } from "@prisma/client";
 import { NodeState,
   DropState,
   MobState,
@@ -154,6 +156,8 @@ interface InternalPlayer {
   savedKey: string;
   positionSavedAt: number;
   saving: boolean;
+  /** The tail of this character's queue of saves. */
+  saveChain: Promise<void>;
   guardUntil: number;
   /** share of damage the active guard soaks, from the ranked skill */
   guardBlock?: number;
@@ -204,6 +208,9 @@ function lfgListings(): LfgListing[] {
 
 /** Cell size of the per-tick player grid the mob AI searches. */
 const GRID_CELL = 16;
+/** Close code for a session that lost its character to a newer one. */
+const SUPERSEDED = 4010;
+
 /** A character is looked at for saving this often; the first look is at a random point in the window so a room never saves all at once. */
 const SAVE_EVERY_MS = 15_000;
 /** Standing somewhere new is not worth a write on its own more often than this. */
@@ -357,12 +364,19 @@ export class GameRoom extends Room<WorldState> {
           this.broadcast("voxel", { x, y, z, id });
         },
         characterId: (sid) => this.internals.get(sid)?.characterId,
-        paySigils: (sid, amount) => {
+        payClear: async (sid, amount, lockout) => {
           const i = this.internals.get(sid);
-          if (!i) return;
+          if (!i) return false;
+          // the lockout row and the sigils are one write: no pay without the lock, no lock without the pay
           i.progress.sigils += amount;
+          try {
+            await this.persistWith(sid, [lockout]);
+          } catch {
+            i.progress.sigils -= amount;
+            return false;
+          }
           this.clients.find((c) => c.sessionId === sid)?.send("progress", i.progress);
-          void this.persistPlayer(sid);
+          return true;
         },
         lock: () => void this.lock(),
       });
@@ -385,15 +399,35 @@ export class GameRoom extends Room<WorldState> {
     this.setSeatReservationTime(20);
   }
 
-  async onAuth(_client: Client, options: { token?: string; characterId?: string; channel?: unknown }) {
+  async onAuth(client: Client, options: { token?: string; characterId?: string; channel?: unknown }) {
     if (!options?.token || !options?.characterId) throw new Error("Missing auth");
     // a channel that is out of range, or sent for a private instance, would open a stray copy of the map
     if (options.channel !== undefined && options.channel !== this.channel) throw new Error("No such channel");
     const payload = verifyToken(options.token);
     if (!payload) throw new Error("Invalid token");
-    const character = await prisma.character.findFirst({
-      where: { id: options.characterId, userId: payload.userId },
+    const owned = await prisma.character.findFirst({ where: { id: options.characterId, userId: payload.userId }, select: { id: true } });
+    if (!owned) throw new Error("Character not found");
+    // one live session per character: whoever holds it leaves and saves before this one reads a thing
+    let superseded = false;
+    const claim = await claimCharacter(owned.id, () => {
+      superseded = true;
+      client.leave(SUPERSEDED);
     });
+    try {
+      const auth = await this.admit(client, payload.userId, owned.id, claim);
+      // lost the character to a newer session, or hung up, while still at the door: refuse here,
+      // where the room still counts the seat back out and the hold is let go
+      if (superseded || client.readyState !== 1) throw new Error("Superseded");
+      return auth;
+    } catch (err) {
+      this.claims.delete(client.sessionId);
+      claim.release();
+      throw err;
+    }
+  }
+
+  private async admit(client: Client, userId: string, characterId: string, claim: Claim) {
+    const character = await prisma.character.findUnique({ where: { id: characterId } });
     if (!character) throw new Error("Character not found");
     // a hard gear door holds here too, so joining the room directly can't skip the portal's check
     const score = gearScore(parseJson<Equipment>(character.equipment, {}), normalizeProgress(parseJson(character.progress, {})).enchants);
@@ -405,12 +439,26 @@ export class GameRoom extends Room<WorldState> {
       const membership = await prisma.guildMember.findUnique({ where: { characterId: character.id } });
       if (!membership || membership.guildId !== this.housingOwnerId) throw new Error("Guild members only");
     }
-    return { userId: payload.userId, character };
+    this.claims.set(client.sessionId, claim);
+    return { userId, character };
   }
 
+  /** The hold each session has on its character, from the door until it has left and saved. */
+  private claims = new Map<string, Claim>();
+
   async onJoin(client: Client, options: { fromMapId?: string } | undefined, auth?: { userId: string; character: any }) {
-    if (!auth?.character) throw new Error("Unauthorized join");
-    const character = auth.character;
+    try {
+      if (!auth?.character) throw new Error("Unauthorized join");
+      this.enter(client, options, auth.character);
+      this.claims.get(client.sessionId)?.joined();
+    } catch (err) {
+      this.claims.get(client.sessionId)?.release();
+      this.claims.delete(client.sessionId);
+      throw err;
+    }
+  }
+
+  private enter(client: Client, options: { fromMapId?: string } | undefined, character: any) {
     const appearance = parseJson<Appearance>(character.appearance, {
       skin: 0,
       hair: 0,
@@ -464,7 +512,7 @@ export class GameRoom extends Room<WorldState> {
     this.internals.set(client.sessionId, {
       sessionId: client.sessionId,
       characterId: character.id,
-      userId: auth.userId,
+      userId: character.userId,
       inventory,
       equipment,
       atkBonus,
@@ -479,6 +527,7 @@ export class GameRoom extends Room<WorldState> {
       savedKey: "",
       positionSavedAt: Date.now(),
       saving: false,
+      saveChain: Promise.resolve(),
       guardUntil: 0,
       partyId: "",
       seq: 0,
@@ -526,17 +575,23 @@ export class GameRoom extends Room<WorldState> {
   async onLeave(client: Client) {
     const internal = this.internals.get(client.sessionId);
     const player = this.state.players.get(client.sessionId);
-    if (internal && player) {
-      await this.persistPlayer(client.sessionId);
-      if (internal.partyId) this.leaveParty(client.sessionId);
-      this.stopPerformance(client.sessionId, internal, false);
-      guildOnLeave(internal.characterId, client);
-      this.pushChat("system", "System", `${player.name} left`, player);
+    try {
+      if (internal && player) {
+        await this.persistPlayer(client.sessionId);
+        if (internal.partyId) this.leaveParty(client.sessionId);
+        this.stopPerformance(client.sessionId, internal, false);
+        guildOnLeave(internal.characterId, client);
+        this.pushChat("system", "System", `${player.name} left`, player);
+      }
+    } finally {
+      if (player) this.freeNids.push(player.nid);
+      this.state.players.delete(client.sessionId);
+      this.internals.delete(client.sessionId);
+      this.positions.remove(client.sessionId);
+      // only now may the character be read by its next session
+      this.claims.get(client.sessionId)?.release();
+      this.claims.delete(client.sessionId);
     }
-    if (player) this.freeNids.push(player.nid);
-    this.state.players.delete(client.sessionId);
-    this.internals.delete(client.sessionId);
-    this.positions.remove(client.sessionId);
   }
 
   onDispose() {
@@ -600,11 +655,11 @@ export class GameRoom extends Room<WorldState> {
 
     if (isGuildMessage(msg)) {
       const before = player.shards;
-      void handleGuildMessage(internal.characterId, client, player, msg).then(() => {
-        // founding and donating spend shards: save at once and refresh the bag's balance
+      // founding and donating spend shards: the spend is saved in the same write as what it pays for
+      const commit = (ops: Prisma.PrismaPromise<unknown>[]) => this.persistWith(client.sessionId, ops);
+      void handleGuildMessage(internal.characterId, client, player, msg, commit).then(() => {
         if (player.shards === before || !this.internals.has(client.sessionId)) return;
         client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
-        void this.persistPlayer(client.sessionId);
       });
       return;
     }
@@ -2456,31 +2511,62 @@ export class GameRoom extends Room<WorldState> {
     ].join("|");
   }
 
-  private async persistPlayer(sessionId: string) {
+  /**
+   * Write a character back. Saves for one character run one after another, so an older copy can
+   * never land on top of a newer one. A failed write is logged and tried again by the background saver.
+   */
+  private persistPlayer(sessionId: string): Promise<void> {
+    return this.persistWith(sessionId, []).then(
+      () => undefined,
+      (err) => console.error("save failed", this.internals.get(sessionId)?.characterId, err),
+    );
+  }
+
+  /**
+   * Save the character in one transaction with other writes: a spend that pays into something
+   * outside the room (guild funds, a raid lockout) either lands with the character or not at all.
+   * Rejects if any of it fails; the caller puts back what it took. Returns the other writes' results.
+   */
+  private persistWith(sessionId: string, alongside: Prisma.PrismaPromise<unknown>[]): Promise<unknown[]> {
+    const internal = this.internals.get(sessionId);
+    if (!internal) return Promise.reject(new Error("Not in the room"));
+    const run = internal.saveChain.then(() => this.writePlayer(sessionId, alongside));
+    internal.saveChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async writePlayer(sessionId: string, alongside: Prisma.PrismaPromise<unknown>[]): Promise<unknown[]> {
     const player = this.state.players.get(sessionId);
     const internal = this.internals.get(sessionId);
-    if (!player || !internal) return;
+    if (!player || !internal) throw new Error("Not in the room");
     const key = this.saveKey(player, internal);
     internal.saving = true;
     try {
-      await prisma.character.update({
-        where: { id: internal.characterId },
-        data: {
-          level: player.level,
-          xp: Math.floor(player.xp),
-          shards: Math.floor(player.shards),
-          mapId: this.mapId,
-          posX: player.x,
-          posY: player.y,
-          posZ: player.z,
-          inventory: JSON.stringify(internal.inventory),
-          equipment: JSON.stringify(internal.equipment),
-          quests: JSON.stringify(internal.quests),
-          progress: JSON.stringify(internal.progress),
-        },
-      });
+      const results = await prisma.$transaction([
+        ...alongside,
+        prisma.character.update({
+          where: { id: internal.characterId },
+          data: {
+            level: player.level,
+            xp: Math.floor(player.xp),
+            shards: Math.floor(player.shards),
+            mapId: this.mapId,
+            posX: player.x,
+            posY: player.y,
+            posZ: player.z,
+            inventory: JSON.stringify(internal.inventory),
+            equipment: JSON.stringify(internal.equipment),
+            quests: JSON.stringify(internal.quests),
+            progress: JSON.stringify(internal.progress),
+          },
+        }),
+      ]);
       internal.savedKey = key;
       internal.positionSavedAt = Date.now();
+      return results.slice(0, alongside.length);
     } finally {
       internal.saving = false;
     }

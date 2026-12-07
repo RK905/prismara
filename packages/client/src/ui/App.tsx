@@ -85,6 +85,7 @@ function CharsScreen() {
   const setScreen = useStore((s) => s.setScreen);
   const logout = useStore((s) => s.logout);
   const email = useStore((s) => s.email);
+  const lobbyNotice = useStore((s) => s.lobbyNotice);
   const [pickedId, setPickedId] = useState<string | null>(null);
   const picked = characters.find((c) => c.id === pickedId) ?? characters[0];
   const emptySlots = Math.max(0, MAX_CHARS_PER_ACCOUNT - characters.length);
@@ -113,6 +114,7 @@ function CharsScreen() {
           <h2>Select Character</h2>
           <span>{email}</span>
         </header>
+        {lobbyNotice && <div className="error">{lobbyNotice}</div>}
         <div className="slot-list">
           {characters.map((c) => (
             <button

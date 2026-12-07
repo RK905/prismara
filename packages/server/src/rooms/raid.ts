@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import type { Client } from "@colyseus/core";
 import {
   RAID_ATTACKS,
@@ -43,7 +44,8 @@ export interface RaidHost {
   respawnPlayer(sessionId: string): void;
   setVoxel(x: number, y: number, z: number, id: number): void;
   characterId(sessionId: string): string | undefined;
-  paySigils(sessionId: string, amount: number): void;
+  /** Write the lockout and the sigils together. False if the lockout was already there, or the write failed. */
+  payClear(sessionId: string, amount: number, lockout: Prisma.PrismaPromise<unknown>): Promise<boolean>;
   lock(): void;
 }
 
@@ -307,14 +309,8 @@ export class RaidDirector {
     for (const client of this.host.clients) {
       const characterId = this.host.characterId(client.sessionId);
       if (!characterId) continue;
-      // the row is the lockout; it either goes in now or it was already there
-      let paid = true;
-      try {
-        await prisma.raidLockout.create({ data: { characterId, raidId: RAID_ID, week } });
-      } catch {
-        paid = false;
-      }
-      if (paid) this.host.paySigils(client.sessionId, RAID_SIGILS_PER_CLEAR);
+      // the row is the lockout; it goes in with the sigils, or it was already there and nothing is paid
+      const paid = await this.host.payClear(client.sessionId, RAID_SIGILS_PER_CLEAR, prisma.raidLockout.create({ data: { characterId, raidId: RAID_ID, week } }));
       const t = this.tallies.get(characterId) ?? { damage: 0, taken: 0, deaths: 0 };
       const recap: RaidRecap = {
         durationMs: now - this.startedAt,
