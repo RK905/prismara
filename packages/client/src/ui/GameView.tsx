@@ -2,6 +2,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CLASSES,
   ENCHANT_MATERIAL,
+  BUFFS,
+  CRAFT_MAX_BATCH,
+  GATHER_DAILY_CAP,
+  NODE_TYPES,
+  PROFESSIONS,
+  RECIPES,
+  countItem,
+  craftBlocker,
+  craftableCount,
+  professionBar,
+  professionLevel,
+  recipesFor,
+  toolBonus,
+  utcDay,
+  type ProfessionId,
   GUILD_CREATE_COST,
   GUILD_DONATION_DAILY_CAP,
   GUILD_DONATION_STEP,
@@ -165,6 +180,8 @@ export function GameView() {
   const partyInvite = useStore((s) => s.partyInvite);
   const [showSkills, setShowSkills] = useState(false);
   const [showParty, setShowParty] = useState(false);
+  const work = useStore((s) => s.work);
+  const station = useStore((s) => s.station);
   const guild = useStore((s) => s.guild);
   const guildInvite = useStore((s) => s.guildInvite);
   const [showGuild, setShowGuild] = useState(false);
@@ -252,7 +269,8 @@ export function GameView() {
         setShowParty((v) => !v);
         setShowGuild(false);
       }
-      if (e.code === "KeyG") {
+      // G removes a block while building at home, so the guild window is menu-only there
+      if (e.code === "KeyG" && useStore.getState().mapId !== "housing") {
         setShowGuild((v) => !v);
         setShowParty(false);
       }
@@ -262,6 +280,7 @@ export function GameView() {
         setShowSkills(false);
         setShowParty(false);
         setShowGuild(false);
+        useStore.getState().setStation(null);
         useStore.getState().setDialogue(null);
         useStore.getState().setShop(null);
       }
@@ -308,6 +327,24 @@ export function GameView() {
     [vitals.classId, progress.skillRanks]
   );
   const freePoints = skillPointsFree(vitals.level, progress.skillRanks);
+  const activeBuffs = Object.entries(progress.buffs)
+    .filter(([id, until]) => BUFFS[id] && until > Date.now())
+    .map(([id, until]) => ({ ...BUFFS[id], mins: Math.max(1, Math.ceil((until - Date.now()) / 60_000)) }));
+  const gatheredToday = progress.gather.day === utcDay(Date.now()) ? progress.gather.count : 0;
+  const lifeSkill = (id: ProfessionId) => {
+    const bar = professionBar(progress.professions[id] ?? 0);
+    return (
+      <div className="life-skill" key={id}>
+        <b>
+          {PROFESSIONS[id].name} <em>Lv.{bar.level}</em>
+        </b>
+        <div className="life-bar">
+          <i style={{ width: `${bar.span ? (bar.into / bar.span) * 100 : 100}%` }} />
+          <span>{bar.span ? `${bar.into} / ${bar.span}` : "Max"}</span>
+        </div>
+      </div>
+    );
+  };
   const myListing = lfg.find((l) => l.name === vitals.name);
   const epSegments = Math.floor(vitals.ep / 20);
   const hpPct = Math.max(0, Math.min(100, (vitals.hp / Math.max(1, vitals.maxHp)) * 100));
@@ -350,6 +387,15 @@ export function GameView() {
             <div className="pf-shards">
               <i className="shard-gem" /> {shards.toLocaleString()}
             </div>
+            {activeBuffs.length > 0 && (
+              <div className="buff-row">
+                {activeBuffs.map((b) => (
+                  <span key={b.id} className="buff-chip" title={`${b.name}: ${b.description}`}>
+                    <b>{b.name}</b> {b.mins}m
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
           {party.length > 0 && (
             <div className="party-list">
@@ -435,7 +481,15 @@ export function GameView() {
         </div>
 
         {/* ── interaction prompt ───────────────────────── */}
-        {hud.prompt && !dialogue && !shop && (
+        {work?.kind === "gather" && (
+          <div className="work-bar" key={work.startedAt}>
+            <span>Mining {NODE_TYPES[(worldRef.current?.room?.state as any)?.nodes?.get(work.nodeId ?? "")?.type]?.name ?? "vein"}</span>
+            <div className="work-track">
+              <i style={{ animationDuration: `${work.ms}ms` }} />
+            </div>
+          </div>
+        )}
+        {hud.prompt && !dialogue && !shop && !station && !work && (
           <div className="interact-prompt">
             <kbd>E</kbd> {hud.prompt}
           </div>
@@ -558,7 +612,7 @@ export function GameView() {
         </div>
 
         {/* ── key legend ───────────────────────────────── */}
-        {showKeys && !showInv && !showSkills && !showParty && !showGuild && (
+        {showKeys && !showInv && !showSkills && !showParty && !showGuild && !station && (
           <div className="key-legend">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
             <div><kbd>Space</kbd> Jump</div>
@@ -872,6 +926,10 @@ export function GameView() {
               })}
             </div>
             <div className="sk-foot">You earn 1 skill point per level. Each rank adds damage or effect and trims the cooldown.</div>
+            <div className="shop-head life-head">
+              Life skills <small>Veins today: {gatheredToday} / {GATHER_DAILY_CAP}</small>
+            </div>
+            <div className="life-skills">{(Object.keys(PROFESSIONS) as ProfessionId[]).map(lifeSkill)}</div>
           </div>
         )}
 
@@ -1229,6 +1287,100 @@ export function GameView() {
           </div>
         )}
 
+        {/* ── forge ────────────────────────────────────── */}
+        {station && !shop && (
+          <div className="bag-window party-window forge-window">
+            <div className="win-title">
+              {station.name.split(" ")[0]}'s Forge
+              <button
+                className="win-close"
+                onClick={() => {
+                  if (work?.kind === "craft") worldRef.current?.send({ type: "craft_cancel" });
+                  useStore.getState().setStation(null);
+                }}
+                aria-label="Close"
+              >
+                ×
+              </button>
+            </div>
+            <div className="life-skills">{(Object.keys(PROFESSIONS) as ProfessionId[]).map(lifeSkill)}</div>
+            <div className="shop-head">
+              Recipes <small>Each item takes about a second. A hit or walking away stops the batch.</small>
+            </div>
+            <div className="pf-list forge-list">
+              {recipesFor(station.kind).map((r) => {
+                const out = ITEMS[r.output.itemId];
+                const xp = progress.professions[r.profession] ?? 0;
+                const locked = professionLevel(xp) < r.level;
+                const can = locked ? 0 : Math.min(CRAFT_MAX_BATCH, craftableCount(r, inventory));
+                const busy = work?.kind === "craft";
+                const mine = busy && work.recipeId === r.id;
+                return (
+                  <div key={r.id} className={`pf-row forge-row ${locked ? "locked" : ""} ${mine ? "mine" : ""}`}>
+                    <span className={`forge-icon r-${out?.rarity ?? "common"}`}>
+                      <ItemIcon item={out} size={26} />
+                    </span>
+                    <span className="forge-what">
+                      <b>{out?.name ?? r.id}</b>
+                      <small title={out?.description}>{locked ? `Needs ${PROFESSIONS[r.profession].name} level ${r.level}` : out?.description}</small>
+                      <span className="forge-inputs">
+                        {r.inputs.map((i) => {
+                          const have = countItem(inventory, i.itemId);
+                          return (
+                            <em key={i.itemId} className={have < i.qty ? "bad" : ""}>
+                              <ItemIcon item={ITEMS[i.itemId]} size={14} /> {ITEMS[i.itemId]?.name} {have}/{i.qty}
+                            </em>
+                          );
+                        })}
+                      </span>
+                    </span>
+                    {mine ? (
+                      <small className="pf-tag">{work.left} left</small>
+                    ) : (
+                      <>
+                        <button
+                          className="shop-buy main"
+                          disabled={busy || can < 1}
+                          title={craftBlocker(r, 1, inventory, xp) ?? undefined}
+                          onClick={() => worldRef.current?.send({ type: "craft", npcId: station.npcId, recipeId: r.id, qty: 1 })}
+                        >
+                          Make
+                        </button>
+                        {can > 1 && (
+                          <button className="shop-buy" disabled={busy} onClick={() => worldRef.current?.send({ type: "craft", npcId: station.npcId, recipeId: r.id, qty: can })}>
+                            ×{can}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="forge-foot">
+              {work?.kind === "craft" ? (
+                <>
+                  <div className="work-track" key={work.startedAt}>
+                    <i style={{ animationDuration: `${work.ms}ms` }} />
+                  </div>
+                  <span>
+                    Forging {ITEMS[RECIPES[work.recipeId ?? ""]?.output.itemId]?.name} · {work.left} left
+                  </span>
+                  <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "craft_cancel" })}>
+                    Stop
+                  </button>
+                </>
+              ) : (
+                <span className="forge-hint">
+                  {toolBonus(inventory, "mining").itemId
+                    ? `${ITEMS[toolBonus(inventory, "mining").itemId!]?.name} in your bag: ${Math.round(toolBonus(inventory, "mining").bonus * 100)}% chance of extra ore.`
+                    : "A pick in your bag gives a chance of extra ore from every vein."}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ── shop ─────────────────────────────────────── */}
         {shop && (
           <div className="bag-window shop-window">
@@ -1361,8 +1513,21 @@ export function GameView() {
                   </button>
                 </>
               ) : (
-                <button className={`btn ${dialogue.shop ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
+                <button className={`btn ${dialogue.shop || dialogue.station ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
                   Farewell
+                </button>
+              )}
+              {dialogue.station && page === dialogue.lines.length - 1 && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    useStore.getState().setStation({ ...dialogue.station!, name: dialogue.name });
+                    useStore.getState().setDialogue(null);
+                    setShowGuild(false);
+                    setShowParty(false);
+                  }}
+                >
+                  Use the forge
                 </button>
               )}
               {dialogue.shop && page === dialogue.lines.length - 1 && (
@@ -1410,7 +1575,7 @@ export function GameView() {
         )}
 
         {toastVisible && (
-          <div className="toast" key={toast!.at}>
+          <div className={`toast ${toast!.text.length > 22 ? "long" : ""}`} key={toast!.at}>
             {toast!.text}
           </div>
         )}

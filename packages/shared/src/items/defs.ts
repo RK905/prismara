@@ -1,4 +1,4 @@
-export type ItemType = "weapon" | "armor" | "consumable" | "material" | "furniture" | "block" | "mount";
+export type ItemType = "weapon" | "armor" | "consumable" | "material" | "furniture" | "block" | "mount" | "tool";
 export type EquipSlot = "weapon" | "head" | "chest" | "legs" | "accessory";
 
 export interface ItemDef {
@@ -23,6 +23,12 @@ export interface ItemDef {
   level?: number;
   /** Mount this item teaches when used. */
   mountId?: string;
+  /** Gathering tool: works from the bag, the best one counts. `bonus` is the chance of an extra piece. */
+  tool?: { profession: "mining" | "smithing"; bonus: number };
+  /** Timed buff this consumable grants when used. */
+  buffId?: string;
+  /** Icon override for the bag. */
+  glyph?: string;
 }
 
 export const ITEMS: Record<string, ItemDef> = {
@@ -328,6 +334,146 @@ export const ITEMS: Record<string, ItemDef> = {
     value: 900,
     rarity: "epic",
     description: "The Hollow Warden's heart, still warm.",
+  },
+  copper_ore: {
+    id: "copper_ore",
+    name: "Copper Ore",
+    type: "material",
+    stackable: true,
+    maxStack: 99,
+    value: 3,
+    rarity: "common",
+    description: "Raw copper from a vein. Smelt three into an ingot.",
+    glyph: "ore",
+  },
+  iron_ore: {
+    id: "iron_ore",
+    name: "Iron Ore",
+    type: "material",
+    stackable: true,
+    maxStack: 99,
+    value: 6,
+    rarity: "common",
+    description: "Raw iron from a vein. Smelt three into an ingot.",
+    glyph: "ore",
+  },
+  prism_ore: {
+    id: "prism_ore",
+    name: "Prism Ore",
+    type: "material",
+    stackable: true,
+    maxStack: 99,
+    value: 14,
+    rarity: "uncommon",
+    description: "Ore shot through with light. Smelt three into an ingot.",
+    glyph: "ore",
+  },
+  copper_ingot: {
+    id: "copper_ingot",
+    name: "Copper Ingot",
+    type: "material",
+    stackable: true,
+    maxStack: 99,
+    value: 12,
+    rarity: "common",
+    description: "A bar of smelted copper.",
+    glyph: "ingot",
+  },
+  iron_ingot: {
+    id: "iron_ingot",
+    name: "Iron Ingot",
+    type: "material",
+    stackable: true,
+    maxStack: 99,
+    value: 24,
+    rarity: "uncommon",
+    description: "A bar of smelted iron.",
+    glyph: "ingot",
+  },
+  prism_ingot: {
+    id: "prism_ingot",
+    name: "Prism Ingot",
+    type: "material",
+    stackable: true,
+    maxStack: 99,
+    value: 55,
+    rarity: "rare",
+    description: "A bar that glows faintly from within.",
+    glyph: "ingot",
+  },
+  copper_pick: {
+    id: "copper_pick",
+    name: "Copper Pick",
+    type: "tool",
+    stackable: false,
+    maxStack: 1,
+    value: 45,
+    rarity: "common",
+    description: "Keep it in your bag: 25% chance of extra ore from each vein.",
+    tool: { profession: "mining", bonus: 0.25 },
+    glyph: "pick",
+  },
+  iron_pick: {
+    id: "iron_pick",
+    name: "Iron Pick",
+    type: "tool",
+    stackable: false,
+    maxStack: 1,
+    value: 140,
+    rarity: "uncommon",
+    description: "Keep it in your bag: 50% chance of extra ore from each vein.",
+    tool: { profession: "mining", bonus: 0.5 },
+    glyph: "pick",
+  },
+  whetstone: {
+    id: "whetstone",
+    name: "Whetstone",
+    type: "consumable",
+    stackable: true,
+    maxStack: 20,
+    value: 30,
+    rarity: "uncommon",
+    description: "Use for Honed Edge: +10% attack for 10 minutes.",
+    buffId: "honed",
+  },
+  ward_oil: {
+    id: "ward_oil",
+    name: "Ward Oil",
+    type: "consumable",
+    stackable: true,
+    maxStack: 20,
+    value: 55,
+    rarity: "uncommon",
+    description: "Use for Warded Plating: 10% less damage taken for 10 minutes.",
+    buffId: "warded",
+  },
+  iron_band: {
+    id: "iron_band",
+    name: "Iron Band",
+    type: "armor",
+    slot: "accessory",
+    stackable: false,
+    maxStack: 1,
+    def: 4,
+    hp: 24,
+    level: 6,
+    value: 180,
+    rarity: "uncommon",
+    description: "A smith-made ring, heavy and reassuring.",
+  },
+  prism_charm: {
+    id: "prism_charm",
+    name: "Prism Charm",
+    type: "armor",
+    slot: "accessory",
+    stackable: false,
+    maxStack: 1,
+    atk: 7,
+    hp: 30,
+    level: 10,
+    value: 420,
+    rarity: "rare",
+    description: "Forged from prism ingots. It hums when danger is near.",
   },
   shard_core: {
     id: "shard_core",

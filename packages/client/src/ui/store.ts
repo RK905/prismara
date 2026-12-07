@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { normalizeProgress } from "@prismara/shared";
 import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId } from "@prismara/shared";
 
 export interface ChatMessage {
@@ -26,7 +27,7 @@ interface AppState {
   shards: number;
   chat: ChatMessage[];
   mapId: MapId;
-  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string } | null;
+  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string; station?: { npcId: string; kind: string } } | null;
   /** NPC id of the shop being browsed. */
   shop: string | null;
   setShop: (npcId: string | null) => void;
@@ -45,6 +46,12 @@ interface AppState {
   setGuild: (g: GuildInfo | null) => void;
   guildInvite: { guildName: string; from: string } | null;
   setGuildInvite: (i: { guildName: string; from: string } | null) => void;
+  /** What the character is busy with: breaking a vein or working a forge batch. */
+  work: { kind: "gather" | "craft"; nodeId?: string; recipeId?: string; left?: number; ms: number; startedAt: number } | null;
+  setWork: (w: AppState["work"]) => void;
+  /** NPC whose crafting station is open, with the station kind. */
+  station: { npcId: string; kind: string; name: string } | null;
+  setStation: (s: AppState["station"]) => void;
   party: string[];
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
@@ -85,7 +92,7 @@ export const useStore = create<AppState>((set) => ({
   setShop: (shop) => set({ shop }),
   quests: {},
   setQuests: (quests) => set({ quests }),
-  progress: { skillRanks: {}, enchants: {}, mounts: [] },
+  progress: normalizeProgress(null),
   setProgress: (progress) => set({ progress }),
   lfg: [],
   setLfg: (lfg) => set({ lfg }),
@@ -95,6 +102,10 @@ export const useStore = create<AppState>((set) => ({
   setGuild: (guild) => set(guild ? { guild, guildInvite: null } : { guild }),
   guildInvite: null,
   setGuildInvite: (guildInvite) => set({ guildInvite }),
+  work: null,
+  setWork: (work) => set({ work }),
+  station: null,
+  setStation: (station) => set({ station }),
   party: [],
   dead: false,
   banner: null,

@@ -160,6 +160,26 @@ export function buildSunveil(): MapDef {
     };
   });
 
+  // Ore veins: copper across the meadow, a little iron up by the ruined tower
+  const veins: [string, number, number][] = [
+    ["copper_vein", 33, 62],
+    ["copper_vein", 47, 63],
+    ["copper_vein", 27, 44],
+    ["copper_vein", 53, 50],
+    ["copper_vein", 14, 30],
+    ["copper_vein", 46, 26],
+    ["copper_vein", 33, 18],
+    ["copper_vein", 70, 44],
+    ["iron_vein", 57, 24],
+    ["iron_vein", 69, 21],
+    ["iron_vein", 24, 12],
+  ];
+  map.nodes = veins.map(([type, x, z], i) => {
+    let gy = highestSolidY(map, x, z);
+    while (gy > 0 && [0, 4, 5, 11].includes(getSafe(map, x, gy, z))) gy--;
+    return { id: `node_${i}`, type, position: { x: x + 0.5, y: gy + 1, z: z + 0.5 } };
+  });
+
   map.spawn = { x: 40, y: highestSolidY(map, 40, 60) + 1.1, z: 60 };
   return map;
 }

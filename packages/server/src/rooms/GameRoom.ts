@@ -12,6 +12,18 @@ import {
   getMap,
   getSkill,
   ENCHANT_MATERIAL,
+  BUFFS,
+  buffTotals,
+  craftBlocker,
+  CRAFT_MS,
+  gatherBlocker,
+  GATHER_RANGE,
+  NODE_TYPES,
+  professionLevel,
+  PROFESSIONS,
+  RECIPES,
+  toolBonus,
+  utcDay,
   LFG_ACTIVITIES,
   LFG_TTL_MS,
   MOUNTS,
@@ -63,7 +75,7 @@ import {
 } from "@prismara/shared";
 import { prisma } from "../db.js";
 import { verifyToken } from "../auth/routes.js";
-import {
+import { NodeState,
   DropState,
   MobState,
   NpcState,
@@ -91,6 +103,10 @@ interface InternalPlayer {
   guardBlock?: number;
   partyId: string;
   pendingInvite?: string;
+  /** A vein being worked: finishes at `doneAt` unless the player moves off or is interrupted. */
+  gathering?: { nodeId: string; doneAt: number; x: number; z: number };
+  /** A forge batch in progress, one item every CRAFT_MS. */
+  crafting?: { recipeId: string; npcId: string; left: number; nextAt: number };
   seq: number;
   vx: number;
   vz: number;
@@ -197,6 +213,16 @@ export class GameRoom extends Room<WorldState> {
       n.y = npc.position.y;
       n.z = npc.position.z;
       this.state.npcs.push(n);
+    }
+
+    for (const node of map.nodes ?? []) {
+      const ns = new NodeState();
+      ns.id = node.id;
+      ns.type = node.type;
+      ns.x = node.position.x;
+      ns.y = node.position.y;
+      ns.z = node.position.z;
+      this.state.nodes.set(node.id, ns);
     }
 
     for (const p of map.portals) {
@@ -469,6 +495,15 @@ export class GameRoom extends Room<WorldState> {
       case "mount":
         this.handleMount(client, player, internal, msg.mountId);
         break;
+      case "gather":
+        this.handleGather(client, player, internal, msg.nodeId);
+        break;
+      case "craft":
+        this.handleCraft(client, player, internal, msg.npcId, msg.recipeId, msg.qty);
+        break;
+      case "craft_cancel":
+        this.stopWork(client, internal);
+        break;
       case "lfg_post":
         this.handleLfgPost(client, player, internal, msg.activity, msg.note);
         break;
@@ -557,6 +592,7 @@ export class GameRoom extends Room<WorldState> {
     internal.skillCd.set(skill.id, now);
     if (skill.epCost > 0) internal.lastEpUse = now;
     player.mount = ""; // fighting means getting off
+    this.stopWork(this.clients.find((c) => c.sessionId === sessionId), internal);
 
     if (skill.blockReduction) {
       internal.guardUntil = now + 2500;
@@ -583,7 +619,7 @@ export class GameRoom extends Room<WorldState> {
 
     player.anim = 2;
     const stats = statsFor(player.classId as ClassId, player.level);
-    stats.atk += internal.atkBonus;
+    stats.atk = (stats.atk + internal.atkBonus) * (1 + buffTotals(internal.progress.buffs, now).atkPct);
 
     const origin = {
       x: msg.aimX ?? player.x + Math.sin(player.yaw) * 1.2,
@@ -905,6 +941,157 @@ export class GameRoom extends Room<WorldState> {
     void this.persistPlayer(client.sessionId);
   }
 
+  /* ------------------------------------------------------------ life skills */
+
+  private nodeRespawn = new Map<string, number>();
+
+  private sendBag(client: Client, player: PlayerState, internal: InternalPlayer) {
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+  }
+
+  /** Today's gather count, rolling the counter over when the UTC day has changed. */
+  private gatheredToday(internal: InternalPlayer): number {
+    const today = utcDay(Date.now());
+    if (internal.progress.gather.day !== today) internal.progress.gather = { day: today, count: 0 };
+    return internal.progress.gather.count;
+  }
+
+  private grantProfessionXp(client: Client, internal: InternalPlayer, profession: keyof typeof PROFESSIONS, xp: number) {
+    const before = internal.progress.professions[profession] ?? 0;
+    internal.progress.professions[profession] = before + xp;
+    const level = professionLevel(before + xp);
+    if (level > professionLevel(before)) client.send("notice", { text: `${PROFESSIONS[profession].name} reached level ${level}!` });
+  }
+
+  /** Drop whatever the player was mining or forging. Safe to call when they were doing neither. */
+  private stopWork(client: Client | undefined, internal: InternalPlayer, reason?: string) {
+    if (!internal.gathering && !internal.crafting) return;
+    internal.gathering = undefined;
+    internal.crafting = undefined;
+    client?.send("work", { kind: null, reason });
+  }
+
+  private handleGather(client: Client, player: PlayerState, internal: InternalPlayer, nodeId: string) {
+    if (player.dead || internal.gathering) return;
+    const node = this.state.nodes.get(nodeId);
+    const type = node && NODE_TYPES[node.type];
+    if (!node || !type || !node.ready) return;
+    if (dist(player.x, player.y, player.z, node.x, node.y, node.z) > GATHER_RANGE) return;
+    const blocker = gatherBlocker(type, internal.progress.professions[type.profession] ?? 0, this.gatheredToday(internal));
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    internal.crafting = undefined;
+    player.mount = "";
+    internal.gathering = { nodeId, doneAt: Date.now() + type.gatherMs, x: player.x, z: player.z };
+    client.send("work", { kind: "gather", nodeId, ms: type.gatherMs });
+  }
+
+  private handleCraft(client: Client, player: PlayerState, internal: InternalPlayer, npcId: string, recipeId: string, rawQty: number) {
+    if (player.dead) return;
+    const recipe = RECIPES[recipeId];
+    const npc = this.state.npcs.find((n) => n.id === npcId);
+    if (!recipe || !npc || npc.role !== recipe.station) return;
+    if (!this.nearNpc(player, npcId)) {
+      client.send("notice", { text: "You're too far from the forge" });
+      return;
+    }
+    const qty = Math.floor(Number(rawQty));
+    const blocker = craftBlocker(recipe, qty, internal.inventory, internal.progress.professions[recipe.profession] ?? 0);
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    internal.gathering = undefined;
+    internal.crafting = { recipeId, npcId, left: qty, nextAt: Date.now() + CRAFT_MS };
+    client.send("work", { kind: "craft", recipeId, left: qty, ms: CRAFT_MS });
+  }
+
+  private tickWork(sessionId: string, player: PlayerState, internal: InternalPlayer, now: number) {
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    if (!client) return;
+
+    const g = internal.gathering;
+    if (g) {
+      const node = this.state.nodes.get(g.nodeId);
+      const type = node && NODE_TYPES[node.type];
+      // walking off, or someone else finishing the vein first, ends the attempt
+      if (!node || !type || !node.ready || Math.hypot(player.x - g.x, player.z - g.z) > 0.6) return this.stopWork(client, internal);
+      if (now < g.doneAt) return;
+      internal.gathering = undefined;
+      client.send("work", { kind: null });
+
+      const tool = toolBonus(internal.inventory, type.profession);
+      const got: { itemId: string; qty: number }[] = [];
+      type.yields.forEach((y, i) => {
+        if (Math.random() >= y.chance) return;
+        let qty = y.min + Math.floor(Math.random() * (y.max - y.min + 1));
+        if (i === 0 && Math.random() < tool.bonus) qty += 1;
+        got.push({ itemId: y.itemId, qty });
+      });
+      // the ore itself has to fit; a full bag leaves the vein standing
+      if (!got.length || !this.addItem(internal, got[0].itemId, got[0].qty)) {
+        client.send("notice", { text: "Your bag is full" });
+        return;
+      }
+      client.send("loot", got[0]);
+      for (const extra of got.slice(1)) if (this.addItem(internal, extra.itemId, extra.qty)) client.send("loot", extra);
+
+      node.ready = false;
+      this.nodeRespawn.set(g.nodeId, now + type.respawnMs);
+      internal.progress.gather.count = this.gatheredToday(internal) + 1;
+      this.grantProfessionXp(client, internal, type.profession, type.xp);
+      this.sendBag(client, player, internal);
+      client.send("progress", internal.progress);
+      return;
+    }
+
+    const c = internal.crafting;
+    if (c) {
+      const recipe = RECIPES[c.recipeId];
+      if (!recipe || !this.nearNpc(player, c.npcId)) return this.stopWork(client, internal);
+      if (now < c.nextAt) return;
+      if (craftBlocker(recipe, 1, internal.inventory, internal.progress.professions[recipe.profession] ?? 0)) return this.stopWork(client, internal);
+
+      const taken = recipe.inputs.map((i) => ({ ...i }));
+      for (const input of taken) this.takeItems(internal, input.itemId, input.qty);
+      if (!this.addItem(internal, recipe.output.itemId, recipe.output.qty)) {
+        // nowhere to put the result: hand the materials back and stop
+        for (const input of taken) this.addItem(internal, input.itemId, input.qty);
+        client.send("notice", { text: "Your bag is full" });
+        this.sendBag(client, player, internal);
+        return this.stopWork(client, internal);
+      }
+      client.send("loot", recipe.output);
+      this.grantProfessionXp(client, internal, recipe.profession, recipe.xp);
+      this.sendBag(client, player, internal);
+      client.send("progress", internal.progress);
+
+      c.left -= 1;
+      if (c.left <= 0) {
+        internal.crafting = undefined;
+        client.send("work", { kind: null });
+        void this.persistPlayer(sessionId);
+      } else {
+        c.nextAt = now + CRAFT_MS;
+        client.send("work", { kind: "craft", recipeId: c.recipeId, left: c.left, ms: CRAFT_MS });
+      }
+    }
+  }
+
+  /** Remove `qty` of an item across stacks. Callers check the bag holds enough first. */
+  private takeItems(internal: InternalPlayer, itemId: string, qty: number) {
+    for (let i = internal.inventory.length - 1; i >= 0 && qty > 0; i--) {
+      const slot = internal.inventory[i];
+      if (slot.itemId !== itemId) continue;
+      const n = Math.min(slot.qty, qty);
+      slot.qty -= n;
+      qty -= n;
+      if (slot.qty <= 0) internal.inventory.splice(i, 1);
+    }
+  }
+
   private spawnDrop(itemId: string, qty: number, x: number, y: number, z: number) {
     const id = `drop_${++this.dropSeq}`;
     const d = new DropState();
@@ -993,6 +1180,7 @@ export class GameRoom extends Room<WorldState> {
       lines,
       quest: q && nq.status !== "waiting" ? { id: q.id, action: nq.status === "turnin" ? "turn_in" : "accept" } : undefined,
       shop: SHOPS[npc.id] ? npc.id : undefined,
+      station: Object.values(RECIPES).some((r) => r.station === npc.role) ? npc.role : undefined,
     });
   }
 
@@ -1059,6 +1247,16 @@ export class GameRoom extends Room<WorldState> {
       client.send("progress", internal.progress);
       client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
       void this.persistPlayer(client.sessionId);
+      return;
+    }
+    const buff = def?.buffId ? BUFFS[def.buffId] : undefined;
+    if (def?.type === "consumable" && buff) {
+      internal.progress.buffs[buff.id] = Date.now() + buff.durationMs;
+      item.qty -= 1;
+      if (item.qty <= 0) internal.inventory.splice(slot, 1);
+      client.send("notice", { text: `${buff.name}: ${buff.description} for ${Math.round(buff.durationMs / 60000)} minutes` });
+      client.send("progress", internal.progress);
+      client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
       return;
     }
     if (!def || def.type !== "consumable" || !def.heal) return;
@@ -1346,7 +1544,16 @@ export class GameRoom extends Room<WorldState> {
         player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * 2 * dt);
       }
       if (player.anim === 2 && this.state.tick % 10 === 0) player.anim = 0;
+      if (internal.gathering || internal.crafting) this.tickWork(sid, player, internal, now);
     });
+
+    // Spent veins come back
+    for (const [id, at] of this.nodeRespawn) {
+      if (now < at) continue;
+      this.nodeRespawn.delete(id);
+      const node = this.state.nodes.get(id);
+      if (node) node.ready = true;
+    }
 
     // Mob AI
     this.state.mobs.forEach((mob, mobId) => {
@@ -1465,6 +1672,8 @@ export class GameRoom extends Room<WorldState> {
     const source = this.state.mobs.get(sourceId);
     let dmg = amount * (source ? levelThreatMul(source.level - player.level) : 1);
     if (Date.now() < internal.guardUntil) dmg *= 1 - (internal.guardBlock ?? 0.55);
+    dmg *= 1 - buffTotals(internal.progress.buffs, Date.now()).guardPct;
+    this.stopWork(this.clients.find((c) => c.sessionId === sessionId), internal);
     dmg = Math.max(1, Math.round(dmg * (100 / (100 + internal.defBonus * 5))));
     player.hp = Math.max(0, player.hp - dmg);
     player.anim = 3;

@@ -23,6 +23,10 @@ import {
   rankedSkill,
   skillUnlocked,
   skillsUnlockedAt,
+  GATHER_RANGE,
+  NODE_TYPES,
+  gatherBlocker,
+  utcDay,
   xpToNext,
   type ClassId,
   type ClientMessage,
@@ -122,6 +126,8 @@ export class World {
   mountMeshes = new Map<string, THREE.Group>();
   mobMeshes = new Map<string, THREE.Group>();
   dropMeshes = new Map<string, THREE.Group>();
+  nodeMeshes = new Map<string, THREE.Group>();
+  private lastSwing = 0;
   floaters: DamageFloater[] = [];
 
   clock = new THREE.Clock();
@@ -384,7 +390,24 @@ export class World {
       useStore.getState().pushLoot({ name: def?.name ?? msg.itemId, qty: msg.qty, rarity: def?.rarity ?? "common" });
     });
     room.onMessage("chat", (msg) => useStore.getState().pushChat(msg));
-    room.onMessage("npc_dialogue", (msg) => useStore.getState().setDialogue({ name: msg.name, lines: msg.lines, quest: msg.quest, shop: msg.shop }));
+    room.onMessage("npc_dialogue", (msg) =>
+      useStore.getState().setDialogue({
+        name: msg.name,
+        lines: msg.lines,
+        quest: msg.quest,
+        shop: msg.shop,
+        station: msg.station ? { npcId: msg.id, kind: msg.station } : undefined,
+      })
+    );
+    room.onMessage("work", (msg: { kind: "gather" | "craft" | null; nodeId?: string; recipeId?: string; left?: number; ms?: number; reason?: string }) => {
+      const store = useStore.getState();
+      if (!msg.kind) {
+        store.setWork(null);
+        if (msg.reason) store.showToast(msg.reason);
+        return;
+      }
+      store.setWork({ kind: msg.kind, nodeId: msg.nodeId, recipeId: msg.recipeId, left: msg.left, ms: msg.ms ?? 1000, startedAt: performance.now() });
+    });
     room.onMessage("quests", (msg: { state: QuestState; accepted?: string; completed?: string }) => {
       const store = useStore.getState();
       store.setQuests(msg.state);
@@ -586,6 +609,23 @@ export class World {
       }
     }
 
+    state.nodes?.forEach((n: any, id: string) => {
+      let g = this.nodeMeshes.get(id);
+      if (!g) {
+        g = makeOreNode(n.type, id);
+        g.position.set(n.x, n.y, n.z);
+        this.nodeMeshes.set(id, g);
+        this.entityGroup.add(g);
+      }
+      if (g.userData.ready !== n.ready) {
+        // a vein that just came back gets a small pop so it is noticed
+        if (n.ready && g.userData.ready === false) g.userData.pop = 0.35;
+        g.userData.ready = n.ready;
+        (g.userData.ore as THREE.Object3D).visible = n.ready;
+        (g.userData.tag as THREE.Object3D).visible = n.ready;
+      }
+    });
+
     if (state.npcs) {
       for (let i = 0; i < state.npcs.length; i++) {
         const n = state.npcs[i];
@@ -599,7 +639,7 @@ export class World {
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -744,6 +784,26 @@ export class World {
         mesh.userData.flash = flash - dt;
         mesh.scale.setScalar(1 + flash * 0.4);
       } else mesh.scale.setScalar(1);
+    }
+    const work = useStore.getState().work;
+    for (const [id, g] of this.nodeMeshes) {
+      const pop = (g.userData.pop as number) || 0;
+      if (pop > 0) g.userData.pop = pop - dt;
+      // the vein being worked shudders with each swing
+      const hit = work?.kind === "gather" && work.nodeId === id ? Math.abs(Math.sin(t * 14)) * 0.04 : 0;
+      g.scale.setScalar((g.userData.ready ? 1 : 0.72) + Math.max(0, pop) * 0.6 + hit);
+      (g.userData.glint as THREE.Sprite).material.opacity = g.userData.ready ? 0.35 + Math.sin(t * 2.4 + g.position.x) * 0.25 : 0;
+    }
+    if (work?.kind === "gather") {
+      const node = work.nodeId ? this.nodeMeshes.get(work.nodeId) : undefined;
+      const self = this.playerMeshes.get(this.localId);
+      if (node && self) {
+        this.facing = Math.atan2(node.position.x - this.localPos.x, node.position.z - this.localPos.z);
+        if (t - this.lastSwing > 0.55) {
+          this.lastSwing = t;
+          triggerAttack(self, "bw_smash", t);
+        }
+      }
     }
     for (const g of this.dropMeshes.values()) {
       const gem = g.children[0];
@@ -1009,11 +1069,25 @@ export class World {
     this.send({ type: "skill", skillId: skill.id, targetId, aimX: aim.x, aimY: aim.y, aimZ: aim.z });
   }
 
-  private nearestInteractable(): { kind: "npc" | "portal"; id: string; label: string } | null {
+  private nearestInteractable(): { kind: "npc" | "portal" | "node"; id: string; label: string } | null {
     if (!this.room) return null;
     const state = this.room.state as any;
-    let best: { kind: "npc" | "portal"; id: string; label: string } | null = null;
+    let best: { kind: "npc" | "portal" | "node"; id: string; label: string } | null = null;
     let bestD = 3.2;
+    if (!useStore.getState().work) {
+      state.nodes?.forEach((n: any, id: string) => {
+        if (!n.ready) return;
+        const d = this.localPos.distanceTo(new THREE.Vector3(n.x, n.y, n.z));
+        if (d < Math.min(bestD, GATHER_RANGE - 0.4)) {
+          bestD = d;
+          const type = NODE_TYPES[n.type];
+          const progress = useStore.getState().progress;
+          const today = progress.gather.day === utcDay(Date.now()) ? progress.gather.count : 0;
+          const blocker = type ? gatherBlocker(type, progress.professions[type.profession] ?? 0, today) : null;
+          best = { kind: "node", id, label: blocker ? `${type?.name}: ${blocker}` : `Mine ${type?.name ?? "vein"}` };
+        }
+      });
+    }
     state.npcs?.forEach((n: any) => {
       const d = this.localPos.distanceTo(new THREE.Vector3(n.x, n.y, n.z));
       if (d < bestD) {
@@ -1032,6 +1106,7 @@ export class World {
     const it = this.nearestInteractable();
     if (!it) return;
     if (it.kind === "portal") this.send({ type: "portal", portalId: it.id });
+    else if (it.kind === "node") this.send({ type: "gather", nodeId: it.id });
     else this.send({ type: "interact", targetId: it.id });
   }
 
@@ -1401,6 +1476,10 @@ export class World {
     for (const m of this.playerMeshes.values()) this.entityGroup.remove(m);
     for (const m of this.mobMeshes.values()) this.entityGroup.remove(m);
     for (const m of this.dropMeshes.values()) this.entityGroup.remove(m);
+    for (const m of this.nodeMeshes.values()) this.entityGroup.remove(m);
+    this.nodeMeshes.clear();
+    useStore.getState().setWork(null);
+    useStore.getState().setStation(null);
     for (const m of this.mountMeshes.values()) this.entityGroup.remove(m);
     this.mountMeshes.clear();
     this.portalGroup.clear();
@@ -1528,6 +1607,59 @@ function lerpAngle(a: number, b: number, t: number) {
   let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (d < -Math.PI) d += Math.PI * 2;
   return a + d * t;
+}
+
+/** A rock outcrop studded with ore. The ore and its label hide while the vein is spent. */
+function makeOreNode(typeId: string, seedKey: string): THREE.Group {
+  const type = NODE_TYPES[typeId];
+  const color = type?.color ?? 0xcccccc;
+  const g = new THREE.Group();
+  let seed = 0;
+  for (const ch of seedKey + typeId) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const rock = new THREE.MeshLambertMaterial({ color: 0x8b8794, flatShading: true });
+  const rockDark = new THREE.MeshLambertMaterial({ color: 0x6f6b7a, flatShading: true });
+  const oreMat = new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.45, flatShading: true });
+  const ore = new THREE.Group();
+  const lumps: [number, number, number, number][] = [
+    [0, 0.38, 0, 0.62],
+    [0.42, 0.24, 0.16, 0.4],
+    [-0.4, 0.22, -0.12, 0.36],
+    [0.05, 0.2, -0.44, 0.32],
+  ];
+  lumps.forEach(([x, y, z, r], i) => {
+    const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), i % 2 ? rockDark : rock);
+    m.position.set(x, y, z);
+    m.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+    m.scale.y = 0.85 + rnd() * 0.3;
+    m.castShadow = true;
+    g.add(m);
+    // two or three flecks of ore poking out of each lump
+    const flecks = 2 + Math.floor(rnd() * 2);
+    for (let k = 0; k < flecks; k++) {
+      const a = rnd() * Math.PI * 2;
+      const up = 0.25 + rnd() * 0.6;
+      const f = new THREE.Mesh(new THREE.OctahedronGeometry(r * (0.2 + rnd() * 0.14), 0), oreMat);
+      f.position.set(x + Math.cos(a) * r * 0.8 * Math.sqrt(1 - up * up), y + up * r * 0.8, z + Math.sin(a) * r * 0.8 * Math.sqrt(1 - up * up));
+      f.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+      ore.add(f);
+    }
+  });
+  const glint = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: spriteTexture("glint"), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  );
+  glint.position.set(0.1, 0.95, 0.1);
+  glint.scale.setScalar(0.9);
+  ore.add(glint);
+  const tag = makeNameTag(type?.name ?? "Vein", { style: "portal" });
+  tag.position.y = 1.55;
+  tag.scale.multiplyScalar(0.7);
+  g.add(ore, tag);
+  g.rotation.y = rnd() * Math.PI * 2;
+  g.userData.ore = ore;
+  g.userData.tag = tag;
+  g.userData.glint = glint;
+  return g;
 }
 
 function makeDrop() {

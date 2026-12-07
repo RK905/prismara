@@ -6,6 +6,7 @@ export * from "./quests/defs.js";
 export * from "./shops/defs.js";
 export * from "./progress/defs.js";
 export * from "./guilds/defs.js";
+export * from "./professions/defs.js";
 export * from "./maps/mobs.js";
 export * from "./voxels/blocks.js";
 export * from "./voxels/mesher.js";

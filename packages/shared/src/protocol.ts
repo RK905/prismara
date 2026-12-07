@@ -62,6 +62,9 @@ export type ClientMessage =
   | { type: "lfg_remove" }
   | { type: "lfg_list" }
   | { type: "party_decline" }
+  | { type: "gather"; nodeId: string }
+  | { type: "craft"; npcId: string; recipeId: string; qty: number }
+  | { type: "craft_cancel" }
   | { type: "guild_info" }
   | { type: "guild_create"; name: string }
   | { type: "guild_invite"; targetName: string }

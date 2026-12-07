@@ -1489,3 +1489,59 @@ kbd {
 .shop-buy.danger:hover:not(:disabled) { background: #c8324a; color: #fff; }
 .chat-log .ch-guild .from { color: #b9a8ff; }
 .chat-log .ch-guild .msg { color: #e4dcff; }
+
+/* ── life skills, mining, forge ───────────────────── */
+.toast.long { font-size: 1.5rem; -webkit-text-stroke: 5px var(--ink); white-space: nowrap; }
+.buff-row { display: flex; gap: 4px; margin-top: 3px; }
+.buff-chip {
+  padding: 1px 7px;
+  border-radius: 8px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: #dff9e8;
+  background: rgba(30, 110, 80, 0.85);
+  box-shadow: 0 0 0 1.5px var(--ink);
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+.buff-chip b { color: #fff; }
+.work-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 190px;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 5px;
+  justify-items: center;
+  padding: 8px 16px 10px;
+  border-radius: 14px;
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: #fff;
+  background: rgba(26, 24, 62, 0.82);
+  box-shadow: 0 0 0 2px var(--trim), 0 0 0 4.5px var(--ink), 0 10px 20px rgba(10, 6, 40, 0.35);
+}
+.work-track { width: 190px; height: 9px; border-radius: 5px; overflow: hidden; background: rgba(0, 0, 0, 0.45); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
+.work-track i { display: block; height: 100%; border-radius: 5px; background: linear-gradient(180deg, #ffe27a, #ffb347); animation: work-fill linear forwards; }
+@keyframes work-fill { from { width: 0; } to { width: 100%; } }
+.life-head { margin-top: 12px; }
+.life-skills { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.life-skill { display: grid; gap: 4px; }
+.life-skill b { font: 800 0.8rem var(--display); color: #fff; }
+.life-skill em { font-style: normal; color: var(--trim); }
+.life-bar { position: relative; height: 16px; border-radius: 8px; overflow: hidden; background: rgba(0, 0, 0, 0.4); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.12); }
+.life-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 8px; background: linear-gradient(180deg, #8ff0c4, #2fbf8a); }
+.life-bar span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.64rem; font-weight: 800; color: #fff; text-shadow: 0 1px 0 var(--ink), 0 0 4px var(--ink); }
+.forge-window { width: 560px; }
+.forge-list { max-height: 330px; }
+.forge-row.locked { opacity: 0.55; }
+.forge-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: rgba(0, 0, 0, 0.35); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.16); }
+.forge-icon.r-uncommon { box-shadow: inset 0 0 0 2px var(--r-uncommon); }
+.forge-icon.r-rare { box-shadow: inset 0 0 0 2px var(--r-rare); }
+.forge-what { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.forge-inputs { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 2px; }
+.forge-inputs em { display: flex; align-items: center; gap: 3px; font-style: normal; font-size: 0.7rem; font-weight: 800; color: #cfe9d8; white-space: nowrap; }
+.forge-inputs em.bad { color: #ff8f9c; }
+.forge-foot { display: flex; align-items: center; gap: 10px; min-height: 30px; margin-top: 10px; font-size: 0.78rem; font-weight: 800; color: #fff; }
+.forge-foot .work-track { flex: 1; width: auto; }
+.forge-hint { color: var(--muted); font-weight: 700; }

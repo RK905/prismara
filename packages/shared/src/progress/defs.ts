@@ -10,6 +10,12 @@ export interface CharacterProgress {
   enchants: Partial<Record<EquipSlot, number>>;
   /** Mount ids the character has learned. */
   mounts: string[];
+  /** Total XP per life skill. */
+  professions: Record<string, number>;
+  /** Veins broken on `day` (a UTC day index). A different day means the count is stale. */
+  gather: { day: number; count: number };
+  /** Running buffs: buff id to the time it ends. */
+  buffs: Record<string, number>;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -17,6 +23,9 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
     skillRanks: { ...(raw?.skillRanks ?? {}) },
     enchants: { ...(raw?.enchants ?? {}) },
     mounts: [...(raw?.mounts ?? [])],
+    professions: { ...(raw?.professions ?? {}) },
+    gather: { day: raw?.gather?.day ?? -1, count: raw?.gather?.count ?? 0 },
+    buffs: { ...(raw?.buffs ?? {}) },
   };
 }
 
