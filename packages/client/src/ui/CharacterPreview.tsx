@@ -107,13 +107,17 @@ export function CharacterPreview({ classId, appearance }: { classId: ClassId; ap
     ro.observe(canvas);
 
     let dragging = false;
+    let lastX = 0;
     const down = (e: PointerEvent) => {
       dragging = true;
+      lastX = e.clientX;
       canvas.setPointerCapture(e.pointerId);
     };
     const up = () => (dragging = false);
     const move = (e: PointerEvent) => {
-      if (dragging) s.spin += e.movementX * 0.012;
+      // our own delta: movementX is unreliable for touch on some phones
+      if (dragging) s.spin += (e.clientX - lastX) * 0.012;
+      lastX = e.clientX;
     };
     canvas.addEventListener("pointerdown", down);
     canvas.addEventListener("pointerup", up);

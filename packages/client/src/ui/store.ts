@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { normalizeProgress } from "@lumerus/shared";
+import { coarsePointer, type InputMode } from "../game/input";
 import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, RaidRecap, RaidStatus } from "@lumerus/shared";
 
 export interface ChatMessage {
@@ -98,6 +99,9 @@ interface AppState {
   lobbyNotice: string | null;
   /** Leave the world for the character list, with a line saying why. */
   backToLobby: (why: string) => void;
+  /** What the player last steered with; the HUD shows the matching controls and hints. */
+  inputMode: InputMode;
+  setInputMode: (mode: InputMode) => void;
 }
 
 export const useStore = create<AppState>((set) => ({
@@ -170,6 +174,8 @@ export const useStore = create<AppState>((set) => ({
   setDialogue: (dialogue) => set({ dialogue }),
   setParty: (party) => set({ party }),
   setDead: (dead) => set({ dead }),
+  inputMode: coarsePointer() ? "touch" : "kbm",
+  setInputMode: (inputMode) => set({ inputMode }),
   logout: () => {
     localStorage.removeItem("lumerus_token");
     localStorage.removeItem("lumerus_email");
