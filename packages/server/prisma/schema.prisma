@@ -33,6 +33,7 @@ model Character {
   equipment    String   // JSON
   housing      String   @default("[]") // JSON block edits
   quests       String   @default("{}") // JSON quest state
+  progress     String   @default("{}") // JSON: skill ranks, slot enchants, mounts
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

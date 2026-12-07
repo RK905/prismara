@@ -4,6 +4,8 @@ export * from "./combat/formulas.js";
 export * from "./items/defs.js";
 export * from "./quests/defs.js";
 export * from "./shops/defs.js";
+export * from "./progress/defs.js";
+export * from "./maps/mobs.js";
 export * from "./voxels/blocks.js";
 export * from "./voxels/mesher.js";
 export * from "./maps/index.js";

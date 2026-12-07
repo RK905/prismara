@@ -14,6 +14,8 @@ export const SHOPS: Record<string, ShopDef> = {
     name: "Borin's Goods",
     stock: [
       "health_vial",
+      "greater_vial",
+      "fox_whistle",
       "wooden_blade",
       "ember_rod",
       "reed_bow",

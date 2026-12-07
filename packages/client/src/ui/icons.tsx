@@ -142,6 +142,7 @@ const ITEM_GLYPH: Record<ItemType, string> = {
   material: "gem",
   furniture: "chair",
   block: "cube",
+  mount: "swirl",
 };
 
 export function Glyph({ name, size = 24 }: { name: string; size?: number }) {

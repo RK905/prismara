@@ -29,15 +29,34 @@ export function xpToNext(level: number): number {
   return Math.floor(80 + level * level * 35);
 }
 
+/**
+ * Damage multiplier for hitting something `gap` levels above you (negative: below you).
+ * Two levels either way is an even fight; past that, punching up falls off 10% a level
+ * and punching down gains 5% a level.
+ */
+export function levelGapMul(gap: number): number {
+  if (gap > 2) return Math.max(0.3, 1 - 0.1 * (gap - 2));
+  if (gap < -2) return Math.min(1.5, 1 + 0.05 * (-gap - 2));
+  return 1;
+}
+
+/** Multiplier on a mob's hit against a player `gap` levels below it (negative: above it). */
+export function levelThreatMul(gap: number): number {
+  if (gap > 2) return Math.min(2.2, 1 + 0.12 * (gap - 2));
+  if (gap < -2) return Math.max(0.5, 1 - 0.08 * (-gap - 2));
+  return 1;
+}
+
 export function computeDamage(
   attacker: CombatStats,
   defenderDef: number,
   skill: SkillDef,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  levelGap = 0
 ): { damage: number; crit: boolean } {
   if (skill.damageMul <= 0) return { damage: 0, crit: false };
   const raw = attacker.atk * skill.damageMul;
-  const mitigated = raw * (100 / (100 + defenderDef * 4));
+  const mitigated = raw * (100 / (100 + defenderDef * 4)) * levelGapMul(levelGap);
   const crit = rng() < attacker.critChance;
   const damage = Math.max(1, Math.round(mitigated * (crit ? attacker.critMul : 1)));
   return { damage, crit };

@@ -1158,6 +1158,54 @@ export function makeNameTag(
 
 /* -------------------------------------------------------------------- mobs */
 
+/** A simple four-legged mount, facing +z, sized to carry a chibi rider. */
+export function createMountMesh(color: number, accent: number): THREE.Group {
+  const root = new THREE.Group();
+  const main = charMat(color, { spec: 0.3 });
+  const light = charMat(accent, { spec: 0.3 });
+  const dark = charMat(0x3a2a2a, { spec: 0.2 });
+  const part = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, r = 0.08) => {
+    const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 4, r), mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    root.add(m);
+    return m;
+  };
+  part(0.56, 0.44, 1.0, main, 0, 0.5, 0, 0.16); // body
+  part(0.4, 0.2, 0.7, light, 0, 0.32, 0.02, 0.08); // belly
+  const head = part(0.46, 0.4, 0.44, main, 0, 0.74, 0.6, 0.14);
+  part(0.22, 0.16, 0.24, light, 0, 0.66, 0.86, 0.06); // snout
+  part(0.08, 0.07, 0.06, dark, 0, 0.7, 0.99, 0.02); // nose
+  for (const sx of [-1, 1]) {
+    const ear = part(0.14, 0.24, 0.1, main, sx * 0.15, 1.02, 0.56, 0.04);
+    ear.rotation.z = -sx * 0.25;
+    part(0.06, 0.06, 0.03, dark, sx * 0.12, 0.8, 0.83, 0.02); // eye
+  }
+  const legs: THREE.Mesh[] = [];
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) legs.push(part(0.15, 0.34, 0.15, sz > 0 ? main : dark, sx * 0.19, 0.17, sz * 0.34, 0.05));
+  const tail = part(0.2, 0.2, 0.5, main, 0, 0.66, -0.68, 0.09);
+  tail.rotation.x = -0.6;
+  const tip = part(0.18, 0.18, 0.22, light, 0, 0.84, -0.9, 0.08);
+  tip.rotation.x = -0.6;
+  root.userData.legs = legs;
+  root.userData.tail = [tail, tip];
+  root.userData.head = head;
+  return root;
+}
+
+/** Trot cycle for a mount; `moving` 0..1. */
+export function animateMount(root: THREE.Group, moving: number, t: number) {
+  const legs = root.userData.legs as THREE.Mesh[];
+  legs.forEach((leg, i) => {
+    const phase = i === 0 || i === 3 ? 0 : Math.PI;
+    leg.rotation.x = Math.sin(t * 13 + phase) * 0.7 * moving;
+    leg.position.y = 0.17 + Math.max(0, Math.sin(t * 13 + phase)) * 0.06 * moving;
+  });
+  for (const part of root.userData.tail as THREE.Mesh[]) part.rotation.y = Math.sin(t * (3 + moving * 6)) * 0.35;
+  (root.userData.head as THREE.Mesh).rotation.x = Math.sin(t * 13) * 0.06 * moving;
+}
+
 export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): THREE.Group {
   const root = new THREE.Group();
   let color = 0x7fe0a4;
@@ -1169,8 +1217,19 @@ export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): 
     color = 0xffa64e;
     scale = 1.55;
   }
+  const looks: Record<string, [number, number]> = {
+    ember_wisp: [0xff8a3d, 0.9],
+    ash_crawler: [0x8a7f84, 1.1],
+    magma_golem: [0xc8442a, 1.45],
+    cinder_drake: [0xff5a2a, 1.7],
+    frost_hare: [0xf2f8ff, 0.95],
+    ice_shardling: [0x8fd4ff, 1.15],
+    snow_stalker: [0xc9d8f0, 1.4],
+    frost_colossus: [0x6fb4ff, 1.8],
+  };
+  if (looks[type]) [color, scale] = looks[type];
   if (type === "hollow_warden" || isBoss) {
-    color = 0x9d6dff;
+    color = type === "forge_tyrant" ? 0xff6a2a : 0x9d6dff;
     scale = 2.2;
     eye = "#ffd56a";
   }

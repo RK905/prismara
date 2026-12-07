@@ -5,10 +5,24 @@ import {
   BLOCKS,
   canAffordSkill,
   computeDamage,
+  levelThreatMul,
   EP_REGEN_DELAY_MS,
   EP_REGEN_PER_SEC,
   getMap,
   getSkill,
+  ENCHANT_MATERIAL,
+  LFG_ACTIVITIES,
+  LFG_TTL_MS,
+  MOUNTS,
+  MOUNT_LEVEL,
+  enchantBlocker,
+  enchantCost,
+  gearTotalsEnchanted,
+  normalizeProgress,
+  rankedSkill,
+  skillUpgradeBlocker,
+  type CharacterProgress,
+  type LfgListing,
   HP_REGEN_PER_SEC,
   ITEMS,
   MAX_EP,
@@ -68,9 +82,12 @@ interface InternalPlayer {
   defBonus: number;
   bagFullAt?: number;
   quests: QuestState;
+  progress: CharacterProgress;
   skillCd: Map<string, number>;
   lastEpUse: number;
   guardUntil: number;
+  /** share of damage the active guard soaks, from the ranked skill */
+  guardBlock?: number;
   partyId: string;
   pendingInvite?: string;
   seq: number;
@@ -93,6 +110,15 @@ interface InternalMob {
   deadAt: number;
   targetId: string | null;
   aiTimer: number;
+}
+
+/** Party finder listings, shared by every map room in this server process. */
+const lfgBoard = new Map<string, LfgListing>();
+
+function lfgListings(): LfgListing[] {
+  const now = Date.now();
+  for (const [id, l] of lfgBoard) if (now - l.at > LFG_TTL_MS) lfgBoard.delete(id);
+  return [...lfgBoard.values()].sort((a, b) => b.at - a.at);
 }
 
 function parseJson<T>(raw: string, fallback: T): T {
@@ -230,17 +256,11 @@ export class GameRoom extends Room<WorldState> {
     const classId = character.classId as ClassId;
     const stats = statsFor(classId, character.level);
 
-    let atkBonus = 0;
-    let defBonus = 0;
-    let hpBonus = 0;
-    for (const itemId of Object.values(equipment)) {
-      if (!itemId) continue;
-      const def = ITEMS[itemId];
-      if (!def) continue;
-      atkBonus += def.atk || 0;
-      defBonus += def.def || 0;
-      hpBonus += def.hp || 0;
-    }
+    const progress = normalizeProgress(parseJson<Partial<CharacterProgress>>(character.progress, {}));
+    const gear = gearTotalsEnchanted(equipment, progress.enchants);
+    const atkBonus = gear.atk;
+    const defBonus = gear.def;
+    const hpBonus = gear.hp;
 
     const player = new PlayerState();
     player.id = client.sessionId;
@@ -279,6 +299,7 @@ export class GameRoom extends Room<WorldState> {
       atkBonus,
       defBonus,
       quests,
+      progress,
       skillCd: new Map(),
       lastEpUse: 0,
       guardUntil: 0,
@@ -294,6 +315,7 @@ export class GameRoom extends Room<WorldState> {
       // arriving somewhere can itself be a quest objective
       this.questEvent(client, "visit", this.mapId);
       client.send("quests", { state: quests });
+      client.send("progress", progress);
       client.send("map_meta", {
         mapId: this.mapId,
         size: this.map.size,
@@ -301,6 +323,13 @@ export class GameRoom extends Room<WorldState> {
         voxels: Buffer.from(this.map.voxels).toString("base64"),
       });
     }, 50);
+
+    // keep a party finder listing pointing at where the player actually is
+    const listing = lfgBoard.get(character.id);
+    if (listing) {
+      listing.mapId = this.mapId;
+      listing.level = character.level;
+    }
 
     this.pushChat("system", "System", `${character.name} entered ${this.map.name}`);
   }
@@ -415,6 +444,28 @@ export class GameRoom extends Room<WorldState> {
       case "shop_sell":
         this.handleShopSell(client, player, internal, msg.npcId, msg.slot, msg.qty);
         break;
+      case "skill_upgrade":
+        this.handleSkillUpgrade(client, player, internal, msg.skillId);
+        break;
+      case "enchant":
+        this.handleEnchant(client, player, internal, msg.equipSlot);
+        break;
+      case "mount":
+        this.handleMount(client, player, internal, msg.mountId);
+        break;
+      case "lfg_post":
+        this.handleLfgPost(client, player, internal, msg.activity, msg.note);
+        break;
+      case "lfg_remove":
+        lfgBoard.delete(internal.characterId);
+        client.send("lfg", { listings: lfgListings() });
+        break;
+      case "lfg_list":
+        client.send("lfg", { listings: lfgListings() });
+        break;
+      case "party_decline":
+        internal.pendingInvite = undefined;
+        break;
       case "respawn":
         if (player.dead) this.respawnPlayer(player, internal);
         break;
@@ -435,7 +486,7 @@ export class GameRoom extends Room<WorldState> {
     const dx = msg.x - player.x;
     const dz = msg.z - player.z;
     const distXZ = Math.sqrt(dx * dx + dz * dz);
-    const maxStep = PLAYER_SPEED * (TICK_MS / 1000) * 3.5;
+    const maxStep = PLAYER_SPEED * (MOUNTS[player.mount]?.speedMul ?? 1) * (TICK_MS / 1000) * 3.5;
     let nx = msg.x;
     let nz = msg.z;
     if (distXZ > maxStep) {
@@ -458,8 +509,8 @@ export class GameRoom extends Room<WorldState> {
     let gy = Math.floor(msg.y);
     while (gy > 0 && !isSolidAt(this.map, nx, gy - 0.1, nz)) gy--;
     while (gy < this.map.size.y - 2 && isSolidAt(this.map, nx, gy, nz)) gy++;
-    let ny = Math.max(0, Math.min(msg.y, gy + 0.05));
-    // Allow jump arc roughly
+    // Stand on the ground; never trust a height below it. Above it, allow a rough jump arc.
+    let ny = gy + 0.05;
     if (msg.y > gy + 0.2) ny = Math.min(msg.y, gy + 4);
 
     player.x = nx;
@@ -477,8 +528,9 @@ export class GameRoom extends Room<WorldState> {
     internal: InternalPlayer,
     msg: Extract<ClientMessage, { type: "skill" }>
   ) {
-    const skill = getSkill(player.classId as ClassId, msg.skillId);
-    if (!skill || !skillUnlocked(skill, player.level)) return;
+    const baseSkill = getSkill(player.classId as ClassId, msg.skillId);
+    if (!baseSkill || !skillUnlocked(baseSkill, player.level)) return;
+    const skill = rankedSkill(baseSkill, internal.progress.skillRanks[baseSkill.id] || 0);
     const now = Date.now();
     const last = internal.skillCd.get(skill.id) || 0;
     if (!canAffordSkill(skill, player.sp, player.ep, now, last)) return;
@@ -488,9 +540,11 @@ export class GameRoom extends Room<WorldState> {
     player.ep = costs.ep;
     internal.skillCd.set(skill.id, now);
     if (skill.epCost > 0) internal.lastEpUse = now;
+    player.mount = ""; // fighting means getting off
 
     if (skill.blockReduction) {
       internal.guardUntil = now + 2500;
+      internal.guardBlock = skill.blockReduction;
     }
     if (skill.healMul) {
       player.hp = Math.min(player.maxHp, player.hp + player.maxHp * skill.healMul);
@@ -535,7 +589,7 @@ export class GameRoom extends Room<WorldState> {
 
       const mi = this.mobInternals.get(mobId);
       if (!mi) return;
-      const { damage, crit } = computeDamage(stats, mi.def, skill);
+      const { damage, crit } = computeDamage(stats, mi.def, skill, Math.random, mob.level - player.level);
       if (damage <= 0) return;
       mob.hp = Math.max(0, mob.hp - damage);
       events.push({ sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id });
@@ -720,6 +774,75 @@ export class GameRoom extends Room<WorldState> {
     void this.persistPlayer(client.sessionId);
   }
 
+  private handleSkillUpgrade(client: Client, player: PlayerState, internal: InternalPlayer, skillId: string) {
+    const blocker = skillUpgradeBlocker(player.classId as ClassId, skillId, player.level, internal.progress.skillRanks);
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    internal.progress.skillRanks[skillId] = (internal.progress.skillRanks[skillId] || 0) + 1;
+    client.send("progress", internal.progress);
+    void this.persistPlayer(client.sessionId);
+  }
+
+  private handleEnchant(client: Client, player: PlayerState, internal: InternalPlayer, slot: keyof Equipment) {
+    if (!["weapon", "head", "chest", "legs", "accessory"].includes(slot)) return;
+    if (!this.map.safeZone) {
+      client.send("notice", { text: "Enchanting is only possible in town" });
+      return;
+    }
+    const blocker = enchantBlocker(slot, internal.equipment, internal.progress.enchants, player.shards, internal.inventory);
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    const level = internal.progress.enchants[slot] || 0;
+    const cost = enchantCost(level);
+    player.shards -= cost.shards;
+    let need = cost.cores;
+    for (let i = internal.inventory.length - 1; i >= 0 && need > 0; i--) {
+      const s = internal.inventory[i];
+      if (s.itemId !== ENCHANT_MATERIAL) continue;
+      const take = Math.min(need, s.qty);
+      s.qty -= take;
+      need -= take;
+      if (s.qty <= 0) internal.inventory.splice(i, 1);
+    }
+    internal.progress.enchants[slot] = level + 1;
+    this.recalcEquipment(player, internal);
+    client.send("progress", internal.progress);
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+    client.send("notice", { text: `${slot[0].toUpperCase()}${slot.slice(1)} slot enchanted to +${level + 1}` });
+    void this.persistPlayer(client.sessionId);
+  }
+
+  private handleMount(client: Client, player: PlayerState, internal: InternalPlayer, mountId: string | null) {
+    if (!mountId) {
+      player.mount = "";
+      return;
+    }
+    if (player.dead || !MOUNTS[mountId] || !internal.progress.mounts.includes(mountId)) return;
+    if (player.level < MOUNT_LEVEL) {
+      client.send("notice", { text: `Riding requires level ${MOUNT_LEVEL}` });
+      return;
+    }
+    player.mount = mountId;
+  }
+
+  private handleLfgPost(client: Client, player: PlayerState, internal: InternalPlayer, activity: string, note: string) {
+    lfgBoard.set(internal.characterId, {
+      characterId: internal.characterId,
+      name: player.name,
+      classId: player.classId as ClassId,
+      level: player.level,
+      mapId: this.mapId,
+      activity: (LFG_ACTIVITIES as readonly string[]).includes(activity) ? activity : "Anything",
+      note: String(note ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+      at: Date.now(),
+    });
+    client.send("lfg", { listings: lfgListings() });
+  }
+
   /** The shop run by this NPC, if the player is standing at it. */
   private shopAt(client: Client, player: PlayerState, npcId: string) {
     const shop = SHOPS[npcId];
@@ -780,12 +903,7 @@ export class GameRoom extends Room<WorldState> {
   }
 
   private equipHpBonus(internal: InternalPlayer): number {
-    let hp = 0;
-    for (const itemId of Object.values(internal.equipment)) {
-      if (!itemId) continue;
-      hp += ITEMS[itemId]?.hp || 0;
-    }
-    return hp;
+    return gearTotalsEnchanted(internal.equipment, internal.progress.enchants).hp;
   }
 
   private handleChat(
@@ -909,6 +1027,19 @@ export class GameRoom extends Room<WorldState> {
     const item = internal.inventory[slot];
     if (!item) return;
     const def = ITEMS[item.itemId];
+    if (def?.type === "mount" && def.mountId) {
+      if (internal.progress.mounts.includes(def.mountId)) {
+        client.send("notice", { text: "You already know this mount" });
+        return;
+      }
+      internal.progress.mounts.push(def.mountId);
+      internal.inventory.splice(slot, 1);
+      client.send("notice", { text: `Learned ${MOUNTS[def.mountId]?.name ?? "a mount"}! Press V to ride` });
+      client.send("progress", internal.progress);
+      client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+      void this.persistPlayer(client.sessionId);
+      return;
+    }
     if (!def || def.type !== "consumable" || !def.heal) return;
     player.hp = Math.min(player.maxHp, player.hp + def.heal);
     item.qty -= 1;
@@ -972,17 +1103,7 @@ export class GameRoom extends Room<WorldState> {
   }
 
   private recalcEquipment(player: PlayerState, internal: InternalPlayer) {
-    let atk = 0;
-    let def = 0;
-    let hp = 0;
-    for (const itemId of Object.values(internal.equipment)) {
-      if (!itemId) continue;
-      const d = ITEMS[itemId];
-      if (!d) continue;
-      atk += d.atk || 0;
-      def += d.def || 0;
-      hp += d.hp || 0;
-    }
+    const { atk, def, hp } = gearTotalsEnchanted(internal.equipment, internal.progress.enchants);
     internal.atkBonus = atk;
     internal.defBonus = def;
     const stats = statsFor(player.classId as ClassId, player.level);
@@ -1092,9 +1213,14 @@ export class GameRoom extends Room<WorldState> {
     this.state.players.forEach((p, sid) => {
       if (p.name.toLowerCase() === targetName.toLowerCase()) targetSid = sid;
     });
-    if (!targetSid) return;
+    const inviter = this.clients.find((c) => c.sessionId === sessionId);
+    if (!targetSid || targetSid === sessionId) {
+      inviter?.send("notice", { text: targetSid ? "You can't invite yourself" : `${targetName} isn't in this area` });
+      return;
+    }
     const targetInternal = this.internals.get(targetSid);
     if (!targetInternal) return;
+    inviter?.send("notice", { text: `Invited ${targetName} to your party` });
     targetInternal.pendingInvite = sessionId;
     this.clients
       .find((c) => c.sessionId === targetSid)
@@ -1124,29 +1250,43 @@ export class GameRoom extends Room<WorldState> {
     internal.partyId = partyId;
     player.partyId = partyId;
     internal.pendingInvite = undefined;
-    this.broadcast("party_update", {
-      partyId,
-      members: [...members].map((sid) => this.state.players.get(sid)?.name).filter(Boolean),
-    });
+    this.sendPartyUpdate(partyId, members);
+  }
+
+  /** Tell a party's members (and nobody else in the room) who is in it. */
+  private sendPartyUpdate(partyId: string, members: Iterable<string>) {
+    const sids = [...members];
+    const names = sids.map((sid) => this.state.players.get(sid)?.name).filter(Boolean);
+    for (const c of this.clients) {
+      if (sids.includes(c.sessionId)) c.send("party_update", { partyId, members: names });
+    }
   }
 
   private leaveParty(sessionId: string) {
     const internal = this.internals.get(sessionId);
     const player = this.state.players.get(sessionId);
     if (!internal?.partyId) return;
-    const members = this.parties.get(internal.partyId);
+    const partyId = internal.partyId;
+    const members = this.parties.get(partyId);
     members?.delete(sessionId);
+    const clear = (sid: string) =>
+      this.clients.find((c) => c.sessionId === sid)?.send("party_update", { partyId: "", members: [] });
     if (members && members.size <= 1) {
+      // a party of one is no party: disband it
       for (const sid of members) {
         const mi = this.internals.get(sid);
         const mp = this.state.players.get(sid);
         if (mi) mi.partyId = "";
         if (mp) mp.partyId = "";
+        clear(sid);
       }
-      this.parties.delete(internal.partyId);
+      this.parties.delete(partyId);
+    } else if (members) {
+      this.sendPartyUpdate(partyId, members);
     }
     internal.partyId = "";
     if (player) player.partyId = "";
+    clear(sessionId);
   }
 
   private respawnPlayer(player: PlayerState, internal: InternalPlayer) {
@@ -1301,11 +1441,13 @@ export class GameRoom extends Room<WorldState> {
     const player = this.state.players.get(sessionId);
     const internal = this.internals.get(sessionId);
     if (!player || !internal || player.dead) return;
-    let dmg = amount;
-    if (Date.now() < internal.guardUntil) dmg *= 0.45;
+    const source = this.state.mobs.get(sourceId);
+    let dmg = amount * (source ? levelThreatMul(source.level - player.level) : 1);
+    if (Date.now() < internal.guardUntil) dmg *= 1 - (internal.guardBlock ?? 0.55);
     dmg = Math.max(1, Math.round(dmg * (100 / (100 + internal.defBonus * 5))));
     player.hp = Math.max(0, player.hp - dmg);
     player.anim = 3;
+    player.mount = ""; // a hit knocks the rider off
     this.broadcast("combat", {
       events: [{ sourceId, targetId: sessionId, damage: dmg, crit: false, skillId: "melee" }],
       casterId: sourceId,
@@ -1335,6 +1477,7 @@ export class GameRoom extends Room<WorldState> {
         inventory: JSON.stringify(internal.inventory),
         equipment: JSON.stringify(internal.equipment),
         quests: JSON.stringify(internal.quests),
+        progress: JSON.stringify(internal.progress),
       },
     });
   }

@@ -1,0 +1,168 @@
+import type { ClassId } from "../constants.js";
+import { CLASSES, type SkillDef } from "../classes/defs.js";
+import { ITEMS, type EquipSlot, type ItemDef } from "../items/defs.js";
+
+/** Long-term character growth beyond level and gear. Stored as one JSON blob per character. */
+export interface CharacterProgress {
+  /** Extra ranks bought per skill id (0 = base rank 1). */
+  skillRanks: Record<string, number>;
+  /** Enchant level per equipment slot. It belongs to the slot, so it carries over when gear is swapped. */
+  enchants: Partial<Record<EquipSlot, number>>;
+  /** Mount ids the character has learned. */
+  mounts: string[];
+}
+
+export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
+  return {
+    skillRanks: { ...(raw?.skillRanks ?? {}) },
+    enchants: { ...(raw?.enchants ?? {}) },
+    mounts: [...(raw?.mounts ?? [])],
+  };
+}
+
+/* ------------------------------------------------------------ skill ranks */
+
+export const MAX_SKILL_RANK = 5;
+
+/** One point per level after the first. */
+export const skillPointsEarned = (level: number) => Math.max(0, level - 1);
+
+export const skillPointsSpent = (ranks: Record<string, number>) => Object.values(ranks).reduce((n, r) => n + (r || 0), 0);
+
+export const skillPointsFree = (level: number, ranks: Record<string, number>) => skillPointsEarned(level) - skillPointsSpent(ranks);
+
+/** Display rank, 1..MAX_SKILL_RANK. */
+export const skillRank = (ranks: Record<string, number>, skillId: string) => 1 + (ranks[skillId] || 0);
+
+/** The skill as it plays at this many extra ranks: harder hits, stronger heals and guards, shorter cooldowns. */
+export function rankedSkill(skill: SkillDef, extra: number): SkillDef {
+  if (!extra) return skill;
+  return {
+    ...skill,
+    damageMul: +(skill.damageMul * (1 + 0.12 * extra)).toFixed(3),
+    healMul: skill.healMul ? +(skill.healMul * (1 + 0.15 * extra)).toFixed(3) : skill.healMul,
+    blockReduction: skill.blockReduction ? Math.min(0.85, +(skill.blockReduction + 0.05 * extra).toFixed(3)) : skill.blockReduction,
+    cooldownMs: skill.isFiller ? skill.cooldownMs : Math.round(skill.cooldownMs * (1 - 0.04 * extra)),
+  };
+}
+
+/** What the next rank changes, as short lines for the UI. */
+export function rankUpPreview(skill: SkillDef, extra: number): string[] {
+  const now = rankedSkill(skill, extra);
+  const next = rankedSkill(skill, extra + 1);
+  const out: string[] = [];
+  if (next.damageMul !== now.damageMul) out.push(`Damage ${Math.round(now.damageMul * 100)}% → ${Math.round(next.damageMul * 100)}%`);
+  if (next.healMul && next.healMul !== now.healMul) out.push(`Heal ${Math.round(now.healMul! * 100)}% → ${Math.round(next.healMul * 100)}% of max HP`);
+  if (next.blockReduction && next.blockReduction !== now.blockReduction)
+    out.push(`Damage blocked ${Math.round(now.blockReduction! * 100)}% → ${Math.round(next.blockReduction * 100)}%`);
+  const cd = (ms: number) => (ms / 1000).toFixed(ms < 2000 ? 2 : 1);
+  if (cd(next.cooldownMs) !== cd(now.cooldownMs)) out.push(`Cooldown ${cd(now.cooldownMs)}s → ${cd(next.cooldownMs)}s`);
+  return out;
+}
+
+/** Why a skill can't be ranked up right now, or null if it can. */
+export function skillUpgradeBlocker(classId: ClassId, skillId: string, level: number, ranks: Record<string, number>): string | null {
+  const skill = CLASSES[classId]?.skills.find((s) => s.id === skillId);
+  if (!skill) return "Unknown skill";
+  if (level < skill.unlockLevel) return `Unlocks at level ${skill.unlockLevel}`;
+  if (skillRank(ranks, skillId) >= MAX_SKILL_RANK) return "Max rank";
+  if (skillPointsFree(level, ranks) < 1) return "No skill points";
+  return null;
+}
+
+/* ---------------------------------------------------------------- enchant */
+
+export const MAX_ENCHANT = 5;
+export const ENCHANT_MATERIAL = "shard_core";
+
+/** Cost of taking a slot from `level` to `level + 1`. */
+export function enchantCost(level: number): { shards: number; cores: number } {
+  return { shards: 30 + 40 * level, cores: level + 1 };
+}
+
+/** Extra stats an item gains from its slot's enchant level: 10% per level, at least +1 per level on each stat it has. */
+export function enchantBonus(def: ItemDef | undefined, level: number): { atk: number; def: number; hp: number } {
+  const up = (v?: number) => (v && level > 0 ? Math.max(level, Math.round(v * 0.1 * level)) : 0);
+  return { atk: up(def?.atk), def: up(def?.def), hp: up(def?.hp) };
+}
+
+/** Stat totals from equipped gear, including slot enchants. */
+export function gearTotalsEnchanted(
+  equipment: Partial<Record<EquipSlot, string>>,
+  enchants: Partial<Record<EquipSlot, number>> = {}
+): { atk: number; def: number; hp: number } {
+  const t = { atk: 0, def: 0, hp: 0 };
+  for (const [slot, id] of Object.entries(equipment) as [EquipSlot, string | undefined][]) {
+    const d = id ? ITEMS[id] : undefined;
+    if (!d) continue;
+    const b = enchantBonus(d, enchants[slot] || 0);
+    t.atk += (d.atk || 0) + b.atk;
+    t.def += (d.def || 0) + b.def;
+    t.hp += (d.hp || 0) + b.hp;
+  }
+  return t;
+}
+
+/** Why a slot can't be enchanted right now, or null if it can. */
+export function enchantBlocker(
+  slot: EquipSlot,
+  equipment: Partial<Record<EquipSlot, string>>,
+  enchants: Partial<Record<EquipSlot, number>>,
+  shards: number,
+  inventory: { itemId: string; qty: number }[]
+): string | null {
+  if (!equipment[slot]) return "Nothing equipped";
+  const level = enchants[slot] || 0;
+  if (level >= MAX_ENCHANT) return "Max enchant";
+  const cost = enchantCost(level);
+  if (shards < cost.shards) return "Not enough shards";
+  const cores = inventory.reduce((n, s) => (s.itemId === ENCHANT_MATERIAL ? n + s.qty : n), 0);
+  if (cores < cost.cores) return "Not enough Shard Cores";
+  return null;
+}
+
+/* ----------------------------------------------------------------- mounts */
+
+export interface MountDef {
+  id: string;
+  name: string;
+  /** Multiplier on run speed while riding. */
+  speedMul: number;
+  /** Body and accent colours for the simple mount model. */
+  color: number;
+  accent: number;
+  /** Item that teaches it. */
+  itemId: string;
+  description: string;
+}
+
+export const MOUNTS: Record<string, MountDef> = {
+  prism_fox: {
+    id: "prism_fox",
+    name: "Prism Fox",
+    speedMul: 1.6,
+    color: 0xff9a4d,
+    accent: 0xfff3e0,
+    itemId: "fox_whistle",
+    description: "A quick-footed fox that answers a silver whistle.",
+  },
+};
+
+/** Minimum level to ride. */
+export const MOUNT_LEVEL = 3;
+
+/* ----------------------------------------------------------- party finder */
+
+export interface LfgListing {
+  characterId: string;
+  name: string;
+  classId: ClassId;
+  level: number;
+  mapId: string;
+  activity: string;
+  note: string;
+  at: number;
+}
+
+export const LFG_ACTIVITIES = ["Anything", "Hollow Prism", "Cinder Vault", "Sunveil Meadows", "Emberfall Ridge", "Frostmere Reach"] as const;
+export const LFG_TTL_MS = 15 * 60 * 1000;

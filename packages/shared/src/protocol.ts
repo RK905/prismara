@@ -54,7 +54,14 @@ export type ClientMessage =
   | { type: "quest_accept"; questId: string }
   | { type: "quest_turn_in"; questId: string }
   | { type: "shop_buy"; npcId: string; itemId: string; qty: number }
-  | { type: "shop_sell"; npcId: string; slot: number; qty: number };
+  | { type: "shop_sell"; npcId: string; slot: number; qty: number }
+  | { type: "skill_upgrade"; skillId: string }
+  | { type: "enchant"; equipSlot: keyof Equipment }
+  | { type: "mount"; mountId: string | null }
+  | { type: "lfg_post"; activity: string; note: string }
+  | { type: "lfg_remove" }
+  | { type: "lfg_list" }
+  | { type: "party_decline" };
 
 export interface ChatEvent {
   channel: string;

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { QuestState, Appearance, ClassId, Equipment, InventorySlot, MapId } from "@prismara/shared";
+import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, InventorySlot, LfgListing, MapId } from "@prismara/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -32,6 +32,14 @@ interface AppState {
   setShop: (npcId: string | null) => void;
   quests: QuestState;
   setQuests: (q: QuestState) => void;
+  /** Skill ranks, slot enchants and learned mounts. */
+  progress: CharacterProgress;
+  setProgress: (p: CharacterProgress) => void;
+  lfg: LfgListing[];
+  setLfg: (l: LfgListing[]) => void;
+  /** Name of the player whose party invite is waiting for an answer. */
+  partyInvite: string | null;
+  setPartyInvite: (from: string | null) => void;
   party: string[];
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
@@ -72,6 +80,12 @@ export const useStore = create<AppState>((set) => ({
   setShop: (shop) => set({ shop }),
   quests: {},
   setQuests: (quests) => set({ quests }),
+  progress: { skillRanks: {}, enchants: {}, mounts: [] },
+  setProgress: (progress) => set({ progress }),
+  lfg: [],
+  setLfg: (lfg) => set({ lfg }),
+  partyInvite: null,
+  setPartyInvite: (partyInvite) => set({ partyInvite }),
   party: [],
   dead: false,
   banner: null,
