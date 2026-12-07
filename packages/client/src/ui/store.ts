@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { normalizeProgress } from "@prismara/shared";
-import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId } from "@prismara/shared";
+import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, RaidRecap, RaidStatus } from "@prismara/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -27,7 +27,15 @@ interface AppState {
   shards: number;
   chat: ChatMessage[];
   mapId: MapId;
-  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string; station?: { npcId: string; kind: string } } | null;
+  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string; cores?: string; station?: { npcId: string; kind: string } } | null;
+  /** The raid room's state, or null outside the raid. */
+  raid: RaidStatus | null;
+  setRaid: (r: RaidStatus | null) => void;
+  raidRecap: RaidRecap | null;
+  setRaidRecap: (r: RaidRecap | null) => void;
+  /** NPC id of the core keeper whose window is open. */
+  coresNpc: string | null;
+  setCoresNpc: (npcId: string | null) => void;
   /** NPC id of the shop being browsed. */
   shop: string | null;
   setShop: (npcId: string | null) => void;
@@ -97,6 +105,12 @@ export const useStore = create<AppState>((set) => ({
   chat: [],
   mapId: "solhaven",
   dialogue: null,
+  raid: null,
+  setRaid: (raid) => set({ raid }),
+  raidRecap: null,
+  setRaidRecap: (raidRecap) => set({ raidRecap }),
+  coresNpc: null,
+  setCoresNpc: (coresNpc) => set({ coresNpc }),
   shop: null,
   setShop: (shop) => set({ shop }),
   quests: {},

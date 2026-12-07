@@ -26,6 +26,11 @@ export function mobStats(type: string, level: number): { hp: number; atk: number
       return { hp: 260 + L * 26, atk: 16 + L * 1.7, def: 12, xp: 60 + L * 12, shards: 16 + L };
     case "frost_colossus":
       return { hp: 2600 + L * 100, atk: 28 + L * 1.8, def: 16, xp: 700 + L * 25, shards: 220 };
+    // raid mobs are tuned against ten geared players, far above field mobs of the same level
+    case "glass_acolyte":
+      return { hp: 4500 + L * 200, atk: 60 + L * 4, def: 14, xp: 160 + L * 12, shards: 40 + L };
+    case "prism_sentinel":
+      return { hp: 13000 + L * 400, atk: 90 + L * 5, def: 17, xp: 420 + L * 20, shards: 140 };
     default:
       return { hp: 50, atk: 5, def: 1, xp: 10, shards: 2 };
   }
@@ -47,4 +52,7 @@ export const MOB_NAMES: Record<string, string> = {
   snow_stalker: "Snow Stalker",
   frost_colossus: "Frost Colossus",
   forge_tyrant: "Forge Tyrant",
+  glass_acolyte: "Glass Acolyte",
+  prism_sentinel: "Prism Sentinel",
+  glass_seraph: "The Glass Seraph",
 };

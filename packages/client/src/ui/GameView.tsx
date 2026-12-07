@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CoresWindow, RaidBanner, RaidRecapCard } from "./Raid";
 import {
   CLASSES,
   ENCHANT_MATERIAL,
@@ -109,6 +110,7 @@ const MAP_SUBTITLES: Record<string, string> = {
   emberfall: "Field · Recommended Lv 8–14",
   frostmere: "Field · Recommended Lv 14–20",
   cinder_vault: "Dungeon · Recommended Lv 12+ · Party of up to 4",
+  glass_cathedral: "Raid · Exactly 10 players · Once a week",
 };
 
 const CHANNELS = [
@@ -202,6 +204,7 @@ export function GameView() {
   const dialogue = useStore((s) => s.dialogue);
   const party = useStore((s) => s.party);
   const dead = useStore((s) => s.dead);
+  const raid = useStore((s) => s.raid);
   const banner = useStore((s) => s.banner);
   const toast = useStore((s) => s.toast);
   const loot = useStore((s) => s.loot);
@@ -373,6 +376,7 @@ export function GameView() {
         useStore.getState().setAssistantWin(null);
         useStore.getState().setDialogue(null);
         useStore.getState().setShop(null);
+        useStore.getState().setCoresNpc(null);
       }
       if (e.code === "Enter") {
         e.preventDefault();
@@ -601,6 +605,7 @@ export function GameView() {
             </div>
           </div>
         )}
+        <RaidBanner />
         {performances.length > 0 && (
           <div className="now-playing">
             {performances.map((p) => (
@@ -1827,6 +1832,8 @@ export function GameView() {
             );
           })()}
 
+        <CoresWindow send={(m) => worldRef.current?.send(m)} />
+
         {/* ── forge ────────────────────────────────────── */}
         {station && !shop && (
           <div className="bag-window party-window forge-window">
@@ -2078,7 +2085,7 @@ export function GameView() {
                   </button>
                 </>
               ) : (
-                <button className={`btn ${dialogue.shop || dialogue.station ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
+                <button className={`btn ${dialogue.shop || dialogue.station || dialogue.cores ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
                   Farewell
                 </button>
               )}
@@ -2093,6 +2100,17 @@ export function GameView() {
                   }}
                 >
                   Use the forge
+                </button>
+              )}
+              {dialogue.cores && page === dialogue.lines.length - 1 && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    useStore.getState().setCoresNpc(dialogue.cores!);
+                    useStore.getState().setDialogue(null);
+                  }}
+                >
+                  Core shards
                 </button>
               )}
               {dialogue.shop && page === dialogue.lines.length - 1 && (
@@ -2145,12 +2163,17 @@ export function GameView() {
           </div>
         )}
 
+        <RaidRecapCard />
         {dead && (
           <div className="death-overlay">
             <div className="death-card">
               <h2>You were knocked out</h2>
-              <p>Your Prism Core will carry you back to the shrine.</p>
-              <button
+              <p>
+                {raid?.phase === "boss" || raid?.phase === "wipe"
+                  ? "You stay down until the Seraph falls or the raid does."
+                  : "Your Prism Core will carry you back to the shrine."}
+              </p>
+              {!(raid?.phase === "boss" || raid?.phase === "wipe") && <button
                 className="btn"
                 onClick={() => {
                   worldRef.current?.send({ type: "respawn" });
@@ -2158,7 +2181,7 @@ export function GameView() {
                 }}
               >
                 Revive <kbd>R</kbd>
-              </button>
+              </button>}
             </div>
           </div>
         )}

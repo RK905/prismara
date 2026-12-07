@@ -38,6 +38,7 @@ model Character {
   updatedAt    DateTime @updatedAt
   guildMember  GuildMember?
   designs      Design[]
+  raidLockouts RaidLockout[]
 
   @@index([userId])
 }
@@ -86,4 +87,15 @@ model Design {
   updatedAt   DateTime  @updatedAt
 
   @@index([characterId])
+}
+
+/// One row per character per raid per ISO week: the row existing is the lockout.
+model RaidLockout {
+  characterId String
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  raidId      String
+  week        String
+  clearedAt   DateTime  @default(now())
+
+  @@id([characterId, raidId, week])
 }

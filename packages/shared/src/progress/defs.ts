@@ -2,6 +2,7 @@ import type { ClassId } from "../constants.js";
 import { CLASSES, type SkillDef } from "../classes/defs.js";
 import { ITEMS, type EquipSlot, type ItemDef } from "../items/defs.js";
 import type { AssistantState } from "../professions/assistant.js";
+import { normalizeCores, type CoreState } from "../raid/defs.js";
 
 /** Long-term character growth beyond level and gear. Stored as one JSON blob per character. */
 export interface CharacterProgress {
@@ -29,6 +30,10 @@ export interface CharacterProgress {
   design: string | null;
   /** Charges banked from failed enchant attempts. */
   enchantCharges: number;
+  /** Core shards owned and the four equipped. */
+  cores: CoreState;
+  /** Raid currency. Only core shards cost it. */
+  sigils: number;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -52,6 +57,8 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
       : null,
     design: typeof raw?.design === "string" ? raw.design : null,
     enchantCharges: Math.max(0, Math.min(30, Math.floor(raw?.enchantCharges ?? 0))),
+    cores: normalizeCores(raw?.cores),
+    sigils: Math.max(0, Math.floor(raw?.sigils ?? 0)),
   };
 }
 
@@ -228,6 +235,7 @@ export interface GearGate {
 
 export const GEAR_GATES: Partial<Record<string, GearGate>> = {
   cinder_vault: { score: 260, hard: false },
+  glass_cathedral: { score: 450, hard: true },
 };
 
 /** How a character's score stands against a map's door: null when the map has none or the score is enough. */

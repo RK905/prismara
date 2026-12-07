@@ -9,6 +9,8 @@ import {
   GRAVITY,
   ITEMS,
   gearGateStatus,
+  type RaidRecap,
+  type RaidStatus,
   gearScore,
   QUESTS,
   npcQuest,
@@ -86,6 +88,7 @@ const SKY: Record<Biome, Look> = {
   cavern: { top: "#1a1240", horizon: "#6a4fa8", bottom: "#2a1f4a", fog: [22, 70], hemi: [0xb7a4ff, 0x2a1f4a, 1.2], sun: [0xd8c8ff, 1.4], motes: 0xb89cff, bloom: 0.55, clouds: false },
   ember: { top: "#5a2a3a", horizon: "#ffb27a", bottom: "#ffd9b0", fog: [34, 88], hemi: [0xffd9c0, 0x5a3a34, 1.45], sun: [0xffc48a, 2.2], motes: 0xff9a4a, bloom: 0.5, clouds: false },
   frost: { top: "#6fa8e8", horizon: "#e6f4ff", bottom: "#f6fbff", fog: [30, 82], hemi: [0xe6f3ff, 0x9fb4c8, 1.7], sun: [0xf2f8ff, 2.0], motes: 0xffffff, bloom: 0.38, clouds: true },
+  glass: { top: "#0c1638", horizon: "#86b8ff", bottom: "#182448", fog: [26, 78], hemi: [0xdcecff, 0x2a3558, 1.5], sun: [0xf0f6ff, 1.7], motes: 0xeaf4ff, bloom: 0.6, clouds: false },
   forge: { top: "#1c0c10", horizon: "#a8442a", bottom: "#2c1414", fog: [20, 66], hemi: [0xffb08a, 0x3a1a16, 1.15], sun: [0xffc8a0, 1.4], motes: 0xff8a3a, bloom: 0.62, clouds: false },
 };
 
@@ -407,6 +410,7 @@ export class World {
         lines: msg.lines,
         quest: msg.quest,
         shop: msg.shop,
+        cores: msg.cores,
         station: msg.station ? { npcId: msg.id, kind: msg.station } : undefined,
       })
     );
@@ -473,8 +477,12 @@ export class World {
       }
     );
 
-    room.onMessage("telegraph", (msg: { kind: number; x: number; y: number; z: number; until: number }) => {
-      this.spawnTelegraph(msg.kind, msg.x, msg.y, msg.z, msg.until);
+    room.onMessage("telegraph", (msg) => this.spawnTelegraph(msg));
+    useStore.getState().setRaid(null);
+    room.onMessage("raid", (msg: RaidStatus) => useStore.getState().setRaid(msg));
+    room.onMessage("raid_clear", (msg: RaidRecap) => {
+      useStore.getState().setDead(false);
+      useStore.getState().setRaidRecap(msg);
     });
 
     room.onMessage("voxel", (msg: { x: number; y: number; z: number; id: number }) => {
@@ -672,7 +680,7 @@ export class World {
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -1581,30 +1589,69 @@ export class World {
     animate();
   }
 
-  private spawnTelegraph(kind: number, x: number, y: number, z: number, until: number) {
-    const geo =
-      kind === 2 ? new THREE.RingGeometry(3, 7, 48) : kind === 3 ? new THREE.PlaneGeometry(2, 14) : new THREE.CircleGeometry(4, 40);
-    const mat = new THREE.MeshBasicMaterial({ color: 0xff3d5e, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false });
-    const edge = new THREE.Mesh(
-      kind === 2 ? new THREE.RingGeometry(6.8, 7, 48) : kind === 3 ? new THREE.PlaneGeometry(2.15, 14.15) : new THREE.RingGeometry(3.85, 4, 40),
-      new THREE.MeshBasicMaterial({ color: 0xffd0d8, transparent: true, opacity: kind === 3 ? 0.25 : 0.9, side: THREE.DoubleSide, depthWrite: false })
-    );
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, y + 0.06, z);
-    edge.rotation.x = -Math.PI / 2;
-    edge.position.set(x, y + 0.07, z);
-    this.fxGroup.add(mesh, edge);
+  /**
+   * Ground warning for a boss attack. Kinds 1–3 are the dungeon bosses' fixed shapes; 4–6 are the
+   * Glass Seraph's: a lance along `ang`, a circle of radius `r`, and Requiem, where everything
+   * burns except the circle at (x, z).
+   */
+  private spawnTelegraph(msg: { kind: number; x: number; y: number; z: number; until: number; r?: number; ang?: number; len?: number }) {
+    const { kind, x, y, z, until } = msg;
+    const r = msg.r ?? 4;
+    const group = new THREE.Group();
+    group.position.set(x, y + 0.06, z);
+    const DANGER = 0xff3d5e;
+    const flat = (geo: THREE.BufferGeometry, color: number, opacity: number, lift = 0) => {
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = lift;
+      group.add(mesh);
+      return mesh;
+    };
+    const fills: THREE.MeshBasicMaterial[] = [];
+    const fill = (geo: THREE.BufferGeometry) => {
+      const m = flat(geo, DANGER, 0);
+      fills.push(m.material as THREE.MeshBasicMaterial);
+      return m;
+    };
+    if (kind === 2) {
+      fill(new THREE.RingGeometry(3, 7, 48));
+      flat(new THREE.RingGeometry(6.8, 7, 48), 0xffd0d8, 0.9, 0.01);
+    } else if (kind === 3) {
+      fill(new THREE.PlaneGeometry(2, 14));
+      flat(new THREE.PlaneGeometry(2.15, 14.15), 0xffd0d8, 0.25, 0.01);
+    } else if (kind === 4) {
+      const len = msg.len ?? 20;
+      group.rotation.y = msg.ang ?? 0;
+      fill(new THREE.PlaneGeometry(r * 2, len)).position.z = len / 2;
+      for (const side of [-1, 1]) {
+        const rail = flat(new THREE.PlaneGeometry(0.14, len), 0xffe2e8, 0.9, 0.01);
+        rail.position.set(side * r, 0.01, len / 2);
+      }
+    } else if (kind === 6) {
+      fill(new THREE.RingGeometry(r, 60, 64));
+      flat(new THREE.CircleGeometry(r, 48), 0x6dffb0, 0.22, 0.01);
+      flat(new THREE.RingGeometry(r - 0.22, r, 48), 0xd8ffe9, 0.95, 0.02);
+    } else {
+      fill(new THREE.CircleGeometry(r, 40));
+      flat(new THREE.RingGeometry(r - 0.15, r, 40), 0xffd0d8, 0.9, 0.01);
+    }
+    this.fxGroup.add(group);
     const total = Math.max(200, until - Date.now());
     const start = performance.now();
     const pulse = () => {
       const t = (performance.now() - start) / total;
-      mat.opacity = 0.18 + t * 0.35 + Math.sin(t * 30) * 0.05;
+      const o = 0.18 + t * 0.35 + Math.sin(t * 30) * 0.05;
+      for (const m of fills) m.opacity = o;
       if (t < 1) requestAnimationFrame(pulse);
       else {
-        this.fxGroup.remove(mesh, edge);
-        geo.dispose();
-        mat.dispose();
+        this.fxGroup.remove(group);
+        group.traverse((c) => {
+          const mesh = c as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.geometry.dispose();
+          (mesh.material as THREE.Material).dispose();
+        });
       }
     };
     pulse();

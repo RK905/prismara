@@ -10,6 +10,7 @@ export * from "./professions/defs.js";
 export * from "./professions/music.js";
 export * from "./professions/assistant.js";
 export * from "./designs/defs.js";
+export * from "./raid/defs.js";
 export * from "./maps/mobs.js";
 export * from "./voxels/blocks.js";
 export * from "./voxels/mesher.js";

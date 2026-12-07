@@ -110,8 +110,14 @@ import {
   questReady,
   turnInNpc,
   type QuestState,
+  CLASSES,
+  CORES,
+  coreBuyBlocker,
+  coreTotals,
+  isRaidMap,
 } from "@prismara/shared";
 import { prisma } from "../db.js";
+import { RAID_TEST_SIZE, RaidDirector, raidLockedOut } from "./raid.js";
 import { verifyToken } from "../auth/routes.js";
 import { NodeState,
   DropState,
@@ -223,6 +229,8 @@ export class GameRoom extends Room<WorldState> {
   /** Guild hall only: the guild level the plot was laid out for, and the template edits are diffed against. */
   private guildPlotLevel = 1;
   private housingTemplate: MapDef | null = null;
+  /** Set on the raid map only. */
+  private raid: RaidDirector | null = null;
   private simulationInterval?: ReturnType<typeof setInterval>;
   private saveInterval?: ReturnType<typeof setInterval>;
 
@@ -297,6 +305,37 @@ export class GameRoom extends Room<WorldState> {
       this.spawnMob(spawn);
     }
 
+    if (isRaidMap(this.mapId)) {
+      this.raid = new RaidDirector({
+        state: this.state,
+        clients: this.clients,
+        broadcast: (type, msg) => this.broadcast(type, msg),
+        mobAtk: (id) => this.mobInternals.get(id)?.atk ?? 0,
+        resetMob: (id) => this.resetMob(id),
+        damagePlayer: (sid, amount, sourceId) => this.damagePlayer(sid, amount, sourceId),
+        respawnPlayer: (sid) => {
+          const p = this.state.players.get(sid);
+          const i = this.internals.get(sid);
+          if (p && i) this.respawnPlayer(p, i);
+        },
+        setVoxel: (x, y, z, id) => {
+          this.map.voxels[y * this.map.size.x * this.map.size.z + z * this.map.size.x + x] = id;
+          this.broadcast("voxel", { x, y, z, id });
+        },
+        characterId: (sid) => this.internals.get(sid)?.characterId,
+        paySigils: (sid, amount) => {
+          const i = this.internals.get(sid);
+          if (!i) return;
+          i.progress.sigils += amount;
+          this.clients.find((c) => c.sessionId === sid)?.send("progress", i.progress);
+          void this.persistPlayer(sid);
+        },
+        lock: () => void this.lock(),
+      });
+      // exactly this many: the room is full when the raid can start
+      this.maxClients = this.raid.need;
+    }
+
     this.onMessage("*", (client, type, message) => {
       this.handleMessage(client, { type, ...(message as object) } as ClientMessage);
     });
@@ -322,7 +361,10 @@ export class GameRoom extends Room<WorldState> {
     if (!character) throw new Error("Character not found");
     // a hard gear door holds here too, so joining the room directly can't skip the portal's check
     const score = gearScore(parseJson<Equipment>(character.equipment, {}), normalizeProgress(parseJson(character.progress, {})).enchants);
-    if (gearGateStatus(this.mapId, score)?.hard) throw new Error("Gear score too low");
+    const raidTest = RAID_TEST_SIZE > 0 && isRaidMap(this.mapId);
+    if (gearGateStatus(this.mapId, score)?.hard && !raidTest) throw new Error("Gear score too low");
+    // the weekly lockout holds at the door of the room, not only at the portal
+    if (isRaidMap(this.mapId) && (await raidLockedOut(character.id))) throw new Error("Already cleared this week");
     if (this.mapId === "guild_house") {
       const membership = await prisma.guildMember.findUnique({ where: { characterId: character.id } });
       if (!membership || membership.guildId !== this.housingOwnerId) throw new Error("Guild members only");
@@ -409,6 +451,7 @@ export class GameRoom extends Room<WorldState> {
       for (const [sid, perf] of this.performances) {
         if (sid !== client.sessionId) client.send("perform", { ...perf.msg, sessionId: sid, elapsed: Date.now() - perf.startedAt });
       }
+      if (this.raid) client.send("raid", this.raid.status());
       client.send("map_meta", {
         mapId: this.mapId,
         size: this.map.size,
@@ -482,6 +525,21 @@ export class GameRoom extends Room<WorldState> {
       targetId: null,
       aiTimer: 0,
     });
+  }
+
+  private resetMob(mobId: string) {
+    const mob = this.state.mobs.get(mobId);
+    const mi = this.mobInternals.get(mobId);
+    if (!mob || !mi) return;
+    mob.alive = true;
+    mob.hp = mob.maxHp;
+    mob.x = mi.home.x;
+    mob.y = mi.home.y;
+    mob.z = mi.home.z;
+    mob.telegraph = 0;
+    mi.targetId = null;
+    mi.telegraphSkill = 0;
+    mi.attackCd = 0;
   }
 
   private handleMessage(client: Client, msg: ClientMessage) {
@@ -574,6 +632,12 @@ export class GameRoom extends Room<WorldState> {
       case "dismantle":
         this.handleDismantle(client, player, internal, msg.slot, msg.itemId);
         break;
+      case "core_buy":
+        this.handleCoreBuy(client, player, internal, msg.npcId, msg.coreId);
+        break;
+      case "core_equip":
+        this.handleCoreEquip(client, internal, msg.slot, msg.coreId);
+        break;
       case "mount":
         this.handleMount(client, player, internal, msg.mountId);
         break;
@@ -618,7 +682,9 @@ export class GameRoom extends Room<WorldState> {
         internal.pendingInvite = undefined;
         break;
       case "respawn":
-        if (player.dead) this.respawnPlayer(player, internal);
+        if (!player.dead) break;
+        if (this.raid && !this.raid.canRespawn()) client.send("notice", { text: "You stay down until the Seraph falls or the raid does." });
+        else this.respawnPlayer(player, internal);
         break;
     }
   }
@@ -727,6 +793,10 @@ export class GameRoom extends Room<WorldState> {
       z: msg.aimZ ?? player.z + Math.cos(player.yaw) * 1.2,
     };
 
+    const cores = coreTotals(internal.progress.cores);
+    const skillIndex = CLASSES[player.classId as ClassId].skills.findIndex((s) => s.id === baseSkill.id);
+    const coreMul = 1 + (cores.skillPct[skillIndex] ?? 0) + cores.allPct;
+
     // Hit mobs in range/radius
     const events: { sourceId: string; targetId: string; damage: number; crit: boolean; skillId: string }[] = [];
     this.state.mobs.forEach((mob, mobId) => {
@@ -741,8 +811,12 @@ export class GameRoom extends Room<WorldState> {
 
       const mi = this.mobInternals.get(mobId);
       if (!mi) return;
-      const { damage, crit } = computeDamage(stats, mi.def, skill, Math.random, mob.level - player.level);
-      if (damage <= 0) return;
+      const rolled = computeDamage(stats, mi.def, skill, Math.random, mob.level - player.level);
+      if (rolled.damage <= 0) return;
+      const crit = rolled.crit;
+      const damage = Math.max(1, Math.round(rolled.damage * coreMul * (crit ? 1 + cores.critPct : 1)));
+      if (crit && cores.epOnCrit) player.ep = Math.min(MAX_EP, player.ep + cores.epOnCrit);
+      this.raid?.noteDamage(sessionId, Math.min(damage, mob.hp));
       mob.hp = Math.max(0, mob.hp - damage);
       events.push({ sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id });
       mi.targetId = sessionId;
@@ -832,6 +906,9 @@ export class GameRoom extends Room<WorldState> {
     this.grantXp(killerSessionId, killer, internal, mi.xp);
     const killerClient = this.clients.find((c) => c.sessionId === killerSessionId);
     if (killerClient) this.questEvent(killerClient, "kill", mi.type);
+    const cores = coreTotals(internal.progress.cores);
+    if (cores.healOnKill && !killer.dead) killer.hp = Math.min(killer.maxHp, killer.hp + killer.maxHp * cores.healOnKill);
+    if (cores.spOnKill) killer.sp = Math.min(MAX_SP, killer.sp + cores.spOnKill);
 
     // Drops
     for (const drop of rollDrops(mi.type)) {
@@ -1457,6 +1534,7 @@ export class GameRoom extends Room<WorldState> {
       lines,
       quest: q && nq.status !== "waiting" ? { id: q.id, action: nq.status === "turnin" ? "turn_in" : "accept" } : undefined,
       shop: SHOPS[npc.id] ? npc.id : undefined,
+      cores: npc.role === "cores" ? npc.id : undefined,
       station: Object.values(RECIPES).some((r) => r.station === npc.role) ? npc.role : undefined,
     });
   }
@@ -1909,7 +1987,7 @@ export class GameRoom extends Room<WorldState> {
     const internal = this.internals.get(client.sessionId);
     if (internal) {
       const score = gearScore(internal.equipment, internal.progress.enchants);
-      const gate = gearGateStatus(portal.to, score);
+      const gate = RAID_TEST_SIZE > 0 && isRaidMap(portal.to) ? null : gearGateStatus(portal.to, score);
       if (gate?.hard) {
         client.send("notice", { text: `${MAP_LABELS[portal.to]} needs gear score ${gate.score}. Yours is ${score}.` });
         return;
@@ -1921,11 +1999,59 @@ export class GameRoom extends Room<WorldState> {
         return;
       }
     }
-    client.send("transfer", {
-      mapId: portal.to,
-      spawn: portal.spawnOnArrival,
-      housingOwnerId: portal.to === "housing" ? this.internals.get(client.sessionId)?.characterId : undefined,
-    });
+    const go = () =>
+      client.send("transfer", {
+        mapId: portal.to,
+        spawn: portal.spawnOnArrival,
+        housingOwnerId: portal.to === "housing" ? this.internals.get(client.sessionId)?.characterId : undefined,
+      });
+    if (internal && isRaidMap(portal.to)) {
+      void raidLockedOut(internal.characterId).then((locked) => {
+        if (locked) client.send("notice", { text: "You have already cleared the Glass Cathedral this week. It opens again on Monday." });
+        else go();
+      });
+      return;
+    }
+    go();
+  }
+
+  /* ------------------------------------------------------------ core shards */
+
+  private handleCoreBuy(client: Client, player: PlayerState, internal: InternalPlayer, npcId: string, coreId: string) {
+    const npc = this.map.npcs.find((n) => n.id === npcId);
+    if (!npc || npc.role !== "cores" || !this.nearNpc(player, npcId)) return;
+    const blocker = coreBuyBlocker(internal.progress.cores, internal.progress.sigils, String(coreId));
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    internal.progress.sigils -= CORES[coreId].cost;
+    internal.progress.cores.owned.push(coreId);
+    // a new core goes straight into a free slot if there is one
+    const free = internal.progress.cores.slots.indexOf(null);
+    if (free >= 0) internal.progress.cores.slots[free] = coreId;
+    client.send("progress", internal.progress);
+    client.send("notice", { text: `${CORES[coreId].name} is yours` });
+    void this.persistPlayer(client.sessionId);
+  }
+
+  /** Cores can be moved anywhere, but not in the middle of a raid fight. */
+  private handleCoreEquip(client: Client, internal: InternalPlayer, rawSlot: number, coreId: string | null) {
+    const slot = Math.floor(Number(rawSlot));
+    const cores = internal.progress.cores;
+    if (!(slot >= 0 && slot < cores.slots.length)) return;
+    if (this.raid && !this.raid.canRespawn()) {
+      client.send("notice", { text: "Not while the Seraph is up" });
+      return;
+    }
+    if (coreId != null) {
+      if (!cores.owned.includes(coreId)) return;
+      const at = cores.slots.indexOf(coreId);
+      if (at >= 0) cores.slots[at] = cores.slots[slot]; // already worn: swap the two slots
+    }
+    cores.slots[slot] = coreId ?? null;
+    client.send("progress", internal.progress);
+    void this.persistPlayer(client.sessionId);
   }
 
   private handlePartyInvite(sessionId: string, player: PlayerState, targetName: string) {
@@ -2034,15 +2160,16 @@ export class GameRoom extends Room<WorldState> {
     this.state.players.forEach((player, sid) => {
       const internal = this.internals.get(sid);
       if (!internal || player.dead) return;
-      player.sp = Math.min(MAX_SP, player.sp + SP_REGEN_PER_SEC * dt);
+      const cores = coreTotals(internal.progress.cores);
+      player.sp = Math.min(MAX_SP, player.sp + SP_REGEN_PER_SEC * cores.spRegenMul * dt);
       if (now - internal.lastEpUse >= EP_REGEN_DELAY_MS) {
         player.ep = Math.min(MAX_EP, player.ep + EP_REGEN_PER_SEC * dt);
       }
       if (!this.map.safeZone) {
         // slight combat regen only out of combat — always slow HP regen for MVP
-        player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * dt);
+        player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * cores.hpRegenMul * dt);
       } else {
-        player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * 2 * dt);
+        player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * 2 * cores.hpRegenMul * dt);
       }
       if (player.anim === 2 && this.state.tick % 10 === 0) player.anim = 0;
       if (internal.gathering || internal.crafting) this.tickWork(sid, player, internal, now);
@@ -2062,6 +2189,8 @@ export class GameRoom extends Room<WorldState> {
       const node = this.state.nodes.get(id);
       if (node) node.ready = true;
     }
+
+    this.raid?.tick(now);
 
     // Mob AI
     this.state.mobs.forEach((mob, mobId) => {
@@ -2102,7 +2231,8 @@ export class GameRoom extends Room<WorldState> {
       if (nearestSid && nearestD < aggro) {
         mi.targetId = nearestSid;
         // Move toward
-        if (nearestD > 1.6) {
+        // the Seraph plants its feet while it winds up
+        if (nearestD > 1.6 && !(this.raid && mob.telegraph)) {
           const dx = nearestX - mob.x;
           const dz = nearestZ - mob.z;
           const len = Math.sqrt(dx * dx + dz * dz) || 1;
@@ -2110,8 +2240,8 @@ export class GameRoom extends Room<WorldState> {
           this.moveMob(mob, (dx / len) * speed * dt, (dz / len) * speed * dt);
         }
 
-        // Boss telegraphs
-        if (mob.isBoss && now > mob.telegraphUntil) {
+        // Boss telegraphs. The raid boss is scripted by the raid, not by this roll.
+        if (mob.isBoss && !this.raid && now > mob.telegraphUntil) {
           if (mi.attackCd <= 0) {
             mob.telegraph = 1 + Math.floor(Math.random() * 3);
             mob.telegraphUntil = now + 1400;
@@ -2128,7 +2258,7 @@ export class GameRoom extends Room<WorldState> {
           }
         }
 
-        if (mob.isBoss && mi.telegraphSkill && now >= mob.telegraphUntil - 50 && mob.telegraph > 0) {
+        if (mob.isBoss && !this.raid && mi.telegraphSkill && now >= mob.telegraphUntil - 50 && mob.telegraph > 0) {
           // Resolve telegraph damage
           const kind = mi.telegraphSkill;
           this.state.players.forEach((p, sid) => {
@@ -2153,6 +2283,8 @@ export class GameRoom extends Room<WorldState> {
         } else if (!mob.isBoss && nearestD < 1.8 && mi.attackCd <= 0) {
           this.damagePlayer(nearestSid, mi.atk, mobId);
           mi.attackCd = 1.4;
+        } else if (mob.isBoss && this.raid) {
+          // the Seraph never swings: with no healers, every point of its damage has to be one a player could have dodged
         } else if (mob.isBoss && nearestD < 2.2 && mi.attackCd <= 0 && !mob.telegraph) {
           this.damagePlayer(nearestSid, mi.atk, mobId);
           mi.attackCd = 1.6;
@@ -2181,6 +2313,7 @@ export class GameRoom extends Room<WorldState> {
     let dmg = amount * (source ? levelThreatMul(source.level - player.level) : 1);
     if (Date.now() < internal.guardUntil) dmg *= 1 - (internal.guardBlock ?? 0.55);
     dmg *= 1 - buffTotals(internal.progress.buffs, Date.now()).guardPct;
+    dmg *= 1 - coreTotals(internal.progress.cores).takenPct;
     this.stopWork(this.clients.find((c) => c.sessionId === sessionId), internal, "Interrupted: you took a hit");
     dmg = Math.max(1, Math.round(dmg * (100 / (100 + internal.defBonus * 5))));
     player.hp = Math.max(0, player.hp - dmg);
@@ -2191,6 +2324,7 @@ export class GameRoom extends Room<WorldState> {
       casterId: sourceId,
       skillId: "melee",
     });
+    this.raid?.noteTaken(sessionId, dmg, player.hp <= 0);
     if (player.hp <= 0) {
       player.dead = true;
       player.anim = 4;

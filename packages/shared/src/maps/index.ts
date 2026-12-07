@@ -8,6 +8,7 @@ import { buildHollowPrism } from "./hollow_prism.js";
 import { buildEmberfall } from "./emberfall.js";
 import { buildFrostmere } from "./frostmere.js";
 import { buildCinderVault } from "./cinder_vault.js";
+import { buildGlassCathedral } from "./glass_cathedral.js";
 
 const cache = new Map<MapId, MapDef>();
 
@@ -38,6 +39,9 @@ export function getMap(id: MapId): MapDef {
         break;
       case "cinder_vault":
         map = buildCinderVault();
+        break;
+      case "glass_cathedral":
+        map = buildGlassCathedral();
         break;
       default:
         throw new Error(`Unknown map: ${id}`);

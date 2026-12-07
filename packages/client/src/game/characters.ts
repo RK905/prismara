@@ -1290,11 +1290,13 @@ export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): 
     ice_shardling: [0x8fd4ff, 1.15],
     snow_stalker: [0xc9d8f0, 1.4],
     frost_colossus: [0x6fb4ff, 1.8],
+    glass_acolyte: [0xbfe6ff, 1.25],
+    prism_sentinel: [0xd6b8ff, 1.5],
   };
   if (looks[type]) [color, scale] = looks[type];
   if (type === "hollow_warden" || isBoss) {
-    color = type === "forge_tyrant" ? 0xff6a2a : 0x9d6dff;
-    scale = 2.2;
+    color = type === "forge_tyrant" ? 0xff6a2a : type === "glass_seraph" ? 0xeef6ff : 0x9d6dff;
+    scale = type === "glass_seraph" ? 2.6 : 2.2;
     eye = "#ffd56a";
   }
   if (isElite) scale *= 1.25;
@@ -1307,6 +1309,24 @@ export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): 
   root.userData.body = body;
   root.userData.bodyY = 0.33 * scale;
   root.userData.bodyScale = scale;
+
+  if (type === "glass_seraph") {
+    // a gold halo and six panes of glass fanned out behind it, three a side
+    const gold = new THREE.MeshBasicMaterial({ color: 0xffdf8a });
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.035, 8, 40), gold);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = 0.56;
+    body.add(halo);
+    const pane = new THREE.MeshBasicMaterial({ color: 0xa8dcff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
+    for (const side of [-1, 1])
+      for (let i = 0; i < 3; i++) {
+        const wing = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), pane);
+        wing.scale.set(0.45, 1.5 - i * 0.28, 0.12);
+        wing.position.set(side * (0.5 + i * 0.2), 0.22 - i * 0.14, -0.3);
+        wing.rotation.z = -side * (0.5 + i * 0.42);
+        body.add(wing);
+      }
+  }
 
   const faceCanvas = document.createElement("canvas");
   faceCanvas.width = faceCanvas.height = 128;

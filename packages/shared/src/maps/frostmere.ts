@@ -47,6 +47,8 @@ export function buildFrostmere(): MapDef {
 
   map.portals = [
     { id: "to_emberfall", from: "frostmere", to: "emberfall", position: { x: 40.5, y: southY, z: 75 }, radius: 2.5, spawnOnArrival: { x: 40, y: 3, z: 8 }, label: "Emberfall Ridge" },
+    // the shrine on the north shore is the way down into the raid
+    { id: "to_cathedral", from: "frostmere", to: "glass_cathedral", position: { x: 40.5, y: sy, z: 19.5 }, radius: 2, spawnOnArrival: { x: 24, y: 2, z: 8 }, label: "Glass Cathedral" },
   ];
 
   map.spawns = fieldSpawns(

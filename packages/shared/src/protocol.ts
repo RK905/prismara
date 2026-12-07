@@ -58,6 +58,8 @@ export type ClientMessage =
   | { type: "skill_upgrade"; skillId: string }
   | { type: "enchant"; equipSlot: keyof Equipment; charges?: number }
   | { type: "dismantle"; slot: number; itemId: string }
+  | { type: "core_buy"; npcId: string; coreId: string }
+  | { type: "core_equip"; slot: number; coreId: string | null }
   | { type: "mount"; mountId: string | null }
   | { type: "lfg_post"; activity: string; note: string }
   | { type: "lfg_remove" }

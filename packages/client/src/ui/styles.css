@@ -1696,3 +1696,56 @@ kbd {
 .gear-score b { font: 800 1.05rem var(--display); color: #fff; }
 .gear-gate { display: block; margin-top: 4px; font-size: 0.66rem; font-weight: 800; color: #ff9a9a; }
 .gear-gate.ok { color: var(--r-uncommon); }
+
+/* ── raid ─────────────────────────────────────────── */
+.raid-banner {
+  position: absolute; top: 74px; left: 50%; transform: translateX(-50%);
+  display: grid; justify-items: center; gap: 2px; padding: 9px 22px 10px;
+  background: linear-gradient(180deg, rgba(28, 40, 86, 0.92), rgba(16, 22, 52, 0.92));
+  border: 2px solid #bfe0ff; border-radius: 14px; box-shadow: 0 4px 0 rgba(8, 12, 34, 0.7), 0 0 22px rgba(140, 200, 255, 0.35);
+  text-align: center; pointer-events: none; max-width: min(520px, 80vw);
+}
+.raid-banner .raid-tag { font: 800 0.62rem var(--display); letter-spacing: 0.14em; text-transform: uppercase; color: #a8d4ff; }
+.raid-banner b { font: 800 1.08rem var(--display); color: #fff; }
+.raid-banner small { font: 700 0.72rem Nunito, sans-serif; color: #c8d6f4; }
+.raid-banner.phase-boss { border-color: #ffd98a; box-shadow: 0 4px 0 rgba(8, 12, 34, 0.7), 0 0 22px rgba(255, 210, 120, 0.4); }
+.raid-banner.phase-wipe { border-color: #ff8a9a; }
+.raid-banner.phase-cleared { border-color: #8affc4; }
+.raid-pips { display: flex; gap: 5px; margin-top: 5px; }
+.raid-pips i { width: 12px; height: 12px; border-radius: 3px; transform: rotate(45deg); background: rgba(255, 255, 255, 0.14); border: 1.5px solid rgba(190, 224, 255, 0.5); }
+.raid-pips i.on { background: #9fd8ff; border-color: #fff; box-shadow: 0 0 8px #9fd8ff; }
+
+.raid-recap .death-card { min-width: 340px; }
+.recap-grid { display: grid; grid-template-columns: 1fr auto; gap: 6px 18px; margin: 0 0 12px; text-align: left; font: 700 0.86rem Nunito, sans-serif; color: var(--muted); }
+.recap-grid b { color: #fff; text-align: right; font: 800 0.92rem var(--display); }
+.recap-grid b small { font: 700 0.68rem Nunito, sans-serif; color: var(--muted); margin-left: 4px; }
+.death-card p.recap-lock { margin: 0 0 14px; font-size: 0.74rem; }
+
+.cores-window { width: 430px; }
+.sigil-count { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: #ffe9a8; text-transform: none; letter-spacing: 0; }
+.sigil { width: 11px; height: 11px; transform: rotate(45deg); border-radius: 2px; background: linear-gradient(135deg, #fff6c8, #ffc94a); box-shadow: 0 0 6px #ffd76a; display: inline-block; }
+.core-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.core-slot {
+  position: relative; display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; text-align: left;
+  padding: 8px 10px; border-radius: 10px; border: 2px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.06); cursor: pointer; min-height: 54px;
+}
+.core-slot.picked { border-color: var(--trim); box-shadow: 0 0 0 2px rgba(255, 210, 63, 0.25); }
+.core-slot b { font: 800 0.8rem var(--display); color: #fff; }
+.core-slot small { grid-column: 2; font: 700 0.66rem Nunito, sans-serif; color: var(--muted); }
+.core-slot.empty b { color: var(--muted); }
+.core-slot .core-gem { grid-row: span 2; }
+.core-clear { position: absolute; top: 5px; right: 8px; font: 800 0.6rem var(--display); color: #ff9aa8; text-transform: uppercase; letter-spacing: 0.05em; }
+.core-clear:hover { color: #fff; }
+.core-gem { width: 16px; height: 16px; transform: rotate(45deg); border-radius: 3px; background: rgba(255, 255, 255, 0.18); border: 1.5px solid rgba(255, 255, 255, 0.35); flex: none; display: inline-block; }
+.fam-edge .core-gem { background: linear-gradient(135deg, #ffd0c8, #ff6a5a); border-color: #ffe4de; }
+.fam-bastion .core-gem { background: linear-gradient(135deg, #d4e6ff, #5a9aff); border-color: #e6f0ff; }
+.fam-tide .core-gem { background: linear-gradient(135deg, #d0fff0, #3fd0a8); border-color: #e4fff6; }
+.core-list { display: grid; gap: 8px; max-height: 44vh; overflow-y: auto; padding-right: 2px; }
+.core-family { display: grid; gap: 4px; }
+.core-family-head { display: flex; justify-content: space-between; align-items: baseline; padding: 0 2px; font: 700 0.68rem Nunito, sans-serif; color: var(--muted); }
+.core-family-head b { font: 800 0.78rem var(--display); text-transform: uppercase; letter-spacing: 0.06em; }
+.fam-edge .core-family-head b { color: #ff9a8c; }
+.fam-bastion .core-family-head b { color: #9cc4ff; }
+.fam-tide .core-family-head b { color: #7fe8c8; }
+.core-family-head.active span { color: #fff; }
+.core-row { grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
