@@ -113,6 +113,7 @@ import {
   CLASSES,
   CORES,
   REGEN_FLUSH_TICKS,
+  INTEREST_LEAVE,
   coreBuyBlocker,
   coreTotals,
   isRaidMap,
@@ -127,7 +128,6 @@ import { NodeState,
   NpcState,
   PlayerState,
   PortalState,
-  ChatLine,
   WorldState,
 } from "./schema.js";
 
@@ -148,6 +148,11 @@ interface InternalPlayer {
   /** Regen earned but not yet handed out; it reaches the synced value in whole points. */
   regen: { hp: number; sp: number; ep: number };
   lastMoveAt: number;
+  /** Background saving: when to look next, what was last written, and whether a write is under way. */
+  nextSaveAt: number;
+  savedKey: string;
+  positionSavedAt: number;
+  saving: boolean;
   guardUntil: number;
   /** share of damage the active guard soaks, from the ranked skill */
   guardBlock?: number;
@@ -183,6 +188,8 @@ interface InternalMob {
   deadAt: number;
   targetId: string | null;
   aiTimer: number;
+  /** False while no player is anywhere near: the mob does nothing and nobody is told about it. */
+  awake?: boolean;
 }
 
 /** Party finder listings, shared by every map room in this server process. */
@@ -193,6 +200,15 @@ function lfgListings(): LfgListing[] {
   for (const [id, l] of lfgBoard) if (now - l.at > LFG_TTL_MS) lfgBoard.delete(id);
   return [...lfgBoard.values()].sort((a, b) => b.at - a.at);
 }
+
+/** Cell size of the per-tick player grid the mob AI searches. */
+const GRID_CELL = 16;
+/** A character is looked at for saving this often; the first look is at a random point in the window so a room never saves all at once. */
+const SAVE_EVERY_MS = 15_000;
+/** Standing somewhere new is not worth a write on its own more often than this. */
+const SAVE_POSITION_MS = 120_000;
+/** Most characters written per second by the background saver. */
+const SAVE_BATCH = 12;
 
 function parseJson<T>(raw: string, fallback: T): T {
   try {
@@ -222,7 +238,8 @@ function rollDrops(type: string): { itemId: string; qty: number }[] {
 }
 
 export class GameRoom extends Room<WorldState> {
-  maxClients = ROOM_CAPACITY;
+  /** ROOM_CAPACITY in the environment overrides the default, for load tests and for tuning a deployment. */
+  maxClients = Math.floor(Number(process.env.ROOM_CAPACITY)) || ROOM_CAPACITY;
 
   private map!: MapDef;
   private mapId!: MapId;
@@ -238,6 +255,8 @@ export class GameRoom extends Room<WorldState> {
   private raid: RaidDirector | null = null;
   private positions = new PositionSync();
   private nextNid = 1;
+  private freeNids: number[] = [];
+  private nextMobNid = 1;
   private simulationInterval?: ReturnType<typeof setInterval>;
   private saveInterval?: ReturnType<typeof setInterval>;
 
@@ -353,7 +372,7 @@ export class GameRoom extends Room<WorldState> {
     });
 
     this.simulationInterval = setInterval(() => this.tick(), TICK_MS);
-    this.saveInterval = setInterval(() => void this.persistAll(), 15000);
+    this.saveInterval = setInterval(() => this.saveDue(), 1000);
 
     this.setSeatReservationTime(20);
   }
@@ -402,7 +421,7 @@ export class GameRoom extends Room<WorldState> {
     const hpBonus = gear.hp;
 
     const player = new PlayerState();
-    player.nid = this.nextNid++;
+    player.nid = this.freeNids.pop() ?? this.nextNid++; // reused, so the numbers stay small however long the room lives
     player.id = client.sessionId;
     player.characterId = character.id;
     player.name = character.name;
@@ -444,6 +463,10 @@ export class GameRoom extends Room<WorldState> {
       lastEpUse: 0,
       regen: { hp: 0, sp: 0, ep: 0 },
       lastMoveAt: 0,
+      nextSaveAt: Date.now() + Math.random() * SAVE_EVERY_MS,
+      savedKey: "",
+      positionSavedAt: Date.now(),
+      saving: false,
       guardUntil: 0,
       partyId: "",
       seq: 0,
@@ -473,6 +496,7 @@ export class GameRoom extends Room<WorldState> {
     // guild tag, roster and any waiting invite; guild traffic follows the player across maps
     const joined = this.internals.get(client.sessionId);
     if (joined) this.ensureAssistantNpc(joined);
+    if (joined) joined.savedKey = this.saveKey(player, joined); // nothing to write until something changes
     void guildOnJoin(character.id, client, player, this.mapId).catch((err) => console.error("guild join failed", err));
 
     // keep a party finder listing pointing at where the player actually is
@@ -482,7 +506,8 @@ export class GameRoom extends Room<WorldState> {
       listing.level = character.level;
     }
 
-    this.pushChat("system", "System", `${character.name} entered ${this.map.name}`);
+    // comings and goings are only news to whoever is standing nearby
+    this.pushChat("system", "System", `${character.name} entered ${this.map.name}`, player);
   }
 
   async onLeave(client: Client) {
@@ -493,8 +518,9 @@ export class GameRoom extends Room<WorldState> {
       if (internal.partyId) this.leaveParty(client.sessionId);
       this.stopPerformance(client.sessionId, internal, false);
       guildOnLeave(internal.characterId, client);
-      this.pushChat("system", "System", `${player.name} left`);
+      this.pushChat("system", "System", `${player.name} left`, player);
     }
+    if (player) this.freeNids.push(player.nid);
     this.state.players.delete(client.sessionId);
     this.internals.delete(client.sessionId);
     this.positions.remove(client.sessionId);
@@ -507,6 +533,7 @@ export class GameRoom extends Room<WorldState> {
 
   private spawnMob(spawn: MapDef["spawns"][number]) {
     const mob = new MobState();
+    mob.nid = this.nextMobNid++;
     mob.id = spawn.id;
     mob.type = spawn.type;
     mob.x = spawn.position.x;
@@ -1513,15 +1540,11 @@ export class GameRoom extends Room<WorldState> {
     this.pushChat("global", player.name, text);
   }
 
-  private pushChat(channel: string, from: string, text: string) {
-    const line = new ChatLine();
-    line.channel = channel;
-    line.from = from;
-    line.text = text;
-    line.at = Date.now();
-    this.state.chat.push(line);
-    while (this.state.chat.length > 40) this.state.chat.shift();
-    this.broadcast("chat", { channel, from, text, at: line.at });
+  /** Chat is a message, never room state. Give `near` to tell only the players around that spot. */
+  private pushChat(channel: string, from: string, text: string, near?: { x: number; z: number }) {
+    const line = { channel, from, text, at: Date.now() };
+    if (near) this.broadcastNear(near.x, near.z, "chat", line);
+    else this.broadcast("chat", line);
   }
 
   private handleInteract(client: Client, player: PlayerState, targetId: string) {
@@ -2225,9 +2248,22 @@ export class GameRoom extends Room<WorldState> {
     }
 
     this.raid?.tick(now);
-    this.positions.tick(this.state.tick, this.state.players, this.clients);
+    this.positions.tick(this.state.tick, this.state.players, this.state.mobs, this.state.drops, this.clients);
 
-    // Mob AI
+    // Mob AI. Living players go into a coarse grid once, so a mob looks only at the cells around it.
+    const grid = new Map<number, { sid: string; x: number; y: number; z: number }[]>();
+    this.state.players.forEach((p, sid) => {
+      if (p.dead) return;
+      const key = Math.floor(p.x / GRID_CELL) * 4096 + Math.floor(p.z / GRID_CELL);
+      const cell = grid.get(key);
+      if (cell) cell.push({ sid, x: p.x, y: p.y, z: p.z });
+      else grid.set(key, [{ sid, x: p.x, y: p.y, z: p.z }]);
+    });
+    const eachNear = (x: number, z: number, r: number, cb: (p: { sid: string; x: number; y: number; z: number }) => void) => {
+      for (let cx = Math.floor((x - r) / GRID_CELL); cx <= Math.floor((x + r) / GRID_CELL); cx++)
+        for (let cz = Math.floor((z - r) / GRID_CELL); cz <= Math.floor((z + r) / GRID_CELL); cz++) grid.get(cx * 4096 + cz)?.forEach(cb);
+    };
+
     this.state.mobs.forEach((mob, mobId) => {
       const mi = this.mobInternals.get(mobId);
       if (!mi) return;
@@ -2244,25 +2280,34 @@ export class GameRoom extends Room<WorldState> {
         return;
       }
 
-      // Find nearest player
+      // With nobody in sight the mob sleeps: no wandering, no chasing, nothing to send. Checked twice a second.
+      if (mi.awake === undefined || (this.state.tick + mob.nid) % 10 === 0) {
+        let someone = false;
+        eachNear(mob.x, mob.z, INTEREST_LEAVE, (p) => {
+          if (!someone && Math.hypot(p.x - mob.x, p.z - mob.z) <= INTEREST_LEAVE) someone = true;
+        });
+        mi.awake = someone;
+      }
+      if (!mi.awake) return;
+
+      // Find nearest player within reach
+      const aggro = mob.isBoss ? 18 : 10;
       let nearestSid: string | null = null;
       let nearestD = 999;
       let nearestX = 0;
       let nearestY = 0;
       let nearestZ = 0;
-      this.state.players.forEach((p, sid) => {
-        if (p.dead) return;
+      eachNear(mob.x, mob.z, aggro, (p) => {
         const d = dist(mob.x, mob.y, mob.z, p.x, p.y, p.z);
         if (d < nearestD) {
           nearestD = d;
-          nearestSid = sid;
+          nearestSid = p.sid;
           nearestX = p.x;
           nearestY = p.y;
           nearestZ = p.z;
         }
       });
 
-      const aggro = mob.isBoss ? 18 : 10;
       if (nearestSid && nearestD < aggro) {
         mi.targetId = nearestSid;
         // Move toward
@@ -2367,31 +2412,68 @@ export class GameRoom extends Room<WorldState> {
     }
   }
 
+  /** Everything about a character worth a write, apart from where they are standing. */
+  private saveKey(player: PlayerState, internal: InternalPlayer): string {
+    return [
+      player.level,
+      Math.floor(player.xp),
+      Math.floor(player.shards),
+      JSON.stringify(internal.inventory),
+      JSON.stringify(internal.equipment),
+      JSON.stringify(internal.quests),
+      JSON.stringify(internal.progress),
+    ].join("|");
+  }
+
   private async persistPlayer(sessionId: string) {
     const player = this.state.players.get(sessionId);
     const internal = this.internals.get(sessionId);
     if (!player || !internal) return;
-    await prisma.character.update({
-      where: { id: internal.characterId },
-      data: {
-        level: player.level,
-        xp: Math.floor(player.xp),
-        shards: Math.floor(player.shards),
-        mapId: this.mapId,
-        posX: player.x,
-        posY: player.y,
-        posZ: player.z,
-        inventory: JSON.stringify(internal.inventory),
-        equipment: JSON.stringify(internal.equipment),
-        quests: JSON.stringify(internal.quests),
-        progress: JSON.stringify(internal.progress),
-      },
-    });
+    const key = this.saveKey(player, internal);
+    internal.saving = true;
+    try {
+      await prisma.character.update({
+        where: { id: internal.characterId },
+        data: {
+          level: player.level,
+          xp: Math.floor(player.xp),
+          shards: Math.floor(player.shards),
+          mapId: this.mapId,
+          posX: player.x,
+          posY: player.y,
+          posZ: player.z,
+          inventory: JSON.stringify(internal.inventory),
+          equipment: JSON.stringify(internal.equipment),
+          quests: JSON.stringify(internal.quests),
+          progress: JSON.stringify(internal.progress),
+        },
+      });
+      internal.savedKey = key;
+      internal.positionSavedAt = Date.now();
+    } finally {
+      internal.saving = false;
+    }
   }
 
-  private async persistAll() {
-    for (const sid of this.internals.keys()) {
-      await this.persistPlayer(sid);
+  /**
+   * The background saver, run once a second. Each character comes due every SAVE_EVERY_MS at its
+   * own offset, is written only if something changed, and at most SAVE_BATCH go out per second.
+   * Leaving the room and anything that spends or grants something important still save at once.
+   */
+  private saveDue() {
+    const now = Date.now();
+    let written = 0;
+    for (const [sid, internal] of this.internals) {
+      if (internal.nextSaveAt > now) continue;
+      if (written >= SAVE_BATCH) break; // the rest stay due and go next second
+      if (internal.saving) continue;
+      internal.nextSaveAt = now + SAVE_EVERY_MS;
+      const player = this.state.players.get(sid);
+      if (!player) continue;
+      const changed = this.saveKey(player, internal) !== internal.savedKey;
+      if (!changed && now - internal.positionSavedAt < SAVE_POSITION_MS) continue;
+      written++;
+      void this.persistPlayer(sid).catch((err) => console.error("save failed", err));
     }
   }
 }

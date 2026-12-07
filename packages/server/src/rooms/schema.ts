@@ -60,8 +60,10 @@ defineTypes(PlayerState, {
   guild: "string",
 });
 
+/** x, y, z and hp are not synced fields: like player positions they go out in `pos` messages to clients in view. */
 export class MobState extends Schema {
   id: string = "";
+  nid: number = 0;
   type: string = "";
   x: number = 0;
   y: number = 0;
@@ -77,12 +79,8 @@ export class MobState extends Schema {
 }
 defineTypes(MobState, {
   id: "string",
+  nid: "number",
   type: "string",
-  // a chasing mob moves every tick; float32 is 5 bytes a coordinate where a double is 9
-  x: "float32",
-  y: "float32",
-  z: "float32",
-  hp: "number",
   maxHp: "number",
   level: "number",
   alive: "boolean",
@@ -92,7 +90,8 @@ defineTypes(MobState, {
   telegraphUntil: "number",
 });
 
-export class DropState extends Schema {
+/** Drops are not in the synced state at all; clients hear about the ones near them. */
+export class DropState {
   id: string = "";
   itemId: string = "";
   qty: number = 1;
@@ -100,14 +99,6 @@ export class DropState extends Schema {
   y: number = 0;
   z: number = 0;
 }
-defineTypes(DropState, {
-  id: "string",
-  itemId: "string",
-  qty: "number",
-  x: "number",
-  y: "number",
-  z: "number",
-});
 
 export class NodeState extends Schema {
   id: string = "";
@@ -163,28 +154,15 @@ defineTypes(PortalState, {
   radius: "number",
 });
 
-export class ChatLine extends Schema {
-  channel: string = "";
-  from: string = "";
-  text: string = "";
-  at: number = 0;
-}
-defineTypes(ChatLine, {
-  channel: "string",
-  from: "string",
-  text: "string",
-  at: "number",
-});
-
 export class WorldState extends Schema {
   mapId: string = "";
   players = new MapSchema<PlayerState>();
   mobs = new MapSchema<MobState>();
-  drops = new MapSchema<DropState>();
+  /** Server-side only. */
+  drops = new Map<string, DropState>();
   nodes = new MapSchema<NodeState>();
   npcs = new ArraySchema<NpcState>();
   portals = new ArraySchema<PortalState>();
-  chat = new ArraySchema<ChatLine>();
   /** Server-side counter. Not synced: it would force a patch to every client every tick. */
   tick: number = 0;
 }
@@ -192,9 +170,7 @@ defineTypes(WorldState, {
   mapId: "string",
   players: { map: PlayerState },
   mobs: { map: MobState },
-  drops: { map: DropState },
   nodes: { map: NodeState },
   npcs: [NpcState],
   portals: [PortalState],
-  chat: [ChatLine],
 });

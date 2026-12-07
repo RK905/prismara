@@ -10,7 +10,9 @@ import {
   ITEMS,
   gearGateStatus,
   MOVE_SEND_MS,
+  MOB_STRIDE,
   POS_STRIDE,
+  unpackMob,
   unpackPos,
   type PosMessage,
   type RaidRecap,
@@ -144,6 +146,8 @@ export class World {
   mountMeshes = new Map<string, THREE.Group>();
   mobMeshes = new Map<string, THREE.Group>();
   dropMeshes = new Map<string, THREE.Group>();
+  /** Drops near us, as the server last described them. They are not part of the synced state. */
+  private drops = new Map<string, { itemId: string; qty: number; x: number; y: number; z: number }>();
   nodeMeshes = new Map<string, THREE.Group>();
   private lastSwing = 0;
   private bobber: THREE.Mesh | null = null;
@@ -484,9 +488,11 @@ export class World {
       }
     );
 
-    // Positions arrive here, not in the synced state, and only for players near us. They are written
-    // onto the state's player objects so everything that reads p.x keeps working; `near` marks who is in view.
+    // Positions arrive here, not in the synced state, and only for what is near us. They are written
+    // onto the state's player and mob objects so everything that reads p.x keeps working; `near` marks what is in view.
     const byNid = new Map<number, any>();
+    const mobByNid = new Map<number, any>();
+    this.drops.clear();
     room.onMessage("pos", (msg: PosMessage) => {
       const players = (room.state as any).players;
       const find = (nid: number) => {
@@ -498,8 +504,32 @@ export class World {
         }
         return p;
       };
-      for (let i = 0; i < msg.p.length; i += POS_STRIDE) {
-        const u = unpackPos(msg.p, i);
+      const mobs = (room.state as any).mobs;
+      const findMob = (nid: number) => {
+        if (!mobByNid.has(nid)) mobs?.forEach((q: any) => mobByNid.set(q.nid, q));
+        return mobByNid.get(nid);
+      };
+      const mm = msg.m ?? [];
+      for (let i = 0; i < mm.length; i += MOB_STRIDE) {
+        const u = unpackMob(mm, i);
+        const m = findMob(u.nid);
+        if (!m) continue;
+        m.x = u.x;
+        m.y = u.y;
+        m.z = u.z;
+        m.hp = u.hp;
+        m.near = true;
+      }
+      for (const nid of msg.mg ?? []) {
+        const m = findMob(nid);
+        if (m) m.near = false;
+      }
+      for (const [id, itemId, qty, x, y, z] of msg.d ?? []) this.drops.set(id, { itemId, qty, x, y, z });
+      for (const id of msg.dg ?? []) this.drops.delete(id);
+
+      const pp = msg.p ?? [];
+      for (let i = 0; i < pp.length; i += POS_STRIDE) {
+        const u = unpackPos(pp, i);
         const p = find(u.nid);
         if (!p) continue;
         p.x = u.x;
@@ -651,6 +681,11 @@ export class World {
 
     state.mobs?.forEach((m: any, id: string) => {
       let mesh = this.mobMeshes.get(id);
+      if (!m.near) {
+        // out of view: we are not told where it is, so it is not drawn
+        if (mesh) mesh.visible = false;
+        return;
+      }
       if (!mesh) {
         mesh = createMobMesh(m.type, m.isBoss, m.isElite);
         mesh.position.set(m.x, m.y, m.z);
@@ -671,7 +706,7 @@ export class World {
     });
 
     const seenDrops = new Set<string>();
-    state.drops?.forEach((d: any, id: string) => {
+    this.drops.forEach((d, id) => {
       seenDrops.add(id);
       if (!this.dropMeshes.has(id)) {
         const g = makeDrop();
@@ -1005,7 +1040,7 @@ export class World {
       this.send({ type: "move", seq: ++this.seq, x: p.x, y: p.y, z: p.z, yaw: this.facing, vx: this.velocity.x, vz: this.velocity.z });
     }
 
-    state.drops?.forEach((d: any, id: string) => {
+    this.drops.forEach((d, id) => {
       if (this.localPos.distanceTo(new THREE.Vector3(d.x, d.y, d.z)) < 1.8) this.send({ type: "pickup", dropId: id });
     });
   }
@@ -1128,7 +1163,7 @@ export class World {
     let targetId: string | undefined;
     let best = 999;
     state.mobs?.forEach((m: any, id: string) => {
-      if (!m.alive) return;
+      if (!m.alive || !m.near) return;
       const d = this.localPos.distanceTo(new THREE.Vector3(m.x, m.y, m.z));
       if (d < best && d <= skill.range + 2) {
         best = d;
@@ -1746,7 +1781,7 @@ export class World {
       ctx.stroke();
     };
     const state = this.room?.state as any;
-    state?.mobs?.forEach((m: any) => m.alive && dot(m.x, m.z, m.isBoss ? "#c06bff" : "#ff5d73", m.isBoss ? 4.5 : 2.6));
+    state?.mobs?.forEach((m: any) => m.alive && m.near && dot(m.x, m.z, m.isBoss ? "#c06bff" : "#ff5d73", m.isBoss ? 4.5 : 2.6));
     state?.portals?.forEach((p: any) => dot(p.x, p.z, "#7ad8ff", 4));
     state?.npcs?.forEach((n: any) => dot(n.x, n.z, "#ffd23f", 3.5));
     state?.players?.forEach((p: any, id: string) => id !== this.localId && p.near && dot(p.x, p.z, "#7dffb0", 2.6));
@@ -1787,6 +1822,7 @@ export class World {
     this.playerMeshes.clear();
     this.mobMeshes.clear();
     this.dropMeshes.clear();
+    this.drops.clear();
     this.localPos.set(0, 0, 0);
     this.targetId = null;
   }
@@ -1871,7 +1907,7 @@ export class World {
     // bosses always show while alive and nearby
     if (!target) {
       state?.mobs?.forEach((m: any) => {
-        if (m.isBoss && m.alive && this.localPos.distanceTo(new THREE.Vector3(m.x, m.y, m.z)) < 25) {
+        if (m.isBoss && m.alive && m.near && this.localPos.distanceTo(new THREE.Vector3(m.x, m.y, m.z)) < 25) {
           target = { name: mobName(m.type), level: m.level, hp: m.hp, maxHp: m.maxHp, boss: true, elite: false };
         }
       });
