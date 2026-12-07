@@ -14,6 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RAW, AUDIO, OUT, TMP = (os.path.join(HERE, d) for d in ("raw", "audio", "out", "raw/tmp"))
 FONT = "/System/Library/Fonts/Supplemental/Arial Rounded Bold.ttf"
 FPS = 30
+URL = "play.lumerus.app"
+QR = os.path.join(HERE, "assets", "qr-play-lumerus.png")  # shown on wide end cards only: a reel is watched on the phone you would scan with
 
 # (clip, start in the clip, seconds, caption or None, zoom[, focus]): focus is where across the shot
 # (0 left .. 1 right) a tall frame is cut from; the middle unless given.
@@ -36,7 +38,7 @@ TRAILER = {
         ("mount", 0.4, 2.4, "Ride", 1),
         ("town_orbit", 1.2, 3.35, "Guilds", 1.35),
     ],
-    "end": ("meadow_run", 0.3, 6.2),
+    "end": ("meadow_run", 0.3, 7.2),
     "voice": [("t1", 0.8), ("t2", 2.75), ("t3", 10.05), ("t4", 14.45), ("t5", 19.6), ("t6", 24.55), ("t7", 30.35), ("t8", 37.05), ("t9", 40.6)],
     "title_at": (0.5, 2.6),
     "music_from": 0,
@@ -50,7 +52,7 @@ REEL1 = {
         ("boss_a", 0.5, 1.8, "Dungeons", 1),
         ("boss_b", 6.5, 2.4, "10-player raid", 1, 0.45),
     ],
-    "end": ("meadow_run", 3.3, 3.0),
+    "end": ("meadow_run", 2.0, 4.2),
     "voice": [("r1", 0.4)],
     "music_from": 19,
 }
@@ -63,7 +65,7 @@ REEL2 = {
         ("boss_b", 10.0, 1.2, "Get off the circles", 1, 0.45),
         ("boss_a", 2.2, 1.4, "Run for the light", 1),
     ],
-    "end": ("raid_enter", 3.4, 3.6),
+    "end": ("raid_enter", 3.0, 5.6),
     "voice": [("r2", 0.3)],
     "music_from": 33,
 }
@@ -76,7 +78,7 @@ REEL3 = {
         ("town_orbit", 3.6, 3.8, "Hang out in town", 1),
         ("meadow_run", 0.5, 1.8, None, 1),
     ],
-    "end": ("town_orbit", 6.0, 3.0),
+    "end": ("town_orbit", 5.0, 4.6),
     "voice": [("r3", 0.3)],
     "music_from": 44,
 }
@@ -91,13 +93,13 @@ def esc(text):
     return text.replace("\\", "\\\\").replace(":", "\\:").replace("'", "’").replace(",", "\\,").replace("%", "\\%")
 
 
-def text(lines, size, y, alpha="1"):
+def text(lines, size, y, alpha="1", cx=0.5, color="white"):
     """One drawtext per line, centred, with the game's thick dark outline."""
     out = []
     for i, line in enumerate(lines.split("\n")):
         out.append(
-            f"drawtext=fontfile='{FONT}':text='{esc(line)}':fontsize={size}:fontcolor=white:alpha='{alpha}'"
-            f":borderw={max(4, size // 11)}:bordercolor=0x1d1438:x=(w-text_w)/2:y={y}+{i}*{int(size * 1.18)}"
+            f"drawtext=fontfile='{FONT}':text='{esc(line)}':fontsize={size}:fontcolor={color}:alpha='{alpha}'"
+            f":borderw={max(4, size // 11)}:bordercolor=0x1d1438:x=w*{cx}-text_w/2:y={y}+{i}*{int(size * 1.18)}"
         )
     return out
 
@@ -130,18 +132,39 @@ def cut(name, i, shot, w, h):
     return out
 
 
+def length(clip):
+    """Seconds of footage in a raw clip. The recorder leaves no duration in the file, so read the last frame's time."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time", "-of", "csv=p=0",
+                          os.path.join(RAW, clip + ".webm")], check=True, capture_output=True, text=True).stdout
+    return max(float(t.strip(",")) for t in out.split() if t.strip(","))
+
+
 def end_card(name, spec, w, h):
     clip, start, secs = spec
     out = os.path.join(TMP, f"{name}_end.mp4")
     tall = h > w
     big = 150 if tall else 170
-    vf = frame(w, h, 1, 0.5, start, secs) + ["gblur=sigma=14", "eq=brightness=-0.16:saturation=1.15"]
-    vf += text("LUMERUS", big, int(h * (0.36 if tall else 0.30)), "min(1,t/0.4)")
-    vf += text("Beta opening soon", 70 if tall else 62, int(h * (0.36 if tall else 0.30)) + int(big * 1.35), "min(1,max(0,(t-0.4)/0.4))")
-    vf += text("A voxel MMO in your browser", 46 if tall else 40, int(h * (0.36 if tall else 0.30)) + int(big * 1.35) + 110, "min(1,max(0,(t-0.8)/0.4))")
-    vf += [f"fade=t=out:st={secs - 0.5}:d=0.5"]
-    run(["-i", os.path.join(RAW, clip + ".webm"), "-vf", ",".join(vf), "-an",
-         "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-r", str(FPS), out])
+    top = int(h * (0.34 if tall else 0.29))
+    cx = 0.5 if tall else 0.37  # a wide card keeps the right side for the QR code
+    # blurred backdrop, slowed if the clip is shorter than the card so it never runs out
+    slow = max(1.0, secs / (length(clip) - start - 0.1))
+    vf = [f"trim=start={start}", f"setpts=(PTS-STARTPTS)*{slow:.4f}", f"trim=duration={secs}"]
+    vf += frame(w, h, 1) + ["gblur=sigma=14", "eq=brightness=-0.18:saturation=1.15"]
+    vf += text("LUMERUS", big, top, "min(1,t/0.4)", cx)
+    vf += text("Beta opening soon", 70 if tall else 62, top + int(big * 1.3), "min(1,max(0,(t-0.4)/0.4))", cx)
+    vf += text(URL, 92 if tall else 78, top + int(big * 1.3) + (130 if tall else 110), "min(1,max(0,(t-0.8)/0.4))", cx, "0xffd76a")
+    ins = ["-i", os.path.join(RAW, clip + ".webm")]
+    if tall:
+        graph = f"[0:v]{','.join(vf)},fade=t=out:st={secs - 0.5}:d=0.5[v]"
+    else:
+        side = 400
+        x, y = int(w * 0.70), (h - side) // 2 - 30
+        ins += ["-loop", "1", "-t", str(secs), "-i", QR]
+        vf += text("Scan to play", 44, y + side + 24, "min(1,max(0,(t-0.8)/0.4))", (x + side / 2) / w)
+        graph = (f"[0:v]{','.join(vf)}[bg];[1:v]scale={side}:{side}:flags=neighbor,format=rgba,fade=t=in:st=0.8:d=0.4:alpha=1[qr];"
+                 f"[bg][qr]overlay={x}:{y}:shortest=1,fade=t=out:st={secs - 0.5}:d=0.5[v]")
+    run([*ins, "-filter_complex", graph, "-map", "[v]", "-an",
+         "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-r", str(FPS), "-t", str(secs), out])
     return out
 
 
