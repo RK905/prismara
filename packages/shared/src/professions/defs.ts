@@ -5,11 +5,13 @@ import type { InventorySlot } from "../protocol.js";
  * Life skills. The ore loop comes first: mine veins in the field, smith at the forge in town.
  * The server rolls every yield and enforces every limit here; the client only explains and animates.
  */
-export type ProfessionId = "mining" | "smithing";
+export type ProfessionId = "mining" | "smithing" | "fishing" | "music";
 
 export const PROFESSIONS: Record<ProfessionId, { name: string; blurb: string }> = {
   mining: { name: "Mining", blurb: "Break ore veins in the field" },
   smithing: { name: "Smithing", blurb: "Work ore into ingots, tools and gear at a forge" },
+  fishing: { name: "Fishing", blurb: "Cast at a fishing spot and reel in when something bites" },
+  music: { name: "Music", blurb: "Write short scores and perform them for people nearby" },
 };
 
 export const PROFESSION_MAX_LEVEL = 10;
@@ -297,4 +299,50 @@ export function buffTotals(buffs: Record<string, number>, now: number): { atkPct
     t.guardPct += def.guardPct ?? 0;
   }
   return t;
+}
+
+/* ---------------------------------------------------------------- fishing */
+
+/** Node type id of a fishing spot. Spots never run dry; the daily catch cap is the limit. */
+export const FISHING_SPOT = "fishing_spot";
+export const FISH_DAILY_CAP = 50;
+/** A bite comes after a random wait in this range. */
+export const FISH_WAIT_MS: [number, number] = [2200, 5500];
+/** How long the player has to reel in once it bites. */
+export const FISH_BITE_MS = 1400;
+/** Character XP per catch, on top of fishing XP. */
+export const FISH_CHARACTER_XP = 4;
+
+export interface CatchDef {
+  /** Item caught, or null for a pouch of shards. */
+  itemId: string | null;
+  weight: number;
+  /** Fishing level needed; below it this entry is skipped. */
+  level: number;
+  xp: number;
+  shards?: [number, number];
+}
+
+export const CATCH_TABLE: CatchDef[] = [
+  { itemId: "sunfin", weight: 50, level: 1, xp: 5 },
+  { itemId: "pond_perch", weight: 28, level: 1, xp: 7 },
+  { itemId: null, weight: 10, level: 1, xp: 4, shards: [12, 28] },
+  { itemId: "shard_core", weight: 6, level: 1, xp: 4 },
+  { itemId: "prism_koi", weight: 6, level: 3, xp: 16 },
+];
+
+/** Pick a catch for this fishing level. `roll` is a number in [0, 1). */
+export function rollCatch(fishingXp: number, roll: number): CatchDef {
+  const level = professionLevel(fishingXp);
+  const pool = CATCH_TABLE.filter((c) => level >= c.level);
+  let at = roll * pool.reduce((n, c) => n + c.weight, 0);
+  for (const c of pool) {
+    at -= c.weight;
+    if (at < 0) return c;
+  }
+  return pool[0];
+}
+
+export function fishBlocker(caughtToday: number): string | null {
+  return caughtToday >= FISH_DAILY_CAP ? "You've reached today's fishing limit" : null;
 }

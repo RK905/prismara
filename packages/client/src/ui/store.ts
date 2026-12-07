@@ -47,7 +47,10 @@ interface AppState {
   guildInvite: { guildName: string; from: string } | null;
   setGuildInvite: (i: { guildName: string; from: string } | null) => void;
   /** What the character is busy with: breaking a vein or working a forge batch. */
-  work: { kind: "gather" | "craft"; nodeId?: string; recipeId?: string; left?: number; ms: number; startedAt: number } | null;
+  work: { kind: "gather" | "craft" | "fish"; nodeId?: string; recipeId?: string; left?: number; bite?: boolean; ms: number; startedAt: number } | null;
+  /** Pieces being performed within earshot, for the "now playing" line. */
+  performances: { sessionId: string; by: string; name: string }[];
+  setPerformances: (p: AppState["performances"]) => void;
   setWork: (w: AppState["work"]) => void;
   /** NPC whose crafting station is open, with the station kind. */
   station: { npcId: string; kind: string; name: string } | null;
@@ -104,6 +107,8 @@ export const useStore = create<AppState>((set) => ({
   setGuildInvite: (guildInvite) => set({ guildInvite }),
   work: null,
   setWork: (work) => set({ work }),
+  performances: [],
+  setPerformances: (performances) => set({ performances }),
   station: null,
   setStation: (station) => set({ station }),
   party: [],

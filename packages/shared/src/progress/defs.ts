@@ -16,6 +16,12 @@ export interface CharacterProgress {
   gather: { day: number; count: number };
   /** Running buffs: buff id to the time it ends. */
   buffs: Record<string, number>;
+  /** Fish caught on `day` (a UTC day index). */
+  fish: { day: number; count: number };
+  /** Saved scores by slot; an empty slot is null. */
+  scores: ({ name: string; text: string } | null)[];
+  /** Music XP earned on `day`, and the pieces already paid for that day. */
+  music: { day: number; xp: number; played: string[] };
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -26,6 +32,9 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
     professions: { ...(raw?.professions ?? {}) },
     gather: { day: raw?.gather?.day ?? -1, count: raw?.gather?.count ?? 0 },
     buffs: { ...(raw?.buffs ?? {}) },
+    fish: { day: raw?.fish?.day ?? -1, count: raw?.fish?.count ?? 0 },
+    scores: Array.from({ length: 5 }, (_, i) => raw?.scores?.[i] ?? null),
+    music: { day: raw?.music?.day ?? -1, xp: raw?.music?.xp ?? 0, played: [...(raw?.music?.played ?? [])] },
   };
 }
 

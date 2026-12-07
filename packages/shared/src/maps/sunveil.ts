@@ -127,8 +127,8 @@ export function buildSunveil(): MapDef {
   });
 
   const spawnPoints: { type: string; x: number; z: number; level: number; elite?: boolean }[] = [
-    { type: "cube_slime", x: 25, z: 55, level: 1 },
-    { type: "cube_slime", x: 30, z: 48, level: 1 },
+    { type: "cube_slime", x: 34, z: 56, level: 1 },
+    { type: "cube_slime", x: 36, z: 50, level: 1 },
     { type: "cube_slime", x: 48, z: 52, level: 2 },
     { type: "cube_slime", x: 55, z: 45, level: 2 },
     { type: "meadow_sprout", x: 20, z: 35, level: 3 },
@@ -179,6 +179,14 @@ export function buildSunveil(): MapDef {
     while (gy > 0 && [0, 4, 5, 11].includes(getSafe(map, x, gy, z))) gy--;
     return { id: `node_${i}`, type, position: { x: x + 0.5, y: gy + 1, z: z + 0.5 } };
   });
+
+  // Fishing spots sit on the pond, a step in from the quiet west, north and south banks
+  for (const [i, [x, z]] of [
+    [15.5, 54.5],
+    [17.5, 50.5],
+    [16.5, 57.5],
+  ].entries())
+    map.nodes.push({ id: `fish_${i}`, type: "fishing_spot", position: { x, y: 3, z } });
 
   map.spawn = { x: 40, y: highestSolidY(map, 40, 60) + 1.1, z: 60 };
   return map;

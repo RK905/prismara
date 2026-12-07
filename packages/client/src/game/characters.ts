@@ -961,6 +961,16 @@ export function animateCharacter(root: THREE.Group, anim: number, t: number) {
   p.armR.rotation.set(readyR || (run ? -stride * 0.9 : -breathe * 0.04), 0, restR - (run ? -0.05 : breathe * 0.02));
   p.head.rotation.set(run ? -0.08 : hurt ? 0.25 : 0, 0, run ? 0 : Math.sin(t * 1.1) * 0.035);
   p.rig.position.y = run ? Math.abs(Math.cos(t * 11)) * 0.05 : 0;
+  if (anim === 5) {
+    // performing: sway in time, arms up as if playing
+    const beat = Math.sin(t * 5);
+    p.torso.rotation.set(0.05, 0, beat * 0.09);
+    p.head.rotation.set(-0.08, 0, -beat * 0.12);
+    p.armL.rotation.set(-1.15 + beat * 0.25, 0, restL + 0.35);
+    p.armR.rotation.set(-1.15 - beat * 0.25, 0, restR - 0.35);
+    p.rig.position.y = Math.abs(Math.sin(t * 5)) * 0.035;
+    if (weapon) setArmed(weapon, false);
+  }
 
   const a = root.userData.attack as { style: AttackStyle; t0: number; dur: number; combo: number } | undefined;
   if (!a) return;

@@ -12,6 +12,19 @@ import {
   getMap,
   getSkill,
   ENCHANT_MATERIAL,
+  CLASS_INSTRUMENT,
+  FISH_BITE_MS,
+  FISH_CHARACTER_XP,
+  FISH_WAIT_MS,
+  FISHING_SPOT,
+  fishBlocker,
+  MUSIC_DAILY_XP,
+  parseScore,
+  PERFORM_COOLDOWN_MS,
+  rollCatch,
+  SCORE_NAME_MAX,
+  SCORE_SLOTS,
+  scoreXp,
   BUFFS,
   buffTotals,
   craftBlocker,
@@ -107,6 +120,11 @@ interface InternalPlayer {
   gathering?: { nodeId: string; doneAt: number; x: number; z: number };
   /** A forge batch in progress, one item every CRAFT_MS. */
   crafting?: { recipeId: string; npcId: string; left: number; nextAt: number };
+  /** A line in the water. `biteUntil` is set once something bites. */
+  fishing?: { nodeId: string; biteAt: number; biteUntil?: number; x: number; z: number };
+  /** A piece being performed, and the XP it pays if it is finished. */
+  performing?: { endsAt: number; xp: number; key: string; x: number; z: number };
+  lastPerformAt?: number;
   seq: number;
   vx: number;
   vz: number;
@@ -343,6 +361,9 @@ export class GameRoom extends Room<WorldState> {
       this.questEvent(client, "visit", this.mapId);
       client.send("quests", { state: quests });
       client.send("progress", progress);
+      for (const [sid, perf] of this.performances) {
+        if (sid !== client.sessionId) client.send("perform", { ...perf.msg, sessionId: sid, elapsed: Date.now() - perf.startedAt });
+      }
       client.send("map_meta", {
         mapId: this.mapId,
         size: this.map.size,
@@ -370,6 +391,7 @@ export class GameRoom extends Room<WorldState> {
     if (internal && player) {
       await this.persistPlayer(client.sessionId);
       if (internal.partyId) this.leaveParty(client.sessionId);
+      this.stopPerformance(client.sessionId, internal, false);
       guildOnLeave(internal.characterId, client);
       this.pushChat("system", "System", `${player.name} left`);
     }
@@ -504,6 +526,24 @@ export class GameRoom extends Room<WorldState> {
       case "craft_cancel":
         this.stopWork(client, internal);
         break;
+      case "reel":
+        this.handleReel(client, player, internal);
+        break;
+      case "score_save":
+        this.handleScoreSave(client, internal, msg.slot, msg.name, msg.text);
+        break;
+      case "score_delete":
+        if (Number.isInteger(msg.slot) && msg.slot >= 0 && msg.slot < SCORE_SLOTS) {
+          internal.progress.scores[msg.slot] = null;
+          client.send("progress", internal.progress);
+        }
+        break;
+      case "perform":
+        this.handlePerform(client, player, internal, msg.slot);
+        break;
+      case "perform_stop":
+        this.stopPerformance(client.sessionId, internal, false);
+        break;
       case "lfg_post":
         this.handleLfgPost(client, player, internal, msg.activity, msg.note);
         break;
@@ -570,7 +610,7 @@ export class GameRoom extends Room<WorldState> {
     player.yaw = msg.yaw;
     internal.vx = msg.vx;
     internal.vz = msg.vz;
-    player.anim = distXZ > 0.02 ? 1 : 0;
+    player.anim = distXZ > 0.02 ? 1 : internal.performing ? 5 : 0;
   }
 
   private handleSkill(
@@ -965,15 +1005,18 @@ export class GameRoom extends Room<WorldState> {
 
   /** Drop whatever the player was mining or forging. Safe to call when they were doing neither. */
   private stopWork(client: Client | undefined, internal: InternalPlayer, reason?: string) {
-    if (!internal.gathering && !internal.crafting) return;
+    if (internal.performing && client) this.stopPerformance(client.sessionId, internal, false);
+    if (!internal.gathering && !internal.crafting && !internal.fishing) return;
     internal.gathering = undefined;
     internal.crafting = undefined;
+    internal.fishing = undefined;
     client?.send("work", { kind: null, reason });
   }
 
   private handleGather(client: Client, player: PlayerState, internal: InternalPlayer, nodeId: string) {
-    if (player.dead || internal.gathering) return;
+    if (player.dead || internal.gathering || internal.fishing) return;
     const node = this.state.nodes.get(nodeId);
+    if (node?.type === FISHING_SPOT) return this.handleCast(client, player, internal, nodeId);
     const type = node && NODE_TYPES[node.type];
     if (!node || !type || !node.ready) return;
     if (dist(player.x, player.y, player.z, node.x, node.y, node.z) > GATHER_RANGE) return;
@@ -1078,6 +1121,145 @@ export class GameRoom extends Room<WorldState> {
         client.send("work", { kind: "craft", recipeId: c.recipeId, left: c.left, ms: CRAFT_MS });
       }
     }
+  }
+
+  /* ---------------------------------------------------------------- fishing */
+
+  private caughtToday(internal: InternalPlayer): number {
+    const today = utcDay(Date.now());
+    if (internal.progress.fish.day !== today) internal.progress.fish = { day: today, count: 0 };
+    return internal.progress.fish.count;
+  }
+
+  private handleCast(client: Client, player: PlayerState, internal: InternalPlayer, nodeId: string) {
+    const node = this.state.nodes.get(nodeId);
+    if (!node || dist(player.x, player.y, player.z, node.x, node.y, node.z) > GATHER_RANGE + 1) return;
+    const blocker = fishBlocker(this.caughtToday(internal));
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    this.stopWork(client, internal);
+    player.mount = "";
+    const wait = FISH_WAIT_MS[0] + Math.random() * (FISH_WAIT_MS[1] - FISH_WAIT_MS[0]);
+    internal.fishing = { nodeId, biteAt: Date.now() + wait, x: player.x, z: player.z };
+    client.send("work", { kind: "fish", nodeId });
+  }
+
+  private tickFishing(sessionId: string, player: PlayerState, internal: InternalPlayer, now: number) {
+    const f = internal.fishing!;
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    if (!client) return;
+    if (Math.hypot(player.x - f.x, player.z - f.z) > 0.6) return this.stopWork(client, internal);
+    if (!f.biteUntil && now >= f.biteAt) {
+      f.biteUntil = now + FISH_BITE_MS;
+      client.send("work", { kind: "fish", nodeId: f.nodeId, bite: true, ms: FISH_BITE_MS });
+    } else if (f.biteUntil && now > f.biteUntil) {
+      this.stopWork(client, internal, "It got away");
+    }
+  }
+
+  /** The player pulled the line. Only a pull during the bite window lands anything. */
+  private handleReel(client: Client, player: PlayerState, internal: InternalPlayer) {
+    const f = internal.fishing;
+    if (!f) return;
+    if (!f.biteUntil) return this.stopWork(client, internal, "Too early: nothing was on the line");
+    internal.fishing = undefined;
+    client.send("work", { kind: null });
+
+    const c = rollCatch(internal.progress.professions.fishing ?? 0, Math.random());
+    if (c.itemId) {
+      if (!this.addItem(internal, c.itemId, 1)) {
+        client.send("notice", { text: "Your bag is full" });
+        return;
+      }
+      client.send("loot", { itemId: c.itemId, qty: 1 });
+    } else if (c.shards) {
+      const amount = c.shards[0] + Math.floor(Math.random() * (c.shards[1] - c.shards[0] + 1));
+      player.shards += amount;
+      client.send("notice", { text: `You hooked a pouch of ${amount} shards` });
+    }
+    internal.progress.fish.count = this.caughtToday(internal) + 1;
+    this.grantProfessionXp(client, internal, "fishing", c.xp);
+    this.grantXp(client.sessionId, player, internal, FISH_CHARACTER_XP);
+    this.sendBag(client, player, internal);
+    client.send("progress", internal.progress);
+  }
+
+  /* ------------------------------------------------------------------ music */
+
+  private performances = new Map<string, { startedAt: number; msg: { by: string; name: string; text: string; instrument: string } }>();
+
+  private handleScoreSave(client: Client, internal: InternalPlayer, slot: number, rawName: string, rawText: string) {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= SCORE_SLOTS) return;
+    const text = String(rawText ?? "").trim();
+    const parsed = parseScore(text);
+    if (parsed.error) {
+      client.send("notice", { text: parsed.error });
+      return;
+    }
+    // names are shown to other players, so keep them to plain characters
+    const name = String(rawName ?? "").replace(/[^A-Za-z0-9 '\-]/g, "").replace(/\s+/g, " ").trim().slice(0, SCORE_NAME_MAX) || "Untitled";
+    internal.progress.scores[slot] = { name, text };
+    client.send("progress", internal.progress);
+    client.send("notice", { text: `Saved "${name}"` });
+  }
+
+  private handlePerform(client: Client, player: PlayerState, internal: InternalPlayer, slot: number) {
+    if (player.dead) return;
+    const score = Number.isInteger(slot) ? internal.progress.scores[slot] : null;
+    if (!score) return;
+    const now = Date.now();
+    if (now - (internal.lastPerformAt ?? 0) < PERFORM_COOLDOWN_MS) {
+      client.send("notice", { text: "Catch your breath before the next piece" });
+      return;
+    }
+    // re-check on the way out: a saved score is still only trusted after parsing
+    const parsed = parseScore(score.text);
+    if (parsed.error) {
+      client.send("notice", { text: parsed.error });
+      return;
+    }
+    this.stopWork(client, internal);
+    internal.lastPerformAt = now;
+    player.mount = "";
+    player.anim = 5;
+    internal.performing = { endsAt: now + parsed.durationMs + 400, xp: scoreXp(parsed), key: score.text, x: player.x, z: player.z };
+    const msg = { by: player.name, name: score.name, text: score.text, instrument: CLASS_INSTRUMENT[player.classId] ?? "lute" };
+    this.performances.set(client.sessionId, { startedAt: now, msg });
+    this.broadcast("perform", { ...msg, sessionId: client.sessionId, elapsed: 0 });
+  }
+
+  /** End a performance. Only a piece played to the end pays, once per piece per day, up to the daily cap. */
+  private stopPerformance(sessionId: string, internal: InternalPlayer, finished: boolean) {
+    const perf = internal.performing;
+    if (!perf) return;
+    internal.performing = undefined;
+    this.performances.delete(sessionId);
+    const player = this.state.players.get(sessionId);
+    if (player && player.anim === 5) player.anim = 0;
+    this.broadcast("perform_stop", { sessionId });
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    if (!finished || !client) return;
+
+    const today = utcDay(Date.now());
+    const music = internal.progress.music;
+    if (music.day !== today) internal.progress.music = { day: today, xp: 0, played: [] };
+    const m = internal.progress.music;
+    if (m.played.includes(perf.key)) {
+      client.send("notice", { text: "Lovely. This piece has already paid out today." });
+      return;
+    }
+    const xp = Math.min(perf.xp, MUSIC_DAILY_XP - m.xp);
+    if (xp <= 0) {
+      client.send("notice", { text: "You've earned all the music XP you can today" });
+      return;
+    }
+    m.xp += xp;
+    m.played.push(perf.key);
+    this.grantProfessionXp(client, internal, "music", xp);
+    client.send("progress", internal.progress);
+    client.send("notice", { text: `Performance complete: +${xp} Music XP` });
   }
 
   /** Remove `qty` of an item across stacks. Callers check the bag holds enough first. */
@@ -1545,6 +1727,11 @@ export class GameRoom extends Room<WorldState> {
       }
       if (player.anim === 2 && this.state.tick % 10 === 0) player.anim = 0;
       if (internal.gathering || internal.crafting) this.tickWork(sid, player, internal, now);
+      if (internal.fishing) this.tickFishing(sid, player, internal, now);
+      if (internal.performing) {
+        if (Math.hypot(player.x - internal.performing.x, player.z - internal.performing.z) > 0.6) this.stopPerformance(sid, internal, false);
+        else if (now >= internal.performing.endsAt) this.stopPerformance(sid, internal, true);
+      }
     });
 
     // Spent veins come back
@@ -1673,7 +1860,7 @@ export class GameRoom extends Room<WorldState> {
     let dmg = amount * (source ? levelThreatMul(source.level - player.level) : 1);
     if (Date.now() < internal.guardUntil) dmg *= 1 - (internal.guardBlock ?? 0.55);
     dmg *= 1 - buffTotals(internal.progress.buffs, Date.now()).guardPct;
-    this.stopWork(this.clients.find((c) => c.sessionId === sessionId), internal);
+    this.stopWork(this.clients.find((c) => c.sessionId === sessionId), internal, "Interrupted: you took a hit");
     dmg = Math.max(1, Math.round(dmg * (100 / (100 + internal.defBonus * 5))));
     player.hp = Math.max(0, player.hp - dmg);
     player.anim = 3;

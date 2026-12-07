@@ -68,6 +68,12 @@ const GLYPHS: Record<string, ReactElement> = {
       <path d="M8.5 13h7" stroke="#ffd0dc" strokeWidth="1.6" strokeLinecap="round" />
     </>
   ),
+  fish: (
+    <>
+      <path d="M3 12c3-4.500 9-5.500 13-2.500l4.500-3v11l-4.500-3c-4 3-10 2-13-2.500z" fill="#ffb86b" stroke="#24183a" strokeWidth="1.400" strokeLinejoin="round" />
+      <circle cx="7.500" cy="11.200" r="1.100" fill="#24183a" />
+    </>
+  ),
   ore: (
     <>
       <path d="M4 16.5 6.5 9l5-3.500 6.500 2 2.500 6-2.500 5.500H7z" fill="#8f8a9c" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />

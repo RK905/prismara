@@ -2,6 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CLASSES,
   ENCHANT_MATERIAL,
+  CLASS_INSTRUMENT,
+  EXAMPLE_SCORES,
+  FISH_DAILY_CAP,
+  INSTRUMENT_NAMES,
+  MUSIC_DAILY_XP,
+  SCORE_MAX_LENGTH,
+  SCORE_NAME_MAX,
+  parseScore,
   BUFFS,
   CRAFT_MAX_BATCH,
   GATHER_DAILY_CAP,
@@ -65,6 +73,7 @@ import {
 } from "@prismara/shared";
 import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
+import { playScore, type Playback } from "../game/audio";
 import { useStore } from "./store";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
@@ -181,6 +190,12 @@ export function GameView() {
   const [showSkills, setShowSkills] = useState(false);
   const [showParty, setShowParty] = useState(false);
   const work = useStore((s) => s.work);
+  const performances = useStore((s) => s.performances);
+  const [showMusic, setShowMusic] = useState(false);
+  const [scoreSlot, setScoreSlot] = useState(0);
+  const [scoreName, setScoreName] = useState("");
+  const [scoreText, setScoreText] = useState("");
+  const preview = useRef<Playback | null>(null);
   const station = useStore((s) => s.station);
   const guild = useStore((s) => s.guild);
   const guildInvite = useStore((s) => s.guildInvite);
@@ -247,6 +262,18 @@ export function GameView() {
     return () => clearInterval(id);
   }, [showParty]);
 
+  // opening the composer, or picking another slot, loads what is saved there
+  useEffect(() => {
+    if (!showMusic) {
+      preview.current?.stop();
+      preview.current = null;
+      return;
+    }
+    const saved = useStore.getState().progress.scores[scoreSlot];
+    setScoreName(saved?.name ?? "");
+    setScoreText(saved?.text ?? "");
+  }, [showMusic, scoreSlot]);
+
   // online status and levels drift, so the roster refreshes while the window is open
   useEffect(() => {
     if (!showGuild) return;
@@ -260,7 +287,7 @@ export function GameView() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (document.activeElement?.tagName === "INPUT") return;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "")) return;
       if (e.code === "KeyI" || e.code === "KeyB") setShowInv((v) => !v);
       if (e.code === "KeyH") setShowKeys((v) => !v);
       if (e.code === "KeyL" || e.code === "KeyJ") setShowQuests((v) => !v);
@@ -268,11 +295,18 @@ export function GameView() {
       if (e.code === "KeyO") {
         setShowParty((v) => !v);
         setShowGuild(false);
+        setShowMusic(false);
+      }
+      if (e.code === "KeyM") {
+        setShowMusic((v) => !v);
+        setShowParty(false);
+        setShowGuild(false);
       }
       // G removes a block while building at home, so the guild window is menu-only there
       if (e.code === "KeyG" && useStore.getState().mapId !== "housing") {
         setShowGuild((v) => !v);
         setShowParty(false);
+        setShowMusic(false);
       }
       if (e.code === "Escape") {
         setShowInv(false);
@@ -280,6 +314,7 @@ export function GameView() {
         setShowSkills(false);
         setShowParty(false);
         setShowGuild(false);
+        setShowMusic(false);
         useStore.getState().setStation(null);
         useStore.getState().setDialogue(null);
         useStore.getState().setShop(null);
@@ -331,6 +366,8 @@ export function GameView() {
     .filter(([id, until]) => BUFFS[id] && until > Date.now())
     .map(([id, until]) => ({ ...BUFFS[id], mins: Math.max(1, Math.ceil((until - Date.now()) / 60_000)) }));
   const gatheredToday = progress.gather.day === utcDay(Date.now()) ? progress.gather.count : 0;
+  const fishToday = progress.fish.day === utcDay(Date.now()) ? progress.fish.count : 0;
+  const musicToday = progress.music.day === utcDay(Date.now()) ? progress.music.xp : 0;
   const lifeSkill = (id: ProfessionId) => {
     const bar = professionBar(progress.professions[id] ?? 0);
     return (
@@ -459,6 +496,20 @@ export function GameView() {
               <kbd>O</kbd>
             </button>
             <button
+              className={`menu-btn ${showMusic ? "on" : ""}`}
+              onClick={() => {
+                setShowMusic((v) => !v);
+                setShowParty(false);
+                setShowGuild(false);
+              }}
+              title="Music (M)"
+            >
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+                <path d="M9 4.500 19 2.500v12.200a3 3 0 1 1-2-2.800V7.200l-6 1.200v8.300a3 3 0 1 1-2-2.800z" />
+              </svg>
+              <kbd>M</kbd>
+            </button>
+            <button
               className={`menu-btn ${showGuild ? "on" : ""}`}
               onClick={() => {
                 setShowGuild((v) => !v);
@@ -487,6 +538,20 @@ export function GameView() {
             <div className="work-track">
               <i style={{ animationDuration: `${work.ms}ms` }} />
             </div>
+          </div>
+        )}
+        {performances.length > 0 && (
+          <div className="now-playing">
+            {performances.map((p) => (
+              <span key={p.sessionId}>
+                ♪ {p.by} is playing <b>{p.name}</b>
+              </span>
+            ))}
+          </div>
+        )}
+        {work?.kind === "fish" && !dialogue && (
+          <div className={`interact-prompt fish ${work.bite ? "bite" : ""}`} key={work.bite ? "bite" : "wait"}>
+            <kbd>E</kbd> {work.bite ? "Reel in!" : "Waiting for a bite…"}
           </div>
         )}
         {hud.prompt && !dialogue && !shop && !station && !work && (
@@ -612,7 +677,7 @@ export function GameView() {
         </div>
 
         {/* ── key legend ───────────────────────────────── */}
-        {showKeys && !showInv && !showSkills && !showParty && !showGuild && !station && (
+        {showKeys && !showInv && !showSkills && !showParty && !showGuild && !showMusic && !station && (
           <div className="key-legend">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
             <div><kbd>Space</kbd> Jump</div>
@@ -621,7 +686,7 @@ export function GameView() {
             <div><kbd>1</kbd>–<kbd>5</kbd> Skills</div>
             <div><kbd>E</kbd> Talk / Travel</div>
             <div><kbd>I</kbd> Bag <kbd>K</kbd> Skills</div>
-            <div><kbd>O</kbd> Party <kbd>G</kbd> Guild</div>
+            <div><kbd>O</kbd> Party <kbd>G</kbd> Guild <kbd>M</kbd> Music</div>
             {progress.mounts.length > 0 && (
               <div>
                 <kbd>V</kbd> Mount
@@ -927,7 +992,10 @@ export function GameView() {
             </div>
             <div className="sk-foot">You earn 1 skill point per level. Each rank adds damage or effect and trims the cooldown.</div>
             <div className="shop-head life-head">
-              Life skills <small>Veins today: {gatheredToday} / {GATHER_DAILY_CAP}</small>
+              Life skills{" "}
+              <small>
+                Veins today: {gatheredToday} / {GATHER_DAILY_CAP} · Fish today: {fishToday} / {FISH_DAILY_CAP}
+              </small>
             </div>
             <div className="life-skills">{(Object.keys(PROFESSIONS) as ProfessionId[]).map(lifeSkill)}</div>
           </div>
@@ -1287,6 +1355,153 @@ export function GameView() {
           </div>
         )}
 
+        {/* ── music ────────────────────────────────────── */}
+        {showMusic &&
+          !shop &&
+          (() => {
+            const parsed = parseScore(scoreText.trim());
+            const saved = progress.scores[scoreSlot];
+            const dirty = !saved || saved.text !== scoreText.trim() || saved.name !== (scoreName.trim() || "Untitled");
+            const instrument = CLASS_INSTRUMENT[vitals.classId] ?? "lute";
+            const performingNow = performances.some((p) => p.by === vitals.name);
+            const stopPreview = () => {
+              preview.current?.stop();
+              preview.current = null;
+            };
+            return (
+              <div className="bag-window party-window music-window">
+                <div className="win-title">
+                  Music
+                  <button className="win-close" onClick={() => setShowMusic(false)} aria-label="Close">
+                    ×
+                  </button>
+                </div>
+                <div className="music-top">
+                  {lifeSkill("music")}
+                  <div className="music-meta">
+                    <span>
+                      Instrument: <b>{INSTRUMENT_NAMES[instrument]}</b>
+                    </span>
+                    <span>
+                      Music XP today: {musicToday} / {MUSIC_DAILY_XP}
+                    </span>
+                  </div>
+                </div>
+                <div className="music-slots">
+                  {progress.scores.map((sc, i) => (
+                    <button key={i} className={`music-slot ${i === scoreSlot ? "on" : ""} ${sc ? "" : "empty"}`} onClick={() => setScoreSlot(i)}>
+                      <small>Slot {i + 1}</small>
+                      <b>{sc?.name ?? "Empty"}</b>
+                    </button>
+                  ))}
+                </div>
+                <div className="pf-form">
+                  <input value={scoreName} onChange={(e) => setScoreName(e.target.value)} placeholder="Name of the piece" maxLength={SCORE_NAME_MAX} />
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const ex = EXAMPLE_SCORES[Number(e.target.value)];
+                      if (ex) {
+                        setScoreName(ex.name);
+                        setScoreText(ex.text);
+                      }
+                    }}
+                  >
+                    <option value="">Load an example…</option>
+                    {EXAMPLE_SCORES.map((ex, i) => (
+                      <option key={ex.name} value={i}>
+                        {ex.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <textarea
+                  className="music-score"
+                  value={scoreText}
+                  onChange={(e) => setScoreText(e.target.value.toUpperCase())}
+                  placeholder="P5 S2 E5 D5 C5 D5 | E5 E5 S3 E5"
+                  maxLength={SCORE_MAX_LENGTH}
+                  spellCheck={false}
+                  rows={3}
+                />
+                <div className={`music-status ${scoreText.trim() && parsed.error ? "bad" : ""}`}>
+                  <span>
+                    {!scoreText.trim()
+                      ? "Type notes to begin."
+                      : (parsed.error ?? `${parsed.notes.length} notes · ${(parsed.durationMs / 1000).toFixed(1)}s`)}
+                  </span>
+                  <span>
+                    {scoreText.length} / {SCORE_MAX_LENGTH}
+                  </span>
+                </div>
+                <div className="music-actions">
+                  <button
+                    className="shop-buy"
+                    disabled={!!parsed.error}
+                    onClick={() => {
+                      stopPreview();
+                      preview.current = playScore(parsed, instrument);
+                    }}
+                  >
+                    Preview
+                  </button>
+                  <button className="shop-buy" onClick={stopPreview}>
+                    Stop preview
+                  </button>
+                  <button
+                    className="shop-buy"
+                    disabled={!!parsed.error || !dirty}
+                    onClick={() => worldRef.current?.send({ type: "score_save", slot: scoreSlot, name: scoreName.trim(), text: scoreText.trim() })}
+                  >
+                    {dirty ? "Save to slot" : "Saved"}
+                  </button>
+                  {saved && (
+                    <button
+                      className="shop-buy danger"
+                      onClick={() => {
+                        worldRef.current?.send({ type: "score_delete", slot: scoreSlot });
+                        setScoreName("");
+                        setScoreText("");
+                      }}
+                    >
+                      Clear slot
+                    </button>
+                  )}
+                  <span className="guild-spacer" />
+                  {performingNow ? (
+                    <button className="shop-buy main" onClick={() => worldRef.current?.send({ type: "perform_stop" })}>
+                      Stop performing
+                    </button>
+                  ) : (
+                    <button
+                      className="shop-buy main"
+                      disabled={!saved || dirty}
+                      title={!saved || dirty ? "Save the piece first" : "Everyone nearby will hear it"}
+                      onClick={() => {
+                        stopPreview();
+                        worldRef.current?.send({ type: "perform", slot: scoreSlot });
+                      }}
+                    >
+                      Perform
+                    </button>
+                  )}
+                </div>
+                <div className="music-help">
+                  <span>
+                    <b>C D E F G A B</b> notes, <b>#</b> sharp, a digit sets the octave (<b>C5</b>)
+                  </span>
+                  <span>
+                    <b>R</b> rest · <b>S1–S4</b> note length · <b>V1–V9</b> loudness
+                  </span>
+                  <span>
+                    <b>P1–P9</b> speed · <b>M0–M3</b> motion · spaces and <b>|</b> are ignored
+                  </span>
+                  <span>Stand still to perform. A finished piece pays Music XP once a day.</span>
+                </div>
+              </div>
+            );
+          })()}
+
         {/* ── forge ────────────────────────────────────── */}
         {station && !shop && (
           <div className="bag-window party-window forge-window">
@@ -1303,7 +1518,7 @@ export function GameView() {
                 ×
               </button>
             </div>
-            <div className="life-skills">{(Object.keys(PROFESSIONS) as ProfessionId[]).map(lifeSkill)}</div>
+            <div className="life-skills">{(["mining", "smithing"] as ProfessionId[]).map(lifeSkill)}</div>
             <div className="shop-head">
               Recipes <small>Each item takes about a second. A hit or walking away stops the batch.</small>
             </div>

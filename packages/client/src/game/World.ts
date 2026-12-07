@@ -24,6 +24,11 @@ import {
   skillUnlocked,
   skillsUnlockedAt,
   GATHER_RANGE,
+  FISHING_SPOT,
+  PERFORM_RANGE,
+  fishBlocker,
+  parseScore,
+  type Instrument,
   NODE_TYPES,
   gatherBlocker,
   utcDay,
@@ -34,6 +39,7 @@ import {
   type MapId,
 } from "@prismara/shared";
 import { gameServerUrl } from "../net/api";
+import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
 import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, makeNameTag, triggerAttack, type AttackStyle } from "./characters";
 import { BORDER, buildTerrain, disposeGroup, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
@@ -128,6 +134,8 @@ export class World {
   dropMeshes = new Map<string, THREE.Group>();
   nodeMeshes = new Map<string, THREE.Group>();
   private lastSwing = 0;
+  private bobber: THREE.Mesh | null = null;
+  private performing = new Map<string, { by: string; name: string; playback: Playback | null; note: THREE.Sprite }>();
   floaters: DamageFloater[] = [];
 
   clock = new THREE.Clock();
@@ -406,8 +414,22 @@ export class World {
         if (msg.reason) store.showToast(msg.reason);
         return;
       }
-      store.setWork({ kind: msg.kind, nodeId: msg.nodeId, recipeId: msg.recipeId, left: msg.left, ms: msg.ms ?? 1000, startedAt: performance.now() });
+      store.setWork({ kind: msg.kind, nodeId: msg.nodeId, recipeId: msg.recipeId, left: msg.left, bite: (msg as any).bite, ms: msg.ms ?? 1000, startedAt: performance.now() });
     });
+    room.onMessage("perform", (msg: { sessionId: string; by: string; name: string; text: string; instrument: Instrument; elapsed: number }) => {
+      this.endPerformance(msg.sessionId);
+      // the server already checked the score; parse again so a bad one can never reach the synth
+      const parsed = parseScore(msg.text);
+      if (parsed.error) return;
+      const playback = playScore(parsed, msg.instrument, msg.elapsed);
+      playback?.setVolume(0);
+      const note = makeNoteSprite();
+      this.entityGroup.add(note);
+      this.performing.set(msg.sessionId, { by: msg.by, name: msg.name, playback, note });
+      if (msg.sessionId !== this.localId)
+        useStore.getState().pushChat({ channel: "system", from: "Music", text: `${msg.by} begins to play "${msg.name}".`, at: Date.now() });
+    });
+    room.onMessage("perform_stop", (msg: { sessionId: string }) => this.endPerformance(msg.sessionId));
     room.onMessage("quests", (msg: { state: QuestState; accepted?: string; completed?: string }) => {
       const store = useStore.getState();
       store.setQuests(msg.state);
@@ -612,7 +634,7 @@ export class World {
     state.nodes?.forEach((n: any, id: string) => {
       let g = this.nodeMeshes.get(id);
       if (!g) {
-        g = makeOreNode(n.type, id);
+        g = n.type === FISHING_SPOT ? makeFishingSpot() : makeOreNode(n.type, id);
         g.position.set(n.x, n.y, n.z);
         this.nodeMeshes.set(id, g);
         this.entityGroup.add(g);
@@ -786,7 +808,17 @@ export class World {
       } else mesh.scale.setScalar(1);
     }
     const work = useStore.getState().work;
+    this.updateBobber(work, t);
+    this.updatePerformances(t);
     for (const [id, g] of this.nodeMeshes) {
+      if (g.userData.fishing) {
+        (g.userData.rings as THREE.Mesh[]).forEach((ring, i) => {
+          const u = (t * 0.45 + i / 3) % 1;
+          ring.scale.setScalar(0.3 + u * 1.3);
+          (ring.material as THREE.MeshBasicMaterial).opacity = (1 - u) * 0.55;
+        });
+        continue;
+      }
       const pop = (g.userData.pop as number) || 0;
       if (pop > 0) g.userData.pop = pop - dt;
       // the vein being worked shudders with each swing
@@ -841,7 +873,7 @@ export class World {
     const state = this.room.state as any;
     const me = state.players?.get(this.localId);
     if (!me || me.dead) return;
-    const typing = document.activeElement?.tagName === "INPUT";
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "");
 
     let ix = 0;
     let iz = 0;
@@ -1074,10 +1106,23 @@ export class World {
     const state = this.room.state as any;
     let best: { kind: "npc" | "portal" | "node"; id: string; label: string } | null = null;
     let bestD = 3.2;
-    if (!useStore.getState().work) {
+    const working = useStore.getState().work;
+    // with a line in the water, E is the reel
+    if (working?.kind === "fish") return { kind: "node", id: working.nodeId ?? "", label: working.bite ? "Reel in!" : "Waiting for a bite… (E pulls the line early)" };
+    if (!working) {
       state.nodes?.forEach((n: any, id: string) => {
         if (!n.ready) return;
         const d = this.localPos.distanceTo(new THREE.Vector3(n.x, n.y, n.z));
+        if (n.type === FISHING_SPOT) {
+          // a line reaches further than an arm, so spots prompt from a little further out
+          if (d < GATHER_RANGE + 0.6 && (best === null || d < bestD)) {
+            bestD = d;
+            const fish = useStore.getState().progress.fish;
+            const blocker = fishBlocker(fish.day === utcDay(Date.now()) ? fish.count : 0);
+            best = { kind: "node", id, label: blocker ?? "Cast a line" };
+          }
+          return;
+        }
         if (d < Math.min(bestD, GATHER_RANGE - 0.4)) {
           bestD = d;
           const type = NODE_TYPES[n.type];
@@ -1102,11 +1147,64 @@ export class World {
     return best;
   }
 
+  /** The float on the water while fishing: it rides the ripples, then ducks under on a bite. */
+  private updateBobber(work: ReturnType<typeof useStore.getState>["work"], t: number) {
+    const node = work?.kind === "fish" && work.nodeId ? this.nodeMeshes.get(work.nodeId) : undefined;
+    if (!node) {
+      if (this.bobber) this.bobber.visible = false;
+      return;
+    }
+    if (!this.bobber) {
+      this.bobber = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshLambertMaterial({ color: 0xff5a6e, emissive: 0x7a1020 }));
+      this.entityGroup.add(this.bobber);
+    }
+    this.bobber.visible = true;
+    const dip = work!.bite ? -0.16 + Math.sin(t * 30) * 0.05 : Math.sin(t * 2.6) * 0.03;
+    this.bobber.position.set(node.position.x, node.position.y + 0.08 + dip, node.position.z);
+    this.facing = Math.atan2(node.position.x - this.localPos.x, node.position.z - this.localPos.z);
+  }
+
+  /** Fade each performance with distance and float a note over the player making it. */
+  private updatePerformances(t: number) {
+    if (!this.performing.size) return;
+    const heard: { sessionId: string; by: string; name: string }[] = [];
+    for (const [sid, perf] of this.performing) {
+      const mesh = this.playerMeshes.get(sid);
+      if (!mesh) {
+        perf.playback?.setVolume(0);
+        perf.note.visible = false;
+        continue;
+      }
+      const d = mesh.position.distanceTo(this.localPos);
+      const vol = Math.max(0, 1 - d / PERFORM_RANGE);
+      perf.playback?.setVolume(vol * vol);
+      perf.note.visible = true;
+      perf.note.position.set(mesh.position.x + Math.sin(t * 2.2) * 0.25, mesh.position.y + 2.5 + ((t * 0.5) % 1) * 0.5, mesh.position.z);
+      perf.note.material.opacity = 1 - ((t * 0.5) % 1);
+      if (vol > 0) heard.push({ sessionId: sid, by: perf.by, name: perf.name });
+    }
+    const shown = useStore.getState().performances;
+    if (shown.length !== heard.length || shown.some((p, i) => p.sessionId !== heard[i].sessionId)) useStore.getState().setPerformances(heard);
+  }
+
+  private endPerformance(sessionId: string) {
+    const perf = this.performing.get(sessionId);
+    if (!perf) return;
+    perf.playback?.stop();
+    this.entityGroup.remove(perf.note);
+    this.performing.delete(sessionId);
+    if (!this.performing.size) useStore.getState().setPerformances([]);
+  }
+
+  isPerforming(): boolean {
+    return this.performing.has(this.localId);
+  }
+
   interactNearest() {
     const it = this.nearestInteractable();
     if (!it) return;
     if (it.kind === "portal") this.send({ type: "portal", portalId: it.id });
-    else if (it.kind === "node") this.send({ type: "gather", nodeId: it.id });
+    else if (it.kind === "node") this.send(useStore.getState().work?.kind === "fish" ? { type: "reel" } : { type: "gather", nodeId: it.id });
     else this.send({ type: "interact", targetId: it.id });
   }
 
@@ -1480,6 +1578,7 @@ export class World {
     this.nodeMeshes.clear();
     useStore.getState().setWork(null);
     useStore.getState().setStation(null);
+    for (const sid of [...this.performing.keys()]) this.endPerformance(sid);
     for (const m of this.mountMeshes.values()) this.entityGroup.remove(m);
     this.mountMeshes.clear();
     this.portalGroup.clear();
@@ -1500,7 +1599,7 @@ export class World {
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
-    if (document.activeElement?.tagName === "INPUT") return;
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "")) return;
     this.keys.add(e.code);
     if (e.code.startsWith("Digit")) {
       const n = Number(e.code.replace("Digit", ""));
@@ -1588,6 +1687,7 @@ export class World {
 
   dispose() {
     this.running = false;
+    for (const sid of [...this.performing.keys()]) this.endPerformance(sid);
     cancelAnimationFrame(this.raf);
     this.room?.leave();
     window.removeEventListener("resize", this.onResize);
@@ -1660,6 +1760,61 @@ function makeOreNode(typeId: string, seedKey: string): THREE.Group {
   g.userData.tag = tag;
   g.userData.glint = glint;
   return g;
+}
+
+/** Ripples on the water with a label; fishing spots never run dry. */
+function makeFishingSpot(): THREE.Group {
+  const g = new THREE.Group();
+  const rings: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.5, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.03;
+    rings.push(ring);
+    g.add(ring);
+  }
+  const glint = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: spriteTexture("glint"), color: 0xbfe9ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  );
+  glint.position.y = 0.25;
+  glint.scale.setScalar(0.7);
+  const tag = makeNameTag("Fishing Spot", { style: "portal" });
+  tag.position.y = 1.1;
+  tag.scale.multiplyScalar(0.7);
+  const ore = new THREE.Group();
+  ore.add(glint);
+  g.add(ore, tag);
+  g.userData.fishing = true;
+  g.userData.rings = rings;
+  g.userData.ore = ore;
+  g.userData.tag = tag;
+  g.userData.glint = glint;
+  return g;
+}
+
+/** A musical note that floats up from a performer. */
+function makeNoteSprite(): THREE.Sprite {
+  const c = document.createElement("canvas");
+  c.width = c.height = 96;
+  const ctx = c.getContext("2d")!;
+  ctx.font = '900 80px "M PLUS Rounded 1c", Nunito, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = "#24183a";
+  ctx.strokeText("\u266A", 48, 52);
+  ctx.fillStyle = "#ffe27a";
+  ctx.fillText("\u266A", 48, 52);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  s.scale.setScalar(0.6);
+  s.renderOrder = 11;
+  return s;
 }
 
 function makeDrop() {

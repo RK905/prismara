@@ -65,6 +65,11 @@ export type ClientMessage =
   | { type: "gather"; nodeId: string }
   | { type: "craft"; npcId: string; recipeId: string; qty: number }
   | { type: "craft_cancel" }
+  | { type: "reel" }
+  | { type: "score_save"; slot: number; name: string; text: string }
+  | { type: "score_delete"; slot: number }
+  | { type: "perform"; slot: number }
+  | { type: "perform_stop" }
   | { type: "guild_info" }
   | { type: "guild_create"; name: string }
   | { type: "guild_invite"; targetName: string }
