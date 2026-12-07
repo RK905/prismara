@@ -17,7 +17,7 @@ export function mobStats(type: string, level: number): { hp: number; atk: number
     case "magma_golem":
       return { hp: 200 + L * 24, atk: 12 + L * 1.5, def: 10, xp: 48 + L * 10, shards: 12 + L };
     case "cinder_drake":
-      return { hp: 900 + L * 40, atk: 20 + L * 1.6, def: 12, xp: 400 + L * 20, shards: 120 };
+      return { hp: 1500 + L * 70, atk: 22 + L * 1.6, def: 12, xp: 400 + L * 20, shards: 120 };
     case "frost_hare":
       return { hp: 150 + L * 20, atk: 12 + L * 1.5, def: 7, xp: 44 + L * 10, shards: 12 + L };
     case "ice_shardling":
@@ -25,7 +25,7 @@ export function mobStats(type: string, level: number): { hp: number; atk: number
     case "snow_stalker":
       return { hp: 260 + L * 26, atk: 16 + L * 1.7, def: 12, xp: 60 + L * 12, shards: 16 + L };
     case "frost_colossus":
-      return { hp: 1500 + L * 50, atk: 26 + L * 1.8, def: 16, xp: 700 + L * 25, shards: 220 };
+      return { hp: 2600 + L * 100, atk: 28 + L * 1.8, def: 16, xp: 700 + L * 25, shards: 220 };
     default:
       return { hp: 50, atk: 5, def: 1, xp: 10, shards: 2 };
   }

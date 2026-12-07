@@ -5,6 +5,7 @@ import {
   BLOCKS,
   canAffordSkill,
   computeDamage,
+  levelThreatMul,
   EP_REGEN_DELAY_MS,
   EP_REGEN_PER_SEC,
   getMap,
@@ -85,6 +86,8 @@ interface InternalPlayer {
   skillCd: Map<string, number>;
   lastEpUse: number;
   guardUntil: number;
+  /** share of damage the active guard soaks, from the ranked skill */
+  guardBlock?: number;
   partyId: string;
   pendingInvite?: string;
   seq: number;
@@ -506,8 +509,8 @@ export class GameRoom extends Room<WorldState> {
     let gy = Math.floor(msg.y);
     while (gy > 0 && !isSolidAt(this.map, nx, gy - 0.1, nz)) gy--;
     while (gy < this.map.size.y - 2 && isSolidAt(this.map, nx, gy, nz)) gy++;
-    let ny = Math.max(0, Math.min(msg.y, gy + 0.05));
-    // Allow jump arc roughly
+    // Stand on the ground; never trust a height below it. Above it, allow a rough jump arc.
+    let ny = gy + 0.05;
     if (msg.y > gy + 0.2) ny = Math.min(msg.y, gy + 4);
 
     player.x = nx;
@@ -541,6 +544,7 @@ export class GameRoom extends Room<WorldState> {
 
     if (skill.blockReduction) {
       internal.guardUntil = now + 2500;
+      internal.guardBlock = skill.blockReduction;
     }
     if (skill.healMul) {
       player.hp = Math.min(player.maxHp, player.hp + player.maxHp * skill.healMul);
@@ -585,7 +589,7 @@ export class GameRoom extends Room<WorldState> {
 
       const mi = this.mobInternals.get(mobId);
       if (!mi) return;
-      const { damage, crit } = computeDamage(stats, mi.def, skill);
+      const { damage, crit } = computeDamage(stats, mi.def, skill, Math.random, mob.level - player.level);
       if (damage <= 0) return;
       mob.hp = Math.max(0, mob.hp - damage);
       events.push({ sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id });
@@ -1246,29 +1250,43 @@ export class GameRoom extends Room<WorldState> {
     internal.partyId = partyId;
     player.partyId = partyId;
     internal.pendingInvite = undefined;
-    this.broadcast("party_update", {
-      partyId,
-      members: [...members].map((sid) => this.state.players.get(sid)?.name).filter(Boolean),
-    });
+    this.sendPartyUpdate(partyId, members);
+  }
+
+  /** Tell a party's members (and nobody else in the room) who is in it. */
+  private sendPartyUpdate(partyId: string, members: Iterable<string>) {
+    const sids = [...members];
+    const names = sids.map((sid) => this.state.players.get(sid)?.name).filter(Boolean);
+    for (const c of this.clients) {
+      if (sids.includes(c.sessionId)) c.send("party_update", { partyId, members: names });
+    }
   }
 
   private leaveParty(sessionId: string) {
     const internal = this.internals.get(sessionId);
     const player = this.state.players.get(sessionId);
     if (!internal?.partyId) return;
-    const members = this.parties.get(internal.partyId);
+    const partyId = internal.partyId;
+    const members = this.parties.get(partyId);
     members?.delete(sessionId);
+    const clear = (sid: string) =>
+      this.clients.find((c) => c.sessionId === sid)?.send("party_update", { partyId: "", members: [] });
     if (members && members.size <= 1) {
+      // a party of one is no party: disband it
       for (const sid of members) {
         const mi = this.internals.get(sid);
         const mp = this.state.players.get(sid);
         if (mi) mi.partyId = "";
         if (mp) mp.partyId = "";
+        clear(sid);
       }
-      this.parties.delete(internal.partyId);
+      this.parties.delete(partyId);
+    } else if (members) {
+      this.sendPartyUpdate(partyId, members);
     }
     internal.partyId = "";
     if (player) player.partyId = "";
+    clear(sessionId);
   }
 
   private respawnPlayer(player: PlayerState, internal: InternalPlayer) {
@@ -1423,8 +1441,9 @@ export class GameRoom extends Room<WorldState> {
     const player = this.state.players.get(sessionId);
     const internal = this.internals.get(sessionId);
     if (!player || !internal || player.dead) return;
-    let dmg = amount;
-    if (Date.now() < internal.guardUntil) dmg *= 0.45;
+    const source = this.state.mobs.get(sourceId);
+    let dmg = amount * (source ? levelThreatMul(source.level - player.level) : 1);
+    if (Date.now() < internal.guardUntil) dmg *= 1 - (internal.guardBlock ?? 0.55);
     dmg = Math.max(1, Math.round(dmg * (100 / (100 + internal.defBonus * 5))));
     player.hp = Math.max(0, player.hp - dmg);
     player.anim = 3;
