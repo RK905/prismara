@@ -99,3 +99,9 @@ model RaidLockout {
 
   @@id([characterId, raidId, week])
 }
+
+/// A running world-wide total (monsters slain, fish caught), shown on the login screen.
+model WorldStat {
+  key   String @id
+  value Int    @default(0)
+}

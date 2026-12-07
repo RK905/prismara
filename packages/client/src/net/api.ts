@@ -60,6 +60,25 @@ export async function createCharacter(
   return data;
 }
 
+export interface WorldStats {
+  online: number;
+  heroes: number;
+  guilds: number;
+  raidClears: number;
+  monstersSlain: number;
+  fishCaught: number;
+}
+
+/** World totals for the login screen. Null when the server can't say: the screen just leaves them out. */
+export async function fetchWorldStats(): Promise<WorldStats | null> {
+  try {
+    const res = await fetch(`${API}/api/stats`);
+    return res.ok ? ((await res.json()) as WorldStats) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function gameServerUrl(): string {
   if (import.meta.env.VITE_GAME_URL) return import.meta.env.VITE_GAME_URL;
   const proto = location.protocol === "https:" ? "wss" : "ws";
