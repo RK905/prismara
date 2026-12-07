@@ -44,13 +44,14 @@ export interface ChannelInfo {
 
 export const VOXEL_SIZE = 1;
 
-export type ClassId = "bladewarden" | "embermage" | "pathfinder";
+export type ClassId = "bladewarden" | "embermage" | "pathfinder" | "duskblade";
 export type MapId = "solhaven" | "sunveil" | "housing" | "guild_house" | "hollow_prism" | "emberfall" | "frostmere" | "cinder_vault" | "glass_cathedral";
 
 export const CLASS_LABELS: Record<ClassId, string> = {
   bladewarden: "Bladewarden",
   embermage: "Embermage",
   pathfinder: "Pathfinder",
+  duskblade: "Duskblade",
 };
 
 export const MAP_LABELS: Record<MapId, string> = {

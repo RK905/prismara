@@ -248,6 +248,9 @@ function rollDrops(type: string): { itemId: string; qty: number }[] {
   return out;
 }
 
+/** Where a knocked-out player wakes up. */
+const TOWN_MAP = "solhaven";
+
 export class GameRoom extends Room<WorldState> {
   /** ROOM_CAPACITY in the environment overrides the default, for load tests and for tuning a deployment. */
   maxClients = Math.floor(Number(process.env.ROOM_CAPACITY)) || ROOM_CAPACITY;
@@ -796,7 +799,13 @@ export class GameRoom extends Room<WorldState> {
       case "respawn":
         if (!player.dead) break;
         if (this.raid && !this.raid.canRespawn()) client.send("notice", { text: "You stay down until the Seraph falls or the raid does." });
-        else this.respawnPlayer(player, internal);
+        else {
+          this.respawnPlayer(player, internal);
+          // out in the world a knockout sends you home: revive at the shrine in town, not next to what killed you
+          if (this.mapId !== TOWN_MAP && !isRaidMap(this.mapId)) {
+            client.send("transfer", { mapId: TOWN_MAP, channel: clampChannel(TOWN_MAP, this.channel ?? 1), atSpawn: true });
+          }
+        }
         break;
     }
   }

@@ -37,7 +37,7 @@ export function Gallery() {
     camera.position.set(cx, cy, 10);
     camera.lookAt(cx, cy, 0);
     camera.updateProjectionMatrix();
-    const classes: ClassId[] = ["bladewarden", "embermage", "pathfinder"];
+    const classes: ClassId[] = params.has("rogue") ? ["duskblade", "duskblade", "duskblade"] : ["bladewarden", "embermage", "pathfinder"];
     const all: THREE.Group[] = [];
     const angles = [0, 0.7, Math.PI];
     angles.forEach((angle, row) => {
@@ -50,6 +50,7 @@ export function Gallery() {
           eyes: i + 6 * (i % 3),
           outfit: i,
           ...(params.has("gear") ? GEAR_SETS[i] : {}),
+          ...(params.has("rogue") ? { weapon: ["thorn_dagger", "meadow_dagger", "prism_dagger", "frost_dagger", "", "ember_dagger"][i] } : {}),
         });
         c.position.set((i - 2.5) * 1.5, 1.7 - row * 2.1, 0);
         c.rotation.y = angle;

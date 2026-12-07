@@ -622,10 +622,11 @@ export class World {
       this.buildMinimapBase();
     });
 
-    room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string; channel?: number }) => {
+    room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string; channel?: number; atSpawn?: boolean }) => {
       const { token: t, selectedCharacterId } = useStore.getState();
       if (!t || !selectedCharacterId) return;
-      await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, mapId, msg.channel);
+      // arriving through a gate puts you at that gate; a revive puts you at the map's own spawn
+      await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, msg.atSpawn ? undefined : mapId, msg.channel);
     });
 
     room.onMessage("progress", (msg) => {
@@ -1571,7 +1572,7 @@ export class World {
 
   /** Visuals that sell an attack: sword arcs for melee, a travelling bolt or arrow for ranged. */
   private spawnAttackFx(style: AttackStyle, skillId: string, from: THREE.Vector3, facing: number, to: THREE.Vector3 | null) {
-    const color = skillId.startsWith("em_") ? 0xff8a3d : skillId.startsWith("pf_") ? 0x8dffb8 : 0x9fd0ff;
+    const color = skillId.startsWith("em_") ? 0xff8a3d : skillId.startsWith("pf_") ? 0x8dffb8 : skillId.startsWith("db_") ? 0xc9a6ff : 0x9fd0ff;
     const origin = from.clone();
     if (style === "slash") {
       this.slashCombo++;
@@ -1760,7 +1761,7 @@ export class World {
 
   private spawnSkillFx(skillId: string, x: number, y: number, z: number) {
     const color =
-      skillId === "levelup" ? 0xffe066 : skillId.startsWith("em_") ? 0xff7a3d : skillId.startsWith("pf_") ? 0x6dfcb0 : 0x7ab8ff;
+      skillId === "levelup" ? 0xffe066 : skillId.startsWith("em_") ? 0xff7a3d : skillId.startsWith("pf_") ? 0x6dfcb0 : skillId.startsWith("db_") ? 0xa77bff : 0x7ab8ff;
     const ring = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
       new THREE.MeshBasicMaterial({

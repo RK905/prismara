@@ -166,6 +166,11 @@ const SKILL_GLYPH: Record<string, string> = {
   pf_pierce: "arrow",
   pf_trap: "trap",
   pf_roll: "swirl",
+  db_fang: "sword",
+  db_flurry: "swirl",
+  db_veil: "dust",
+  db_throw: "arrow",
+  db_step: "dash",
 };
 
 const ITEM_GLYPH: Record<ItemType, string> = {
@@ -192,7 +197,7 @@ export function SkillIcon({ id, size }: { id: string; size?: number }) {
 }
 
 const SLOT_GLYPH: Record<string, string> = { head: "helm", chest: "armor", legs: "pants", accessory: "ring" };
-const WEAPON_GLYPH: Record<string, string> = { bladewarden: "sword", embermage: "staff", pathfinder: "bow" };
+const WEAPON_GLYPH: Record<string, string> = { bladewarden: "sword", embermage: "staff", pathfinder: "bow", duskblade: "sword" };
 
 /** Icon for an item: weapons by class, armour by slot, everything else by type. */
 export function ItemIcon({ item, type, size }: { item?: ItemDef; type?: ItemType; size?: number }) {

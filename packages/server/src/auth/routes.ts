@@ -2,6 +2,8 @@ import { Router, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import {
+  CLASSES,
+  ITEMS,
   MAX_CHARS_PER_ACCOUNT,
   starterLoadout,
   type Appearance,
@@ -123,7 +125,7 @@ authRouter.post("/characters", safe(async (req, res) => {
     res.status(400).json({ error: "Name must be 3–12 letters/numbers" });
     return;
   }
-  if (!["bladewarden", "embermage", "pathfinder"].includes(classId)) {
+  if (!(classId in CLASSES)) {
     res.status(400).json({ error: "Invalid class" });
     return;
   }
@@ -143,7 +145,7 @@ authRouter.post("/characters", safe(async (req, res) => {
   const inventory: InventorySlot[] = starterLoadout(classId);
   const equipment: Equipment = {};
   const weapon = inventory.find((i) =>
-    ["wooden_blade", "ember_rod", "reed_bow"].includes(i.itemId)
+    ITEMS[i.itemId]?.slot === "weapon"
   );
   const vest = inventory.find((i) => i.itemId === "cloth_vest");
   if (weapon) equipment.weapon = weapon.itemId;

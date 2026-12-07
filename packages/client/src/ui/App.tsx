@@ -204,6 +204,7 @@ const CLASS_INFO: { id: ClassId; role: string; blurb: string }[] = [
   { id: "bladewarden", role: "Melee · Tank", blurb: "Sword and shield. Guards allies, shatters foes." },
   { id: "embermage", role: "Ranged · Magic", blurb: "Bolts, novas and a blink through ash." },
   { id: "pathfinder", role: "Ranged · Agile", blurb: "Quick shots, volleys and a trail roll." },
+  { id: "duskblade", role: "Melee · Rogue", blurb: "Twin daggers, a smoke veil and a step through shade." },
 ];
 
 function Swatches({
