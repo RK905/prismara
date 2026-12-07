@@ -11,6 +11,7 @@ import {
 } from "@lumerus/shared";
 import { verifyToken } from "../auth/routes.js";
 import { prisma } from "../db.js";
+import { safe } from "../safe.js";
 import { deleteObject, getObject, putObject } from "../storage.js";
 import { pngBlocker } from "./png.js";
 
@@ -48,15 +49,15 @@ const info = (d: { id: string; slot: string; name: string; bytes: number; update
   updatedAt: d.updatedAt.getTime(),
 });
 
-designRouter.get("/", async (req, res) => {
+designRouter.get("/", safe(async (req, res) => {
   const own = await ownCharacter(req, res, req.query.characterId);
   if (!own) return;
   const designs = await prisma.design.findMany({ where: { characterId: own.character.id }, orderBy: { createdAt: "asc" } });
   res.json({ designs: designs.map(info) });
-});
+}));
 
 /** Create a design, or replace one when `id` is given. The body is the PNG itself. */
-designRouter.put("/", express.raw({ type: "image/png", limit: DESIGN_MAX_BYTES }), async (req, res) => {
+designRouter.put("/", express.raw({ type: "image/png", limit: DESIGN_MAX_BYTES }), safe(async (req, res) => {
   const own = await ownCharacter(req, res, req.query.characterId);
   if (!own) return;
   const now = Date.now();
@@ -96,12 +97,12 @@ designRouter.put("/", express.raw({ type: "image/png", limit: DESIGN_MAX_BYTES }
     : await prisma.design.create({ data: { characterId: own.character.id, slot, name, key, bytes: data.length } });
   if (existing) await deleteObject(existing.key).catch(() => undefined);
   res.json({ design: info(saved) });
-});
+}));
 
-designRouter.get("/:id/image", async (req, res) => {
+designRouter.get("/:id/image", safe(async (req, res) => {
   const own = await ownCharacter(req, res, req.query.characterId);
   if (!own) return;
-  const design = await prisma.design.findFirst({ where: { id: req.params.id, characterId: own.character.id } });
+  const design = await prisma.design.findFirst({ where: { id: String(req.params.id), characterId: own.character.id } });
   const data = design ? await getObject(design.key) : null;
   if (!data) {
     res.status(404).json({ error: "Design not found" });
@@ -109,12 +110,12 @@ designRouter.get("/:id/image", async (req, res) => {
   }
   res.set({ "Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" });
   res.send(data);
-});
+}));
 
-designRouter.delete("/:id", async (req, res) => {
+designRouter.delete("/:id", safe(async (req, res) => {
   const own = await ownCharacter(req, res, req.query.characterId);
   if (!own) return;
-  const design = await prisma.design.findFirst({ where: { id: req.params.id, characterId: own.character.id } });
+  const design = await prisma.design.findFirst({ where: { id: String(req.params.id), characterId: own.character.id } });
   if (!design) {
     res.status(404).json({ error: "Design not found" });
     return;
@@ -122,4 +123,4 @@ designRouter.delete("/:id", async (req, res) => {
   await prisma.design.delete({ where: { id: design.id } });
   await deleteObject(design.key).catch(() => undefined);
   res.json({ ok: true });
-});
+}));

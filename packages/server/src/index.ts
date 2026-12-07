@@ -8,6 +8,7 @@ import { authRouter } from "./auth/routes.js";
 import { designRouter } from "./designs/routes.js";
 import { GameRoom } from "./rooms/GameRoom.js";
 import { worldStats } from "./stats.js";
+import { safe } from "./safe.js";
 
 const PORT = Number(process.env.PORT || 2567);
 
@@ -27,7 +28,7 @@ const gameServer = new Server({
 gameServer.define("game", GameRoom).filterBy(["mapId", "housingOwnerId", "channel"]);
 
 /** Player counts per channel, straight from the matchmaker's room list. */
-app.get("/api/channels", async (req, res) => {
+app.get("/api/channels", safe(async (req, res) => {
   const mapId = String(req.query.mapId || "");
   if (!hasChannels(mapId)) return res.json({ channels: [] });
   const rooms = await matchMaker.query({ name: "game", mapId });
@@ -39,16 +40,24 @@ app.get("/api/channels", async (req, res) => {
     row.capacity = room.maxClients;
   }
   res.json({ channels });
-});
+}));
 
 /** Public world totals for the login screen. */
-app.get("/api/stats", async (_req, res) => {
+app.get("/api/stats", safe(async (_req, res) => {
   try {
     res.set("Cache-Control", "public, max-age=10").json(await worldStats());
   } catch {
     res.status(503).json({ error: "Stats unavailable" });
   }
+}));
+
+// a route that threw: answer that one request and keep serving everyone else
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error("Request failed:", err);
+  if (!res.headersSent) res.status(500).json({ error: "Something went wrong on our side. Try again." });
 });
+// the same for anything that slips past a room or a timer: log it, do not drop every player
+process.on("unhandledRejection", (reason) => console.error("Unhandled rejection:", reason));
 
 httpServer.listen(PORT, () => {
   console.log(`Lumerus server listening on http://localhost:${PORT}`);

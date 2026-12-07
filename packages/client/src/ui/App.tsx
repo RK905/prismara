@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CLASS_LABELS, MAX_CHARS_PER_ACCOUNT, type ClassId, type Appearance } from "@lumerus/shared";
 import { EYE_COLORS, EYE_SHAPES, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, eyeColorOf, eyeShapeOf } from "../game/characters";
-import { createCharacter, fetchMe, fetchWorldStats, login, register, type WorldStats } from "../net/api";
+import { SessionExpired, createCharacter, fetchMe, fetchWorldStats, login, register, type WorldStats } from "../net/api";
 import { useStore } from "./store";
 import { GameView } from "./GameView";
 import { CharacterPreview } from "./CharacterPreview";
@@ -274,6 +274,7 @@ function CreateScreen() {
       setCharacters(me.characters);
       selectCharacter(data.character.id);
     } catch (e) {
+      if (e instanceof SessionExpired) return useStore.getState().logout();
       setError(e instanceof Error ? e.message : "Failed");
     } finally {
       setBusy(false);
