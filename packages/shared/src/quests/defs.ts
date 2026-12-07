@@ -149,7 +149,7 @@ export const QUESTS: Record<string, QuestDef> = {
     rewards: {
       xp: 260,
       shards: 90,
-      classItem: { bladewarden: "meadow_blade", embermage: "meadow_staff", pathfinder: "meadow_bow" },
+      classItem: { bladewarden: "meadow_blade", embermage: "meadow_staff", pathfinder: "meadow_bow", duskblade: "meadow_dagger" },
     },
   },
   hollow_warden: {

@@ -29,6 +29,7 @@ export type Instrument = "lute" | "bell" | "drum";
 /** One instrument per class flavour. The grammar is the same for all three. */
 export const CLASS_INSTRUMENT: Record<string, Instrument> = {
   pathfinder: "lute",
+  duskblade: "lute",
   embermage: "bell",
   bladewarden: "drum",
 };

@@ -18,7 +18,7 @@ export interface ItemDef {
   /** For furniture / placeable */
   placeBlockId?: number;
   /** Only this class can equip it (weapons). */
-  classId?: "bladewarden" | "embermage" | "pathfinder";
+  classId?: "bladewarden" | "embermage" | "pathfinder" | "duskblade";
   /** Minimum character level to equip. */
   level?: number;
   /** Mount this item teaches when used. */
@@ -57,6 +57,75 @@ export const ITEMS: Record<string, ItemDef> = {
     value: 20,
     rarity: "common",
     description: "Starter staff for Embermages.",
+  },
+  thorn_dagger: {
+    id: "thorn_dagger",
+    classId: "duskblade",
+    name: "Thorn Daggers",
+    type: "weapon",
+    slot: "weapon",
+    stackable: false,
+    maxStack: 1,
+    atk: 4,
+    value: 20,
+    rarity: "common",
+    description: "Starter blades for Duskblades.",
+  },
+  meadow_dagger: {
+    id: "meadow_dagger",
+    classId: "duskblade",
+    level: 4,
+    name: "Meadow Fangs",
+    type: "weapon",
+    slot: "weapon",
+    stackable: false,
+    maxStack: 1,
+    atk: 10,
+    value: 80,
+    rarity: "uncommon",
+    description: "A matched pair, light as grass.",
+  },
+  prism_dagger: {
+    id: "prism_dagger",
+    classId: "duskblade",
+    level: 8,
+    name: "Prism Fangs",
+    type: "weapon",
+    slot: "weapon",
+    stackable: false,
+    maxStack: 1,
+    atk: 18,
+    value: 320,
+    rarity: "rare",
+    description: "Their edges split the light.",
+  },
+  ember_dagger: {
+    id: "ember_dagger",
+    classId: "duskblade",
+    level: 12,
+    name: "Cinder Fangs",
+    type: "weapon",
+    slot: "weapon",
+    stackable: false,
+    maxStack: 1,
+    atk: 28,
+    value: 520,
+    rarity: "rare",
+    description: "Still warm from the forge.",
+  },
+  frost_dagger: {
+    id: "frost_dagger",
+    classId: "duskblade",
+    level: 16,
+    name: "Rime Fangs",
+    type: "weapon",
+    slot: "weapon",
+    stackable: false,
+    maxStack: 1,
+    atk: 39,
+    value: 900,
+    rarity: "epic",
+    description: "They leave frost in the cut.",
   },
   reed_bow: {
     id: "reed_bow",
@@ -879,7 +948,9 @@ export function starterLoadout(classId: string): { itemId: string; qty: number }
       ? "wooden_blade"
       : classId === "embermage"
         ? "ember_rod"
-        : "reed_bow";
+        : classId === "duskblade"
+          ? "thorn_dagger"
+          : "reed_bow";
   return [
     { itemId: weapon, qty: 1 },
     { itemId: "cloth_vest", qty: 1 },
@@ -924,6 +995,7 @@ export const MOB_DROPS: Record<string, DropTableEntry[]> = {
     { itemId: "ember_blade", chance: 0.1, min: 1, max: 1 },
     { itemId: "ember_staff", chance: 0.1, min: 1, max: 1 },
     { itemId: "ember_bow", chance: 0.1, min: 1, max: 1 },
+    { itemId: "ember_dagger", chance: 0.1, min: 1, max: 1 },
     { itemId: "ember_mail", chance: 0.08, min: 1, max: 1 },
   ],
   frost_hare: [
@@ -949,6 +1021,7 @@ export const MOB_DROPS: Record<string, DropTableEntry[]> = {
     { itemId: "frost_blade", chance: 0.1, min: 1, max: 1 },
     { itemId: "frost_staff", chance: 0.1, min: 1, max: 1 },
     { itemId: "frost_bow", chance: 0.1, min: 1, max: 1 },
+    { itemId: "frost_dagger", chance: 0.1, min: 1, max: 1 },
     { itemId: "frost_band", chance: 0.08, min: 1, max: 1 },
   ],
   forge_tyrant: [
@@ -957,6 +1030,7 @@ export const MOB_DROPS: Record<string, DropTableEntry[]> = {
     { itemId: "ember_blade", chance: 0.35, min: 1, max: 1 },
     { itemId: "ember_staff", chance: 0.35, min: 1, max: 1 },
     { itemId: "ember_bow", chance: 0.35, min: 1, max: 1 },
+    { itemId: "ember_dagger", chance: 0.35, min: 1, max: 1 },
     { itemId: "ember_mail", chance: 0.4, min: 1, max: 1 },
     { itemId: "ember_helm", chance: 0.4, min: 1, max: 1 },
     { itemId: "frost_band", chance: 0.1, min: 1, max: 1 },
@@ -987,6 +1061,7 @@ export const MOB_DROPS: Record<string, DropTableEntry[]> = {
     { itemId: "meadow_blade", chance: 0.08, min: 1, max: 1 },
     { itemId: "meadow_staff", chance: 0.08, min: 1, max: 1 },
     { itemId: "meadow_bow", chance: 0.08, min: 1, max: 1 },
+    { itemId: "meadow_dagger", chance: 0.08, min: 1, max: 1 },
     { itemId: "prism_mail", chance: 0.05, min: 1, max: 1 },
     { itemId: "prism_helm", chance: 0.06, min: 1, max: 1 },
     { itemId: "prism_greaves", chance: 0.06, min: 1, max: 1 },
@@ -997,11 +1072,13 @@ export const MOB_DROPS: Record<string, DropTableEntry[]> = {
     { itemId: "meadow_blade", chance: 0.25, min: 1, max: 1 },
     { itemId: "meadow_staff", chance: 0.25, min: 1, max: 1 },
     { itemId: "meadow_bow", chance: 0.25, min: 1, max: 1 },
+    { itemId: "meadow_dagger", chance: 0.25, min: 1, max: 1 },
     { itemId: "block_pack_crystal", chance: 1, min: 10, max: 20 },
     { itemId: "warden_core", chance: 0.5, min: 1, max: 1 },
     { itemId: "prism_blade", chance: 0.3, min: 1, max: 1 },
     { itemId: "prism_staff", chance: 0.3, min: 1, max: 1 },
     { itemId: "prism_bow", chance: 0.3, min: 1, max: 1 },
+    { itemId: "prism_dagger", chance: 0.3, min: 1, max: 1 },
   ],
 };
 

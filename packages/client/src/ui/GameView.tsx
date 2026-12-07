@@ -103,6 +103,7 @@ import { World, type HudInfo } from "../game/World";
 import { playScore, type Playback } from "../game/audio";
 import { useStore } from "./store";
 import { Tailor } from "./Tailor";
+import { WorldMap } from "./WorldMap";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
 const MAP_SUBTITLES: Record<string, string> = {
@@ -194,7 +195,7 @@ function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: It
   );
 }
 
-const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor"] as const;
+const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor", "map"] as const;
 type Panel = (typeof PANELS)[number];
 
 function closeNpcWindows() {
@@ -265,8 +266,8 @@ export function GameView() {
       if (open) closeNpcWindows();
       return open ? name : cur === name ? null : cur;
     });
-  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor] = PANELS.map((name) => panel === name);
-  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor] = useMemo(() => PANELS.map(toggler), []);
+  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap] = PANELS.map((name) => panel === name);
+  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap] = useMemo(() => PANELS.map(toggler), []);
   /** The menu and the chat fold away on small screens; these open them. */
   const [menuOpen, setMenuOpen] = useState(false);
   // a click anywhere else, or Escape, puts the menu away
@@ -420,6 +421,7 @@ export function GameView() {
         setShowMusic(false);
       }
       if (e.code === "KeyT") setShowTailor((v) => !v);
+      if (e.code === "KeyN") setShowMap((v) => !v);
       if (e.code === "KeyM") {
         setShowMusic((v) => !v);
         setShowParty(false);
@@ -725,6 +727,12 @@ export function GameView() {
               <FullscreenIcon on={fullscreen.on} />
             </button>
           )}
+          <button className={`menu-btn ${showMap ? "on" : ""}`} onClick={() => setShowMap((v) => !v)} title="World map (N)" data-label="Map">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinejoin="round">
+              <path d="M3 6.500 9 4l6 2.500L21 4v13.500L15 20l-6-2.500L3 20zM9 4v13.500M15 6.500V20" />
+            </svg>
+            <Hint k="N" />
+          </button>
           <button className={`menu-btn controls-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)" data-label="Controls">
             <span className="q">?</span>
             <Hint k="H" />
@@ -988,7 +996,7 @@ export function GameView() {
             <div><kbd>E</kbd> Talk / Travel</div>
             <div><kbd>I</kbd> Bag <kbd>K</kbd> Skills</div>
             <div><kbd>O</kbd> Party <kbd>G</kbd> Guild <kbd>M</kbd> Music</div>
-            <div><kbd>T</kbd> Tailor</div>
+            <div><kbd>T</kbd> Tailor <kbd>N</kbd> Map</div>
             {progress.mounts.length > 0 && (
               <div>
                 <kbd>V</kbd> Mount
@@ -1887,6 +1895,7 @@ export function GameView() {
           })()}
 
         {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
+        {showMap && <WorldMap here={mapId} subtitles={MAP_SUBTITLES} gearScore={gearScore(equipment, progress.enchants)} onClose={() => setShowMap(false)} />}
 
         {/* ── what F will place ────────────────────────── */}
         {(mapId === "housing" || (mapId === "guild_house" && guild && guild.me.role !== "member")) &&
@@ -2410,7 +2419,9 @@ export function GameView() {
               <p>
                 {raid?.phase === "boss" || raid?.phase === "wipe"
                   ? "You stay down until the Seraph falls or the raid does."
-                  : "Your Prism Core will carry you back to the shrine."}
+                  : mapId === "solhaven"
+                    ? "Your Prism Core will carry you back to the shrine."
+                    : "Your Prism Core will carry you back to the shrine in Solhaven."}
               </p>
               {!(raid?.phase === "boss" || raid?.phase === "wipe") && <button
                 className="btn"

@@ -714,6 +714,40 @@ function addClassGear(
     arms.R.add(hand);
     hand.position.set(0, -0.29, 0.02);
     hand.rotation.x = 2.4; // staff head leads the hand, so a forward thrust points it at the target
+  } else if (classId === "duskblade") {
+    const cloth = charMat(0x4b3a7a);
+    // a scarf pulled up round the neck with its tail down the back, and a sash at the waist
+    add(torso, baked(new THREE.TorusGeometry(0.09, 0.05, 10, 22), { p: [0, 0.425, 0], r: [Math.PI / 2, 0, 0], s: [1.05, 1, 0.95] }), cloth);
+    add(torso, baked(new RoundedBoxGeometry(0.075, 0.24, 0.03, 2, 0.012), { p: [-0.06, 0.3, -0.15], r: [0.3, 0, 0.18] }), cloth);
+    add(torso, baked(new THREE.TorusGeometry(0.2, 0.026, 8, 30), { p: [0, 0.09, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1.6, 0.9] }), charMat(0x2c2350));
+    // dagger: origin at the grip, a short leaf blade along +Y
+    const dagger = (into: THREE.Object3D) => {
+      const blade = new THREE.Shape();
+      blade.moveTo(-0.032, 0.04);
+      blade.lineTo(0.032, 0.04);
+      blade.quadraticCurveTo(0.05, 0.2, 0, 0.36);
+      blade.quadraticCurveTo(-0.03, 0.2, -0.032, 0.04);
+      const geo = new THREE.ExtrudeGeometry(blade, { depth: 0.016, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 1 });
+      add(into, baked(geo, { p: [0, 0, -0.008] }), charMat(tier.metal, { spec: 0.75 }));
+      add(into, baked(new RoundedBoxGeometry(0.13, 0.035, 0.045, 2, 0.012), { p: [0, 0.035, 0] }), charMat(tier.glow, { spec: 0.5 }));
+      add(into, baked(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 10), { p: [0, -0.03, 0] }), charMat(0x2c2350));
+      add(into, baked(new THREE.SphereGeometry(0.028, 10, 8), { p: [0, -0.085, 0] }), charMat(tier.glow, { spec: 0.5 }));
+    };
+    dagger(obj);
+    // its twin stays sheathed across the small of the back
+    if (!unarmed) {
+      const twin = new THREE.Group();
+      twin.position.set(0.1, 0.1, -0.185);
+      twin.rotation.z = -Math.PI / 2 - 0.25;
+      twin.scale.setScalar(1.05);
+      torso.add(twin);
+      dagger(twin);
+    }
+    back.rotation.z = Math.PI / 2 + 0.25;
+    back.position.set(-0.1, 0.13, -0.185);
+    arms.R.add(hand);
+    hand.position.set(0, -0.29, 0.02);
+    hand.rotation.x = Math.PI / 2;
   } else {
     add(torso, baked(new THREE.TorusGeometry(0.085, 0.042, 10, 22), { p: [0, 0.415, 0], r: [Math.PI / 2, 0, 0], s: [1, 1, 0.9] }), charMat(0x3fae6a));
     add(torso, baked(new RoundedBoxGeometry(0.07, 0.2, 0.03, 2, 0.012), { p: [0.07, 0.3, -0.135], r: [0.25, 0, -0.2] }), charMat(0x3fae6a));
@@ -1200,6 +1234,11 @@ const SKILL_STYLE: Record<string, AttackStyle> = {
   pf_pierce: "shoot",
   pf_trap: "smash",
   pf_roll: "roll",
+  db_fang: "slash",
+  db_flurry: "spin",
+  db_veil: "guard",
+  db_throw: "cast",
+  db_step: "dash",
 };
 const STYLE_DUR: Record<AttackStyle, number> = {
   slash: 0.4,
@@ -1212,7 +1251,7 @@ const STYLE_DUR: Record<AttackStyle, number> = {
   burst: 0.65,
   shoot: 0.5,
 };
-const CLASS_DEFAULT: Record<ClassId, AttackStyle> = { bladewarden: "slash", embermage: "cast", pathfinder: "shoot" };
+const CLASS_DEFAULT: Record<ClassId, AttackStyle> = { bladewarden: "slash", embermage: "cast", pathfinder: "shoot", duskblade: "slash" };
 
 export function attackStyleFor(skillId: string, classId: ClassId): AttackStyle {
   return SKILL_STYLE[skillId] ?? CLASS_DEFAULT[classId];

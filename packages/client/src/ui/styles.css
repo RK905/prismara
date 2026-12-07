@@ -300,6 +300,7 @@ kbd {
 .cls-bladewarden.slot-emblem, .class-card.cls-bladewarden.on { background: linear-gradient(160deg, #6fb2ff, #3a6ee0); }
 .cls-embermage.slot-emblem, .class-card.cls-embermage.on { background: linear-gradient(160deg, #ff9a5a, #e0483a); }
 .cls-pathfinder.slot-emblem, .class-card.cls-pathfinder.on { background: linear-gradient(160deg, #6fdc8f, #2f9a62); }
+.cls-duskblade.slot-emblem, .class-card.cls-duskblade.on { background: linear-gradient(160deg, #b08cff, #5b3fc4); }
 .slot-body { flex: 1; display: grid; min-width: 0; }
 .slot-body strong { font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; }
 .slot-body em { font: 700 0.8rem Nunito, sans-serif; opacity: 0.75; }
@@ -322,7 +323,7 @@ kbd {
   box-shadow: inset 0 0 0 2px rgba(60, 80, 160, 0.22);
 }
 .name-input:focus { outline: none; box-shadow: inset 0 0 0 2.5px #f8a81c; }
-.class-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.class-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 .class-card {
   display: grid;
   gap: 2px;
@@ -1925,7 +1926,7 @@ kbd.pad { border-radius: 999px; }
 .menu-row { display: none; }
 .menu-row.open {
   display: grid;
-  grid-template-columns: repeat(3, 76px);
+  grid-template-columns: repeat(5, 76px);
   gap: 10px;
   top: 68px;
   right: calc(var(--map) + 30px);
@@ -2049,4 +2050,29 @@ kbd.pad { border-radius: 999px; }
   background: linear-gradient(180deg, var(--glass-2), var(--glass));
   box-shadow: 0 0 0 2px var(--trim), 0 0 0 4.5px var(--ink), 0 10px 24px rgba(10, 6, 40, 0.4);
   pointer-events: auto;
+}
+
+/* ── world map ───────────────────────────────────── */
+.map-window { width: 660px; top: 84px; left: 50%; right: auto; transform: translateX(-50%); animation: none; }
+.map-art { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.2); }
+.map-place { cursor: pointer; }
+.map-place text { font: 800 12px var(--display); fill: #fff; stroke: #24183a; stroke-width: 3.5px; paint-order: stroke fill; stroke-linejoin: round; pointer-events: none; }
+.map-place.on > circle:not(.map-here) { stroke: #fff; stroke-width: 3.5px; }
+.map-place:hover > g { filter: brightness(1.15); }
+.map-place .map-you { font-size: 10.5px; fill: #ffe27a; }
+.map-here { animation: map-here 1.6s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes map-here { from { transform: scale(0.8); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+.map-detail { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.28); }
+.map-detail b { display: block; font: 800 1.05rem var(--display); }
+.map-detail small { font-weight: 800; font-size: 0.76rem; color: var(--muted); }
+.map-kind { padding: 4px 10px; border-radius: 9px; font: 800 0.72rem var(--display); text-transform: uppercase; letter-spacing: 0.06em; color: #24183a; background: #7ed56f; }
+.map-kind.kind-town { background: #ffb23f; }
+.map-kind.kind-dungeon { background: #b9b4ff; }
+.map-kind.kind-raid { background: #ffe27a; }
+.map-kind.kind-home { background: #e2b07e; }
+.map-how { grid-column: 1 / -1; font-weight: 700; font-size: 0.84rem; }
+.map-how em { display: block; margin-top: 2px; font-style: normal; font-weight: 800; font-size: 0.78rem; color: #ff9a8a; }
+.map-how em.ok { color: var(--mint); }
+@media (max-width: 900px), (max-height: 620px) {
+  .folded .menu-row.open, .menu-row.open { grid-template-columns: repeat(4, 70px); }
 }
