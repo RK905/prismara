@@ -2,6 +2,11 @@ import { Room, type Client } from "@colyseus/core";
 import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
   applyHousingBlueprint,
+  ENCHANT_CHARGE_CAP,
+  ENCHANT_DUST,
+  dismantleYield,
+  enchantChance,
+  usefulCharges,
   ASSISTANT_HIRE_COST,
   ASSISTANT_NAME,
   ASSISTANT_NPC_ID,
@@ -557,7 +562,10 @@ export class GameRoom extends Room<WorldState> {
         this.handleSkillUpgrade(client, player, internal, msg.skillId);
         break;
       case "enchant":
-        this.handleEnchant(client, player, internal, msg.equipSlot);
+        this.handleEnchant(client, player, internal, msg.equipSlot, msg.charges);
+        break;
+      case "dismantle":
+        this.handleDismantle(client, player, internal, msg.slot, msg.itemId);
         break;
       case "mount":
         this.handleMount(client, player, internal, msg.mountId);
@@ -922,7 +930,7 @@ export class GameRoom extends Room<WorldState> {
     void this.persistPlayer(client.sessionId);
   }
 
-  private handleEnchant(client: Client, player: PlayerState, internal: InternalPlayer, slot: keyof Equipment) {
+  private handleEnchant(client: Client, player: PlayerState, internal: InternalPlayer, slot: keyof Equipment, rawCharges?: number) {
     if (!["weapon", "head", "chest", "legs", "accessory"].includes(slot)) return;
     if (!this.map.safeZone) {
       client.send("notice", { text: "Enchanting is only possible in town" });
@@ -935,21 +943,50 @@ export class GameRoom extends Room<WorldState> {
     }
     const level = internal.progress.enchants[slot] || 0;
     const cost = enchantCost(level);
+    // charges are spent on this attempt whether it lands or not
+    const spend = Math.min(usefulCharges(level, internal.progress.enchantCharges), Math.max(0, Math.floor(Number(rawCharges) || 0)));
+    const chance = enchantChance(level, spend);
     player.shards -= cost.shards;
-    let need = cost.cores;
-    for (let i = internal.inventory.length - 1; i >= 0 && need > 0; i--) {
-      const s = internal.inventory[i];
-      if (s.itemId !== ENCHANT_MATERIAL) continue;
-      const take = Math.min(need, s.qty);
-      s.qty -= take;
-      need -= take;
-      if (s.qty <= 0) internal.inventory.splice(i, 1);
+    this.takeItems(internal, ENCHANT_MATERIAL, cost.cores);
+    this.takeItems(internal, ENCHANT_DUST, cost.dust);
+    internal.progress.enchantCharges -= spend;
+    const success = Math.random() * 100 < chance;
+    const label = `${slot[0].toUpperCase()}${slot.slice(1)}`;
+    if (success) {
+      internal.progress.enchants[slot] = level + 1;
+      this.recalcEquipment(player, internal);
+      client.send("notice", { text: `${label} slot enchanted to +${level + 1}` });
+    } else {
+      // a failed attempt never damages or destroys anything; it banks a charge toward a later try
+      internal.progress.enchantCharges = Math.min(ENCHANT_CHARGE_CAP, internal.progress.enchantCharges + 1);
+      client.send("notice", { text: `The enchant didn't take. ${label} stays at +${level}. Charge banked (${internal.progress.enchantCharges}).` });
     }
-    internal.progress.enchants[slot] = level + 1;
-    this.recalcEquipment(player, internal);
+    client.send("enchant_result", { slot, success, level: success ? level + 1 : level, chance });
     client.send("progress", internal.progress);
     client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
-    client.send("notice", { text: `${slot[0].toUpperCase()}${slot.slice(1)} slot enchanted to +${level + 1}` });
+    // the roll is final: write it now rather than on the autosave
+    void this.persistPlayer(client.sessionId);
+  }
+
+  /** Break an unequipped piece of gear in the bag down into dust. The item is gone for good. */
+  private handleDismantle(client: Client, player: PlayerState, internal: InternalPlayer, index: number, itemId: string) {
+    if (player.dead) return;
+    const slot = internal.inventory[index];
+    // the client names the item it means, so a bag that shifted under a click can't cost the wrong one
+    if (!slot || slot.itemId !== itemId) return;
+    const def = ITEMS[slot.itemId];
+    const dust = dismantleYield(def);
+    if (!dust) return client.send("notice", { text: "That can't be dismantled" });
+    const hasDust = internal.inventory.some((s) => s.itemId === ENCHANT_DUST);
+    slot.qty -= 1;
+    if (slot.qty <= 0) internal.inventory.splice(index, 1);
+    else if (!hasDust && internal.inventory.length >= 40) {
+      slot.qty += 1;
+      return client.send("notice", { text: "Make room in your bag for the dust first" });
+    }
+    this.addItem(internal, ENCHANT_DUST, dust);
+    client.send("loot", { itemId: ENCHANT_DUST, qty: dust });
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
     void this.persistPlayer(client.sessionId);
   }
 

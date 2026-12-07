@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CLASSES,
   ENCHANT_MATERIAL,
+  ENCHANT_DUST,
+  dismantleYield,
+  enchantChance,
+  maxEnchant,
+  usefulCharges,
   CLASS_INSTRUMENT,
   EXAMPLE_SCORES,
   FISH_DAILY_CAP,
@@ -53,7 +58,6 @@ import {
   msToGuildReset,
   ITEMS,
   LFG_ACTIVITIES,
-  MAX_ENCHANT,
   MAX_SKILL_RANK,
   MOUNTS,
   enchantBlocker,
@@ -238,6 +242,11 @@ export function GameView() {
   const [noticeDraft, setNoticeDraft] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [enchantSlot, setEnchantSlot] = useState<EquipSlot | null>(null);
+  const [useCharges, setUseCharges] = useState(true);
+  /** Dismantle mode in the bag, and the slot armed by a first click (a second click confirms). */
+  const [dismantling, setDismantling] = useState(false);
+  const [armed, setArmed] = useState<number | null>(null);
+
   const [lfgActivity, setLfgActivity] = useState<string>(LFG_ACTIVITIES[0]);
   const [lfgNote, setLfgNote] = useState("");
   const [inviteName, setInviteName] = useState("");
@@ -255,6 +264,12 @@ export function GameView() {
   const [hud, setHud] = useState<HudInfo>({ prompt: null, target: null, xp: 0, xpNext: 1, cooldowns: [], x: 0, z: 0 });
   const [chatText, setChatText] = useState("");
   const [showInv, setShowInv] = useState(false);
+  useEffect(() => {
+    if (!showInv) {
+      setDismantling(false);
+      setArmed(null);
+    }
+  }, [showInv]);
   const [showKeys, setShowKeys] = useState(true);
   const [page, setPage] = useState(0);
   const portraitRef = useRef<HTMLCanvasElement>(null);
@@ -897,8 +912,11 @@ export function GameView() {
               (() => {
                 const item = ITEMS[equipment[enchantSlot] ?? ""];
                 const level = progress.enchants[enchantSlot] || 0;
-                const maxed = level >= MAX_ENCHANT;
+                const maxed = level >= maxEnchant(enchantSlot);
                 const cost = enchantCost(level);
+                const dust = inventory.reduce((n, s) => (s.itemId === ENCHANT_DUST ? n + s.qty : n), 0);
+                const spend = useCharges ? usefulCharges(level, progress.enchantCharges) : 0;
+                const chance = enchantChance(level, spend);
                 const blocker = enchantBlocker(enchantSlot, equipment, progress.enchants, shards, inventory);
                 const cores = inventory.reduce((n, s) => (s.itemId === ENCHANT_MATERIAL ? n + s.qty : n), 0);
                 const now = enchantBonus(item, level);
@@ -911,7 +929,9 @@ export function GameView() {
                         Enchant {enchantSlot} slot <i className="ench">+{level}</i>
                         {!maxed && <> → <i className="ench">+{level + 1}</i></>}
                       </b>
-                      <small>The enchant belongs to the slot, so it stays when you change gear.</small>
+                      <small>
+                        The enchant belongs to the slot, so it stays when you change gear. {enchantSlot === "weapon" || enchantSlot === "chest" ? "Goes to +10." : "Goes to +5."}
+                      </small>
                       <button className="shop-buy" onClick={() => setEnchantSlot(null)}>
                         Back to bag
                       </button>
@@ -926,14 +946,36 @@ export function GameView() {
                         <span className={cores < cost.cores ? "bad" : ""}>
                           <ItemIcon item={ITEMS[ENCHANT_MATERIAL]} size={16} /> {cores}/{cost.cores} Shard Cores
                         </span>
+                        {cost.dust > 0 && (
+                          <span className={dust < cost.dust ? "bad" : ""}>
+                            <ItemIcon item={ITEMS[ENCHANT_DUST]} size={16} /> {dust}/{cost.dust} Dust
+                          </span>
+                        )}
                         <span className="gain">{gains.join(" · ") || "No stats to raise"}</span>
                         <button
                           className="shop-buy main"
                           disabled={!!blocker || mapId !== "solhaven"}
-                          onClick={() => worldRef.current?.send({ type: "enchant", equipSlot: enchantSlot })}
+                          onClick={() => worldRef.current?.send({ type: "enchant", equipSlot: enchantSlot, charges: spend })}
                         >
-                          Enchant
+                          Enchant · {chance}%
                         </button>
+                      </div>
+                    )}
+                    {!maxed && (enchantChance(level) < 100 || progress.enchantCharges > 0) && (
+                      <div className="enchant-odds">
+                        <span>
+                          {enchantChance(level) < 100
+                            ? `${enchantChance(level)}% to succeed. A miss keeps the slot at +${level}, uses the materials and banks a charge.`
+                            : "This step always succeeds."}
+                        </span>
+                        {usefulCharges(level, progress.enchantCharges) > 0 ? (
+                          <label>
+                            <input type="checkbox" checked={useCharges} onChange={(e) => setUseCharges(e.target.checked)} /> Spend{" "}
+                            {usefulCharges(level, progress.enchantCharges)} of {progress.enchantCharges} charges (+{usefulCharges(level, progress.enchantCharges)}%)
+                          </label>
+                        ) : (
+                          <em>{progress.enchantCharges} charges banked</em>
+                        )}
                       </div>
                     )}
                     {!maxed && (mapId !== "solhaven" || blocker) && (
@@ -952,6 +994,25 @@ export function GameView() {
                 const blocker = item?.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
                 const canEquip = !!item?.slot && !blocker;
                 const worn = item?.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
+                const dustOut = dismantleYield(item);
+                if (dismantling)
+                  return (
+                    <button
+                      key={`${slot.itemId}-${i}`}
+                      className={`bag-slot r-${item?.rarity ?? "common"} ${dustOut ? "" : "locked"} ${armed === i ? "armed" : ""}`}
+                      disabled={!dustOut}
+                      onClick={() => {
+                        if (armed !== i) return setArmed(i);
+                        worldRef.current?.send({ type: "dismantle", slot: i, itemId: slot.itemId });
+                        setArmed(null);
+                      }}
+                    >
+                      <ItemIcon item={item} size={30} />
+                      {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
+                      {armed === i && <span className="armed-tag">Sure?</span>}
+                      {item && <ItemTip item={item} action={dustOut ? (armed === i ? `Click again to destroy it for ${dustOut} dust` : `Dismantle for ${dustOut} Prism Dust`) : "Can't be dismantled"} />}
+                    </button>
+                  );
                 return (
                   <button
                     key={`${slot.itemId}-${i}`}
@@ -976,8 +1037,22 @@ export function GameView() {
               })}
             </div>
             )}
+            {dismantling && !enchantSlot && (
+              <p className="enchant-note dismantle-note">Dismantling destroys the item for Prism Dust. Click a piece of gear, then click it again to confirm.</p>
+            )}
             <div className="bag-footer">
               <i className="shard-gem" /> {shards.toLocaleString()} shards
+              {!enchantSlot && (
+                <button
+                  className={`shop-buy dismantle-toggle ${dismantling ? "main" : ""}`}
+                  onClick={() => {
+                    setDismantling((d) => !d);
+                    setArmed(null);
+                  }}
+                >
+                  {dismantling ? "Done dismantling" : "Dismantle"}
+                </button>
+              )}
               <span className="bag-count">
                 {inventory.length} / 40
               </span>

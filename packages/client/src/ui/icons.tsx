@@ -74,6 +74,14 @@ const GLYPHS: Record<string, ReactElement> = {
       <circle cx="7.500" cy="11.200" r="1.100" fill="#24183a" />
     </>
   ),
+  dust: (
+    <>
+      <path d="M4 19c2-5 5-8 8-8s6 3 8 8z" fill="#b9a8ff" stroke="#3a2a6e" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M12 3l1.200 2.800L16 7l-2.800 1.200L12 11l-1.200-2.800L8 7l2.800-1.200z" fill="#fff" stroke="#3a2a6e" strokeWidth="1" strokeLinejoin="round" />
+      <circle cx="18.500" cy="11" r="1.200" fill="#fff" />
+      <circle cx="5.500" cy="12.500" r="1" fill="#fff" />
+    </>
+  ),
   ore: (
     <>
       <path d="M4 16.5 6.5 9l5-3.500 6.500 2 2.500 6-2.500 5.500H7z" fill="#8f8a9c" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />

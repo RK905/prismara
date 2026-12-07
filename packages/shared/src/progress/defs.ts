@@ -27,6 +27,8 @@ export interface CharacterProgress {
   assistant: AssistantState | null;
   /** Id of the worn shirt design, or null for the stock outfit. Only the owner's client draws it. */
   design: string | null;
+  /** Charges banked from failed enchant attempts. */
+  enchantCharges: number;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -49,6 +51,7 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
         }
       : null,
     design: typeof raw?.design === "string" ? raw.design : null,
+    enchantCharges: Math.max(0, Math.min(30, Math.floor(raw?.enchantCharges ?? 0))),
   };
 }
 
@@ -104,12 +107,45 @@ export function skillUpgradeBlocker(classId: ClassId, skillId: string, level: nu
 
 /* ---------------------------------------------------------------- enchant */
 
-export const MAX_ENCHANT = 5;
+/** Weapon and chest go to +10. The other slots stop at +5. */
+export const MAX_ENCHANT = 10;
+export const MAX_ENCHANT_MINOR = 5;
 export const ENCHANT_MATERIAL = "shard_core";
+/** Made by dismantling unwanted gear. Needed from +4 up. */
+export const ENCHANT_DUST = "prism_dust";
+/** Banked from failed attempts. Each one spent adds a point of success chance to one attempt. */
+export const ENCHANT_CHARGE_CAP = 30;
 
-/** Cost of taking a slot from `level` to `level + 1`. */
-export function enchantCost(level: number): { shards: number; cores: number } {
-  return { shards: 30 + 40 * level, cores: level + 1 };
+export function maxEnchant(slot: EquipSlot): number {
+  return slot === "weapon" || slot === "chest" ? MAX_ENCHANT : MAX_ENCHANT_MINOR;
+}
+
+/** Cost of one attempt at taking a slot from `level` to `level + 1`. Paid whether or not it succeeds. */
+export function enchantCost(level: number): { shards: number; cores: number; dust: number } {
+  return {
+    shards: level < 5 ? 30 + 40 * level : 300 + 175 * (level - 5),
+    cores: Math.min(level + 1, 6),
+    dust: level < 3 ? 0 : (level - 2) * 3,
+  };
+}
+
+const ENCHANT_CHANCE = [1, 1, 1, 0.9, 0.8, 0.65, 0.5, 0.4, 0.3, 0.2];
+
+/** Chance in percent that an attempt from `level` succeeds, with `charges` spent on it. */
+export function enchantChance(level: number, charges = 0): number {
+  const base = Math.round((ENCHANT_CHANCE[level] ?? 0) * 100);
+  return Math.min(100, base + Math.max(0, Math.floor(charges)));
+}
+
+/** The most charges worth spending on an attempt from `level`: enough to reach 100%, or all there are. */
+export function usefulCharges(level: number, banked: number): number {
+  return Math.max(0, Math.min(Math.floor(banked), 100 - enchantChance(level)));
+}
+
+/** Dust from dismantling one piece of gear, or 0 for anything that can't be dismantled. */
+export function dismantleYield(def: ItemDef | undefined): number {
+  if (!def || !def.slot || (def.type !== "weapon" && def.type !== "armor")) return 0;
+  return { common: 1, uncommon: 3, rare: 8, epic: 20 }[def.rarity] ?? 0;
 }
 
 /** Extra stats an item gains from its slot's enchant level: 10% per level, at least +1 per level on each stat it has. */
@@ -145,12 +181,16 @@ export function enchantBlocker(
 ): string | null {
   if (!equipment[slot]) return "Nothing equipped";
   const level = enchants[slot] || 0;
-  if (level >= MAX_ENCHANT) return "Max enchant";
+  if (level >= maxEnchant(slot)) return "Max enchant";
   const cost = enchantCost(level);
   if (shards < cost.shards) return "Not enough shards";
-  const cores = inventory.reduce((n, s) => (s.itemId === ENCHANT_MATERIAL ? n + s.qty : n), 0);
-  if (cores < cost.cores) return "Not enough Shard Cores";
+  if (countOf(inventory, ENCHANT_MATERIAL) < cost.cores) return "Not enough Shard Cores";
+  if (countOf(inventory, ENCHANT_DUST) < cost.dust) return "Not enough Prism Dust. Dismantle gear you don't need.";
   return null;
+}
+
+function countOf(inventory: { itemId: string; qty: number }[], itemId: string): number {
+  return inventory.reduce((n, s) => (s.itemId === itemId ? n + s.qty : n), 0);
 }
 
 /* ----------------------------------------------------------------- mounts */

@@ -518,6 +518,17 @@ export const ITEMS: Record<string, ItemDef> = {
     rarity: "common",
     description: "Condensed light cube fragment.",
   },
+  prism_dust: {
+    id: "prism_dust",
+    name: "Prism Dust",
+    type: "material",
+    stackable: true,
+    maxStack: 999,
+    value: 2,
+    rarity: "uncommon",
+    description: "What is left when gear is dismantled. Higher enchants need it.",
+    glyph: "dust",
+  },
   slime_gel: {
     id: "slime_gel",
     name: "Slime Gel",
