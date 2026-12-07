@@ -1,4 +1,4 @@
-# Prismara
+# Lumerus
 
 Browser voxel MMO inspired by MapleStory 2’s feel: cube terrain, anime-style characters, SP/EP action combat, housing, and social play — original IP only.
 
@@ -13,7 +13,7 @@ Browser voxel MMO inspired by MapleStory 2’s feel: cube terrain, anime-style c
 
 ```bash
 pnpm install
-pnpm --filter @prismara/server db:push
+pnpm --filter @lumerus/server db:push
 pnpm dev
 ```
 

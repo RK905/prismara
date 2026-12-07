@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import type { ItemDef, ItemType } from "@prismara/shared";
+import type { ItemDef, ItemType } from "@lumerus/shared";
 
 /** Small hand-drawn glyph set for skills and items (24×24 viewBox). */
 const GLYPHS: Record<string, ReactElement> = {

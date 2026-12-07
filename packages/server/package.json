@@ -1,5 +1,5 @@
 {
-  "name": "@prismara/server",
+  "name": "@lumerus/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "@colyseus/schema": "^2.0.36",
     "@colyseus/ws-transport": "^0.15.3",
     "@prisma/client": "^6.1.0",
-    "@prismara/shared": "workspace:*",
+    "@lumerus/shared": "workspace:*",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "express": "^4.21.2",

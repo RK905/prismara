@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CORES, CORE_FAMILIES, CORE_SET_SIZE, coreBuyBlocker, coreSet, type ClientMessage, type CoreFamily } from "@prismara/shared";
+import { CORES, CORE_FAMILIES, CORE_SET_SIZE, coreBuyBlocker, coreSet, type ClientMessage, type CoreFamily } from "@lumerus/shared";
 import { useStore } from "./store";
 
 type Send = (msg: ClientMessage) => void;

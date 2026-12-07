@@ -8,7 +8,7 @@ import {
   designNameBlocker,
   type DesignInfo,
   type DesignSlot,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { verifyToken } from "../auth/routes.js";
 import { prisma } from "../db.js";
 import { deleteObject, getObject, putObject } from "../storage.js";

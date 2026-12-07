@@ -1,5 +1,5 @@
 import type { Client } from "@colyseus/core";
-import { INTEREST_ENTER, INTEREST_FAR_EVERY, INTEREST_LEAVE, INTEREST_NEAR, packPos, type PosMessage } from "@prismara/shared";
+import { INTEREST_ENTER, INTEREST_FAR_EVERY, INTEREST_LEAVE, INTEREST_NEAR, packPos, type PosMessage } from "@lumerus/shared";
 import type { PlayerState } from "./schema.js";
 
 const NEAR2 = INTEREST_NEAR * INTEREST_NEAR;

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import type { ClassId } from "@prismara/shared";
-import { CLASSES } from "@prismara/shared";
+import type { ClassId } from "@lumerus/shared";
+import { CLASSES } from "@lumerus/shared";
 import { animateCharacter, createCharacterMesh, triggerAttack } from "../game/characters";
 
 /** Dev-only contact sheet (open /#gallery): every hair style, three angles. */

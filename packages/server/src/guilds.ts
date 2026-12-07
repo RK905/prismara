@@ -20,7 +20,7 @@ import {
   type GuildRole,
   type MapId,
   getMap,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { prisma } from "./db.js";
 import type { PlayerState } from "./rooms/schema.js";
 

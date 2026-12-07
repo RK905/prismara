@@ -1,4 +1,4 @@
-import { midiToHz, type Instrument, type ParsedScore } from "@prismara/shared";
+import { midiToHz, type Instrument, type ParsedScore } from "@lumerus/shared";
 
 /**
  * Score playback. Nothing is streamed: every client turns the same score string into sound

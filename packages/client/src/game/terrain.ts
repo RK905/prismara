@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { MapDef } from "@prismara/shared";
+import type { MapDef } from "@lumerus/shared";
 import { blockTexture, spriteTexture, type FaceKind } from "./textures";
 
 /**

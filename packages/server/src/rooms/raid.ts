@@ -13,7 +13,7 @@ import {
   type RaidPhase,
   type RaidRecap,
   type RaidStatus,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { prisma } from "../db.js";
 import type { WorldState } from "./schema.js";
 

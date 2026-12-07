@@ -12,7 +12,7 @@ const PORT = Number(process.env.PORT || 2567);
 const app = express();
 app.use(cors());
 app.use(express.json());
-app.get("/health", (_req, res) => res.json({ ok: true, name: "prismara" }));
+app.get("/health", (_req, res) => res.json({ ok: true, name: "lumerus" }));
 app.use("/api/auth", authRouter);
 app.use("/api/designs", designRouter);
 
@@ -25,5 +25,5 @@ const gameServer = new Server({
 gameServer.define("game", GameRoom).filterBy(["mapId", "housingOwnerId"]);
 
 httpServer.listen(PORT, () => {
-  console.log(`Prismara server listening on http://localhost:${PORT}`);
+  console.log(`Lumerus server listening on http://localhost:${PORT}`);
 });

@@ -1,4 +1,4 @@
-import type { Appearance, ClassId, DesignInfo } from "@prismara/shared";
+import type { Appearance, ClassId, DesignInfo } from "@lumerus/shared";
 
 const API = import.meta.env.VITE_API_URL || "";
 

@@ -4,13 +4,13 @@
     {
       "name": "server",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@prismara/server", "dev"],
+      "runtimeArgs": ["--filter", "@lumerus/server", "dev"],
       "port": 2567
     },
     {
       "name": "client",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@prismara/client", "dev"],
+      "runtimeArgs": ["--filter", "@lumerus/client", "dev"],
       "port": 5173
     }
   ]

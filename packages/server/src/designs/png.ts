@@ -1,5 +1,5 @@
 import { crc32, inflateSync } from "node:zlib";
-import { DESIGN_MAX_BYTES, DESIGN_MAX_DIMENSION, type DesignTemplate } from "@prismara/shared";
+import { DESIGN_MAX_BYTES, DESIGN_MAX_DIMENSION, type DesignTemplate } from "@lumerus/shared";
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** Chunks a canvas export contains. Text, EXIF and anything unknown is refused, so a design carries no hidden data. */

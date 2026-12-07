@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { normalizeProgress } from "@prismara/shared";
-import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, RaidRecap, RaidStatus } from "@prismara/shared";
+import { normalizeProgress } from "@lumerus/shared";
+import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, RaidRecap, RaidStatus } from "@lumerus/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -94,11 +94,11 @@ interface AppState {
 }
 
 export const useStore = create<AppState>((set) => ({
-  token: localStorage.getItem("prismara_token"),
-  email: localStorage.getItem("prismara_email"),
+  token: localStorage.getItem("lumerus_token"),
+  email: localStorage.getItem("lumerus_email"),
   characters: [],
   selectedCharacterId: null,
-  screen: localStorage.getItem("prismara_token") ? "chars" : "auth",
+  screen: localStorage.getItem("lumerus_token") ? "chars" : "auth",
   inventory: [],
   equipment: {},
   shards: 0,
@@ -146,8 +146,8 @@ export const useStore = create<AppState>((set) => ({
   showBanner: (mapId) => set({ banner: { mapId, at: Date.now() } }),
   showToast: (text) => set({ toast: { text, at: Date.now() } }),
   setAuth: (token, email) => {
-    localStorage.setItem("prismara_token", token);
-    localStorage.setItem("prismara_email", email);
+    localStorage.setItem("lumerus_token", token);
+    localStorage.setItem("lumerus_email", email);
     set({ token, email, screen: "chars" });
   },
   setCharacters: (characters) => set({ characters }),
@@ -160,8 +160,8 @@ export const useStore = create<AppState>((set) => ({
   setParty: (party) => set({ party }),
   setDead: (dead) => set({ dead }),
   logout: () => {
-    localStorage.removeItem("prismara_token");
-    localStorage.removeItem("prismara_email");
+    localStorage.removeItem("lumerus_token");
+    localStorage.removeItem("lumerus_email");
     set({
       token: null,
       email: null,

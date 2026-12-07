@@ -93,7 +93,7 @@ import {
   type EquipSlot,
   type ItemDef,
   type QuestDef,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
 import { playScore, type Playback } from "../game/audio";

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { ITEMS, type ClassId } from "@prismara/shared";
+import { ITEMS, type ClassId } from "@lumerus/shared";
 
 /**
  * Chibi character builder. Two-heads-tall proportions, a sculpted head with the

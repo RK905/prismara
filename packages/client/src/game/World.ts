@@ -45,7 +45,7 @@ import {
   type ClientMessage,
   type MapDef,
   type MapId,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { gameServerUrl, loadDesignImage } from "../net/api";
 import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";

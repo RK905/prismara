@@ -1,5 +1,5 @@
 {
-  "name": "@prismara/client",
+  "name": "@lumerus/client",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@prismara/shared": "workspace:*",
+    "@lumerus/shared": "workspace:*",
     "colyseus.js": "^0.15.25",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

@@ -116,7 +116,7 @@ import {
   coreBuyBlocker,
   coreTotals,
   isRaidMap,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { prisma } from "../db.js";
 import { RAID_TEST_SIZE, RaidDirector, raidLockedOut } from "./raid.js";
 import { PositionSync, inEarshot } from "./interest.js";

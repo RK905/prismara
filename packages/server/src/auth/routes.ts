@@ -8,10 +8,10 @@ import {
   type ClassId,
   type Equipment,
   type InventorySlot,
-} from "@prismara/shared";
+} from "@lumerus/shared";
 import { prisma } from "../db.js";
 
-const JWT_SECRET = process.env.JWT_SECRET || "prismara-dev-secret";
+const JWT_SECRET = process.env.JWT_SECRET || "lumerus-dev-secret";
 
 export interface TokenPayload {
   userId: string;
