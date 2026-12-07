@@ -26,6 +26,8 @@ export class PlayerState extends Schema {
   partyId: string = "";
   anim: number = 0;
   mount: string = "";
+  /** Guild name shown under the nameplate; empty when guildless. */
+  guild: string = "";
 }
 defineTypes(PlayerState, {
   id: "string",
@@ -53,6 +55,7 @@ defineTypes(PlayerState, {
   partyId: "string",
   anim: "number",
   mount: "string",
+  guild: "string",
 });
 
 export class MobState extends Schema {
@@ -101,6 +104,24 @@ defineTypes(DropState, {
   x: "number",
   y: "number",
   z: "number",
+});
+
+export class NodeState extends Schema {
+  id: string = "";
+  type: string = "";
+  x: number = 0;
+  y: number = 0;
+  z: number = 0;
+  /** false while the vein is spent and waiting to respawn */
+  ready: boolean = true;
+}
+defineTypes(NodeState, {
+  id: "string",
+  type: "string",
+  x: "number",
+  y: "number",
+  z: "number",
+  ready: "boolean",
 });
 
 export class NpcState extends Schema {
@@ -157,6 +178,7 @@ export class WorldState extends Schema {
   players = new MapSchema<PlayerState>();
   mobs = new MapSchema<MobState>();
   drops = new MapSchema<DropState>();
+  nodes = new MapSchema<NodeState>();
   npcs = new ArraySchema<NpcState>();
   portals = new ArraySchema<PortalState>();
   chat = new ArraySchema<ChatLine>();
@@ -167,6 +189,7 @@ defineTypes(WorldState, {
   players: { map: PlayerState },
   mobs: { map: MobState },
   drops: { map: DropState },
+  nodes: { map: NodeState },
   npcs: [NpcState],
   portals: [PortalState],
   chat: [ChatLine],

@@ -23,15 +23,25 @@ import {
   rankedSkill,
   skillUnlocked,
   skillsUnlockedAt,
+  GATHER_RANGE,
+  FISHING_SPOT,
+  PERFORM_RANGE,
+  fishBlocker,
+  parseScore,
+  type Instrument,
+  NODE_TYPES,
+  gatherBlocker,
+  utcDay,
   xpToNext,
   type ClassId,
   type ClientMessage,
   type MapDef,
   type MapId,
 } from "@prismara/shared";
-import { gameServerUrl } from "../net/api";
+import { gameServerUrl, loadDesignImage } from "../net/api";
+import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
-import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, makeNameTag, triggerAttack, type AttackStyle } from "./characters";
+import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, makeNameTag, setShirtDesign, triggerAttack, type AttackStyle } from "./characters";
 import { BORDER, buildTerrain, disposeGroup, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
 import { spriteTexture } from "./textures";
 
@@ -122,6 +132,10 @@ export class World {
   mountMeshes = new Map<string, THREE.Group>();
   mobMeshes = new Map<string, THREE.Group>();
   dropMeshes = new Map<string, THREE.Group>();
+  nodeMeshes = new Map<string, THREE.Group>();
+  private lastSwing = 0;
+  private bobber: THREE.Mesh | null = null;
+  private performing = new Map<string, { by: string; name: string; playback: Playback | null; note: THREE.Sprite }>();
   floaters: DamageFloater[] = [];
 
   clock = new THREE.Clock();
@@ -384,7 +398,39 @@ export class World {
       useStore.getState().pushLoot({ name: def?.name ?? msg.itemId, qty: msg.qty, rarity: def?.rarity ?? "common" });
     });
     room.onMessage("chat", (msg) => useStore.getState().pushChat(msg));
-    room.onMessage("npc_dialogue", (msg) => useStore.getState().setDialogue({ name: msg.name, lines: msg.lines, quest: msg.quest, shop: msg.shop }));
+    room.onMessage("assistant", (msg: { hasStation: boolean }) => useStore.getState().setAssistantWin({ hasStation: !!msg.hasStation }));
+    room.onMessage("npc_dialogue", (msg) =>
+      useStore.getState().setDialogue({
+        name: msg.name,
+        lines: msg.lines,
+        quest: msg.quest,
+        shop: msg.shop,
+        station: msg.station ? { npcId: msg.id, kind: msg.station } : undefined,
+      })
+    );
+    room.onMessage("work", (msg: { kind: "gather" | "craft" | null; nodeId?: string; recipeId?: string; left?: number; ms?: number; reason?: string }) => {
+      const store = useStore.getState();
+      if (!msg.kind) {
+        store.setWork(null);
+        if (msg.reason) store.showToast(msg.reason);
+        return;
+      }
+      store.setWork({ kind: msg.kind, nodeId: msg.nodeId, recipeId: msg.recipeId, left: msg.left, bite: (msg as any).bite, ms: msg.ms ?? 1000, startedAt: performance.now() });
+    });
+    room.onMessage("perform", (msg: { sessionId: string; by: string; name: string; text: string; instrument: Instrument; elapsed: number }) => {
+      this.endPerformance(msg.sessionId);
+      // the server already checked the score; parse again so a bad one can never reach the synth
+      const parsed = parseScore(msg.text);
+      if (parsed.error) return;
+      const playback = playScore(parsed, msg.instrument, msg.elapsed);
+      playback?.setVolume(0);
+      const note = makeNoteSprite();
+      this.entityGroup.add(note);
+      this.performing.set(msg.sessionId, { by: msg.by, name: msg.name, playback, note });
+      if (msg.sessionId !== this.localId)
+        useStore.getState().pushChat({ channel: "system", from: "Music", text: `${msg.by} begins to play "${msg.name}".`, at: Date.now() });
+    });
+    room.onMessage("perform_stop", (msg: { sessionId: string }) => this.endPerformance(msg.sessionId));
     room.onMessage("quests", (msg: { state: QuestState; accepted?: string; completed?: string }) => {
       const store = useStore.getState();
       store.setQuests(msg.state);
@@ -445,7 +491,11 @@ export class World {
       await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, mapId);
     });
 
-    room.onMessage("progress", (msg) => useStore.getState().setProgress(normalizeProgress(msg)));
+    room.onMessage("progress", (msg) => {
+      const progress = normalizeProgress(msg);
+      useStore.getState().setProgress(progress);
+      void this.syncWornDesign(progress.design);
+    });
     room.onMessage("lfg", (msg) => useStore.getState().setLfg(msg.listings || []));
     room.onMessage("party_invite", (msg) => {
       useStore.getState().setPartyInvite(msg.from);
@@ -454,6 +504,12 @@ export class World {
       (this as any)._pendingParty = true;
     });
     room.onMessage("party_update", (msg) => useStore.getState().setParty(msg.members || []));
+    room.onMessage("guild", (msg) => useStore.getState().setGuild(msg.guild ?? null));
+    room.onMessage("guild_invite", (msg: { guildName: string; from: string }) => {
+      useStore.getState().setGuildInvite(msg);
+      useStore.getState().showToast(`${msg.from} invited you to ${msg.guildName}`);
+      useStore.getState().pushChat({ channel: "system", from: "Guild", text: `${msg.from} invited you to join ${msg.guildName}. Press G to answer.`, at: Date.now() });
+    });
     room.onMessage("player_death", (msg) => {
       if (msg.sessionId === this.localId) useStore.getState().setDead(true);
     });
@@ -493,8 +549,8 @@ export class World {
     state.players?.forEach((p: any, id: string) => {
       seenPlayers.add(id);
       let mesh = this.playerMeshes.get(id);
-      // a different weapon means a different model in the hand: rebuild
-      if (mesh && mesh.userData.weaponId !== (p.weapon ?? "")) {
+      // a different weapon means a different model in the hand, a different guild a different tag: rebuild
+      if (mesh && (mesh.userData.weaponId !== (p.weapon ?? "") || mesh.userData.guild !== (p.guild ?? ""))) {
         this.entityGroup.remove(mesh);
         this.playerMeshes.delete(id);
         mesh = undefined;
@@ -509,12 +565,15 @@ export class World {
           eyes: p.eyes,
           outfit: p.outfit,
           name: p.name,
+          title: p.guild || undefined,
           tagStyle: id === this.localId ? "self" : "player",
         });
         mesh.userData.weaponId = p.weapon ?? "";
+        mesh.userData.guild = p.guild ?? "";
         this.playerMeshes.set(id, mesh);
         this.entityGroup.add(mesh);
         mesh.position.set(p.x, p.y, p.z);
+        if (id === this.localId) this.dressLocal();
       }
       if (id === this.localId) {
         if (this.localPos.lengthSq() === 0 || this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z)) > 3) {
@@ -578,10 +637,30 @@ export class World {
       }
     }
 
+    state.nodes?.forEach((n: any, id: string) => {
+      let g = this.nodeMeshes.get(id);
+      if (!g) {
+        g = n.type === FISHING_SPOT ? makeFishingSpot() : makeOreNode(n.type, id);
+        g.position.set(n.x, n.y, n.z);
+        this.nodeMeshes.set(id, g);
+        this.entityGroup.add(g);
+      }
+      if (g.userData.ready !== n.ready) {
+        // a vein that just came back gets a small pop so it is noticed
+        if (n.ready && g.userData.ready === false) g.userData.pop = 0.35;
+        g.userData.ready = n.ready;
+        (g.userData.ore as THREE.Object3D).visible = n.ready;
+        (g.userData.tag as THREE.Object3D).visible = n.ready;
+      }
+    });
+
     if (state.npcs) {
       for (let i = 0; i < state.npcs.length; i++) {
         const n = state.npcs[i];
         const key = `npc_${n.id}`;
+        // the apprentice moves when the forge station does
+        const placed = this.playerMeshes.get(key);
+        if (placed && (placed.position.x !== n.x || placed.position.y !== n.y || placed.position.z !== n.z)) placed.position.set(n.x, n.y, n.z);
         if (!this.playerMeshes.has(key)) {
           const mesh = createCharacterMesh({
             classId: n.role === "vendor" ? "pathfinder" : n.role === "dungeon" ? "embermage" : "bladewarden",
@@ -591,7 +670,7 @@ export class World {
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -737,6 +816,36 @@ export class World {
         mesh.scale.setScalar(1 + flash * 0.4);
       } else mesh.scale.setScalar(1);
     }
+    const work = useStore.getState().work;
+    this.updateBobber(work, t);
+    this.updatePerformances(t);
+    for (const [id, g] of this.nodeMeshes) {
+      if (g.userData.fishing) {
+        (g.userData.rings as THREE.Mesh[]).forEach((ring, i) => {
+          const u = (t * 0.45 + i / 3) % 1;
+          ring.scale.setScalar(0.3 + u * 1.3);
+          (ring.material as THREE.MeshBasicMaterial).opacity = (1 - u) * 0.55;
+        });
+        continue;
+      }
+      const pop = (g.userData.pop as number) || 0;
+      if (pop > 0) g.userData.pop = pop - dt;
+      // the vein being worked shudders with each swing
+      const hit = work?.kind === "gather" && work.nodeId === id ? Math.abs(Math.sin(t * 14)) * 0.04 : 0;
+      g.scale.setScalar((g.userData.ready ? 1 : 0.72) + Math.max(0, pop) * 0.6 + hit);
+      (g.userData.glint as THREE.Sprite).material.opacity = g.userData.ready ? 0.35 + Math.sin(t * 2.4 + g.position.x) * 0.25 : 0;
+    }
+    if (work?.kind === "gather") {
+      const node = work.nodeId ? this.nodeMeshes.get(work.nodeId) : undefined;
+      const self = this.playerMeshes.get(this.localId);
+      if (node && self) {
+        this.facing = Math.atan2(node.position.x - this.localPos.x, node.position.z - this.localPos.z);
+        if (t - this.lastSwing > 0.55) {
+          this.lastSwing = t;
+          triggerAttack(self, "bw_smash", t);
+        }
+      }
+    }
     for (const g of this.dropMeshes.values()) {
       const gem = g.children[0];
       gem.position.y = 0.55 + Math.sin(t * 3 + g.position.x) * 0.12;
@@ -773,7 +882,7 @@ export class World {
     const state = this.room.state as any;
     const me = state.players?.get(this.localId);
     if (!me || me.dead) return;
-    const typing = document.activeElement?.tagName === "INPUT";
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "");
 
     let ix = 0;
     let iz = 0;
@@ -1001,11 +1110,38 @@ export class World {
     this.send({ type: "skill", skillId: skill.id, targetId, aimX: aim.x, aimY: aim.y, aimZ: aim.z });
   }
 
-  private nearestInteractable(): { kind: "npc" | "portal"; id: string; label: string } | null {
+  private nearestInteractable(): { kind: "npc" | "portal" | "node"; id: string; label: string } | null {
     if (!this.room) return null;
     const state = this.room.state as any;
-    let best: { kind: "npc" | "portal"; id: string; label: string } | null = null;
+    let best: { kind: "npc" | "portal" | "node"; id: string; label: string } | null = null;
     let bestD = 3.2;
+    const working = useStore.getState().work;
+    // with a line in the water, E is the reel
+    if (working?.kind === "fish") return { kind: "node", id: working.nodeId ?? "", label: working.bite ? "Reel in!" : "Waiting for a bite… (E pulls the line early)" };
+    if (!working) {
+      state.nodes?.forEach((n: any, id: string) => {
+        if (!n.ready) return;
+        const d = this.localPos.distanceTo(new THREE.Vector3(n.x, n.y, n.z));
+        if (n.type === FISHING_SPOT) {
+          // a line reaches further than an arm, so spots prompt from a little further out
+          if (d < GATHER_RANGE + 0.6 && (best === null || d < bestD)) {
+            bestD = d;
+            const fish = useStore.getState().progress.fish;
+            const blocker = fishBlocker(fish.day === utcDay(Date.now()) ? fish.count : 0);
+            best = { kind: "node", id, label: blocker ?? "Cast a line" };
+          }
+          return;
+        }
+        if (d < Math.min(bestD, GATHER_RANGE - 0.4)) {
+          bestD = d;
+          const type = NODE_TYPES[n.type];
+          const progress = useStore.getState().progress;
+          const today = progress.gather.day === utcDay(Date.now()) ? progress.gather.count : 0;
+          const blocker = type ? gatherBlocker(type, progress.professions[type.profession] ?? 0, today) : null;
+          best = { kind: "node", id, label: blocker ? `${type?.name}: ${blocker}` : `Mine ${type?.name ?? "vein"}` };
+        }
+      });
+    }
     state.npcs?.forEach((n: any) => {
       const d = this.localPos.distanceTo(new THREE.Vector3(n.x, n.y, n.z));
       if (d < bestD) {
@@ -1020,33 +1156,187 @@ export class World {
     return best;
   }
 
+  /** The float on the water while fishing: it rides the ripples, then ducks under on a bite. */
+  private updateBobber(work: ReturnType<typeof useStore.getState>["work"], t: number) {
+    const node = work?.kind === "fish" && work.nodeId ? this.nodeMeshes.get(work.nodeId) : undefined;
+    if (!node) {
+      if (this.bobber) this.bobber.visible = false;
+      return;
+    }
+    if (!this.bobber) {
+      this.bobber = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshLambertMaterial({ color: 0xff5a6e, emissive: 0x7a1020 }));
+      this.entityGroup.add(this.bobber);
+    }
+    this.bobber.visible = true;
+    const dip = work!.bite ? -0.16 + Math.sin(t * 30) * 0.05 : Math.sin(t * 2.6) * 0.03;
+    this.bobber.position.set(node.position.x, node.position.y + 0.08 + dip, node.position.z);
+    this.facing = Math.atan2(node.position.x - this.localPos.x, node.position.z - this.localPos.z);
+  }
+
+  /** Fade each performance with distance and float a note over the player making it. */
+  private updatePerformances(t: number) {
+    if (!this.performing.size) return;
+    const heard: { sessionId: string; by: string; name: string }[] = [];
+    for (const [sid, perf] of this.performing) {
+      const mesh = this.playerMeshes.get(sid);
+      if (!mesh) {
+        perf.playback?.setVolume(0);
+        perf.note.visible = false;
+        continue;
+      }
+      const d = mesh.position.distanceTo(this.localPos);
+      const vol = Math.max(0, 1 - d / PERFORM_RANGE);
+      perf.playback?.setVolume(vol * vol);
+      perf.note.visible = true;
+      perf.note.position.set(mesh.position.x + Math.sin(t * 2.2) * 0.25, mesh.position.y + 2.5 + ((t * 0.5) % 1) * 0.5, mesh.position.z);
+      perf.note.material.opacity = 1 - ((t * 0.5) % 1);
+      if (vol > 0) heard.push({ sessionId: sid, by: perf.by, name: perf.name });
+    }
+    const shown = useStore.getState().performances;
+    if (shown.length !== heard.length || shown.some((p, i) => p.sessionId !== heard[i].sessionId)) useStore.getState().setPerformances(heard);
+  }
+
+  private endPerformance(sessionId: string) {
+    const perf = this.performing.get(sessionId);
+    if (!perf) return;
+    perf.playback?.stop();
+    this.entityGroup.remove(perf.note);
+    this.performing.delete(sessionId);
+    if (!this.performing.size) useStore.getState().setPerformances([]);
+  }
+
+  isPerforming(): boolean {
+    return this.performing.has(this.localId);
+  }
+
   interactNearest() {
     const it = this.nearestInteractable();
     if (!it) return;
     if (it.kind === "portal") this.send({ type: "portal", portalId: it.id });
+    else if (it.kind === "node") this.send(useStore.getState().work?.kind === "fish" ? { type: "reel" } : { type: "gather", nodeId: it.id });
     else this.send({ type: "interact", targetId: it.id });
   }
 
+  /* ---------------------------------------------------------- own design */
+
+  private wornDesign: { id: string; tex: THREE.CanvasTexture; sleeve: number } | null = null;
+  private previewDesign: { canvas: HTMLCanvasElement; tex: THREE.CanvasTexture; sleeve: number } | null = null;
+  private wornLoading: string | null = null;
+
+  private designTexture(source: HTMLCanvasElement | ImageBitmap) {
+    const tex = new THREE.CanvasTexture(source);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.magFilter = THREE.NearestFilter;
+    return tex;
+  }
+
+  /** One colour for the sleeves: the average of the whole design. */
+  private sleeveColor(source: HTMLCanvasElement | ImageBitmap): number {
+    const c = document.createElement("canvas");
+    c.width = source.width;
+    c.height = source.height;
+    const ctx = c.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(source, 0, 0);
+    // a true mean over every pixel; scaling the image down to one pixel just samples a single spot
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      r += d[i];
+      g += d[i + 1];
+      b += d[i + 2];
+    }
+    const n = d.length / 4;
+    return (Math.round(r / n) << 16) | (Math.round(g / n) << 8) | Math.round(b / n);
+  }
+
+  /** Put the design being painted, else the worn one, else the stock shirt on our own character. */
+  private dressLocal() {
+    const mesh = this.playerMeshes.get(this.localId);
+    if (!mesh) return;
+    const d = this.previewDesign ?? this.wornDesign;
+    setShirtDesign(mesh, d?.tex ?? null, d?.sleeve);
+  }
+
+  /**
+   * Follow the worn design in our progress. Designs are private: this only ever loads our own,
+   * for our own character, and other players are always drawn in their stock outfit.
+   */
+  async syncWornDesign(id: string | null, force = false) {
+    if (!force && (this.wornDesign?.id ?? null) === id) return;
+    if (!id) {
+      this.wornDesign?.tex.dispose();
+      this.wornDesign = null;
+      this.wornLoading = null;
+      return this.dressLocal();
+    }
+    const { token, selectedCharacterId } = useStore.getState();
+    if (!token || !selectedCharacterId) return;
+    this.wornLoading = id;
+    try {
+      const image = await loadDesignImage(token, selectedCharacterId, id);
+      if (this.wornLoading !== id) return; // something newer was asked for while this loaded
+      this.wornDesign?.tex.dispose();
+      this.wornDesign = { id, tex: this.designTexture(image), sleeve: this.sleeveColor(image) };
+    } catch {
+      // deleted, or the server is unreachable: fall back to the stock shirt
+      if (this.wornLoading !== id) return;
+      this.wornDesign = null;
+    }
+    this.dressLocal();
+  }
+
+  /** Show the canvas being painted on our character, live. Pass null to stop previewing. */
+  setDesignPreview(canvas: HTMLCanvasElement | null) {
+    this.previewDesign?.tex.dispose();
+    this.previewDesign = canvas ? { canvas, tex: this.designTexture(canvas), sleeve: this.sleeveColor(canvas) } : null;
+    this.dressLocal();
+  }
+
+  /** The painted canvas changed: push the new pixels to the character. */
+  refreshDesignPreview(recolorSleeves = false) {
+    const p = this.previewDesign;
+    if (!p) return;
+    p.tex.needsUpdate = true;
+    if (recolorSleeves) {
+      p.sleeve = this.sleeveColor(p.canvas);
+      this.dressLocal();
+    }
+  }
+
+  /** Placeable items in the bag, in bag order. */
+  private placeables(): string[] {
+    return useStore.getState().inventory.filter((s) => ITEMS[s.itemId]?.placeBlockId).map((s) => s.itemId);
+  }
+
+  /** What F will place: the chosen item while it lasts, otherwise the first placeable thing. */
+  buildChoice(): string | null {
+    const list = this.placeables();
+    const chosen = useStore.getState().buildItem;
+    return chosen && list.includes(chosen) ? chosen : (list[0] ?? null);
+  }
+
+  cycleBuildChoice() {
+    const list = this.placeables();
+    if (!list.length) return;
+    const at = list.indexOf(this.buildChoice() ?? "");
+    useStore.getState().setBuildItem(list[(at + 1) % list.length]);
+  }
+
   tryPlaceOrBreak(place: boolean) {
-    if (!this.map || useStore.getState().mapId !== "housing") return;
+    const mapId = useStore.getState().mapId;
+    if (!this.map || (mapId !== "housing" && mapId !== "guild_house")) return;
     const forward = new THREE.Vector3(Math.sin(this.facing), 0, Math.cos(this.facing));
     const target = this.localPos.clone().add(forward.multiplyScalar(1.6));
     const x = Math.floor(target.x);
     const y = Math.floor(this.localPos.y);
     const z = Math.floor(target.z);
     if (place) {
-      const inv = useStore.getState().inventory;
-      const pack = inv.find((s) => s.itemId.startsWith("block_pack") || s.itemId.startsWith("furniture"));
-      if (!pack) return;
-      const ids: Record<string, number> = {
-        block_pack_wood: 4,
-        block_pack_stone: 3,
-        block_pack_crystal: 7,
-        furniture_chair: 30,
-        furniture_table: 31,
-        furniture_lamp: 32,
-      };
-      this.send({ type: "place_block", x, y, z, blockId: ids[pack.itemId] ?? 4 });
+      const blockId = ITEMS[this.buildChoice() ?? ""]?.placeBlockId;
+      if (!blockId) return;
+      this.send({ type: "place_block", x, y, z, blockId });
     } else {
       this.send({ type: "remove_block", x, y, z });
     }
@@ -1393,6 +1683,11 @@ export class World {
     for (const m of this.playerMeshes.values()) this.entityGroup.remove(m);
     for (const m of this.mobMeshes.values()) this.entityGroup.remove(m);
     for (const m of this.dropMeshes.values()) this.entityGroup.remove(m);
+    for (const m of this.nodeMeshes.values()) this.entityGroup.remove(m);
+    this.nodeMeshes.clear();
+    useStore.getState().setWork(null);
+    useStore.getState().setStation(null);
+    for (const sid of [...this.performing.keys()]) this.endPerformance(sid);
     for (const m of this.mountMeshes.values()) this.entityGroup.remove(m);
     this.mountMeshes.clear();
     this.portalGroup.clear();
@@ -1413,7 +1708,7 @@ export class World {
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
-    if (document.activeElement?.tagName === "INPUT") return;
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "")) return;
     this.keys.add(e.code);
     if (e.code.startsWith("Digit")) {
       const n = Number(e.code.replace("Digit", ""));
@@ -1422,6 +1717,7 @@ export class World {
     if (e.code === "KeyE" || e.code === "KeyX") this.interactNearest();
     if (e.code === "KeyF") this.tryPlaceOrBreak(true);
     if (e.code === "KeyG") this.tryPlaceOrBreak(false);
+    if (e.code === "KeyR" && !useStore.getState().dead && ["housing", "guild_house"].includes(useStore.getState().mapId)) this.cycleBuildChoice();
     if (e.code === "KeyQ") this.yaw += Math.PI / 4;
     if (e.code === "KeyP" && (this as any)._pendingParty) {
       this.acceptParty();
@@ -1501,6 +1797,7 @@ export class World {
 
   dispose() {
     this.running = false;
+    for (const sid of [...this.performing.keys()]) this.endPerformance(sid);
     cancelAnimationFrame(this.raf);
     this.room?.leave();
     window.removeEventListener("resize", this.onResize);
@@ -1520,6 +1817,114 @@ function lerpAngle(a: number, b: number, t: number) {
   let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (d < -Math.PI) d += Math.PI * 2;
   return a + d * t;
+}
+
+/** A rock outcrop studded with ore. The ore and its label hide while the vein is spent. */
+function makeOreNode(typeId: string, seedKey: string): THREE.Group {
+  const type = NODE_TYPES[typeId];
+  const color = type?.color ?? 0xcccccc;
+  const g = new THREE.Group();
+  let seed = 0;
+  for (const ch of seedKey + typeId) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const rock = new THREE.MeshLambertMaterial({ color: 0x8b8794, flatShading: true });
+  const rockDark = new THREE.MeshLambertMaterial({ color: 0x6f6b7a, flatShading: true });
+  const oreMat = new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.45, flatShading: true });
+  const ore = new THREE.Group();
+  const lumps: [number, number, number, number][] = [
+    [0, 0.38, 0, 0.62],
+    [0.42, 0.24, 0.16, 0.4],
+    [-0.4, 0.22, -0.12, 0.36],
+    [0.05, 0.2, -0.44, 0.32],
+  ];
+  lumps.forEach(([x, y, z, r], i) => {
+    const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), i % 2 ? rockDark : rock);
+    m.position.set(x, y, z);
+    m.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+    m.scale.y = 0.85 + rnd() * 0.3;
+    m.castShadow = true;
+    g.add(m);
+    // two or three flecks of ore poking out of each lump
+    const flecks = 2 + Math.floor(rnd() * 2);
+    for (let k = 0; k < flecks; k++) {
+      const a = rnd() * Math.PI * 2;
+      const up = 0.25 + rnd() * 0.6;
+      const f = new THREE.Mesh(new THREE.OctahedronGeometry(r * (0.2 + rnd() * 0.14), 0), oreMat);
+      f.position.set(x + Math.cos(a) * r * 0.8 * Math.sqrt(1 - up * up), y + up * r * 0.8, z + Math.sin(a) * r * 0.8 * Math.sqrt(1 - up * up));
+      f.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+      ore.add(f);
+    }
+  });
+  const glint = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: spriteTexture("glint"), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  );
+  glint.position.set(0.1, 0.95, 0.1);
+  glint.scale.setScalar(0.9);
+  ore.add(glint);
+  const tag = makeNameTag(type?.name ?? "Vein", { style: "portal" });
+  tag.position.y = 1.55;
+  tag.scale.multiplyScalar(0.7);
+  g.add(ore, tag);
+  g.rotation.y = rnd() * Math.PI * 2;
+  g.userData.ore = ore;
+  g.userData.tag = tag;
+  g.userData.glint = glint;
+  return g;
+}
+
+/** Ripples on the water with a label; fishing spots never run dry. */
+function makeFishingSpot(): THREE.Group {
+  const g = new THREE.Group();
+  const rings: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.5, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.03;
+    rings.push(ring);
+    g.add(ring);
+  }
+  const glint = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: spriteTexture("glint"), color: 0xbfe9ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  );
+  glint.position.y = 0.25;
+  glint.scale.setScalar(0.7);
+  const tag = makeNameTag("Fishing Spot", { style: "portal" });
+  tag.position.y = 1.1;
+  tag.scale.multiplyScalar(0.7);
+  const ore = new THREE.Group();
+  ore.add(glint);
+  g.add(ore, tag);
+  g.userData.fishing = true;
+  g.userData.rings = rings;
+  g.userData.ore = ore;
+  g.userData.tag = tag;
+  g.userData.glint = glint;
+  return g;
+}
+
+/** A musical note that floats up from a performer. */
+function makeNoteSprite(): THREE.Sprite {
+  const c = document.createElement("canvas");
+  c.width = c.height = 96;
+  const ctx = c.getContext("2d")!;
+  ctx.font = '900 80px "M PLUS Rounded 1c", Nunito, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = "#24183a";
+  ctx.strokeText("\u266A", 48, 52);
+  ctx.fillStyle = "#ffe27a";
+  ctx.fillText("\u266A", 48, 52);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  s.scale.setScalar(0.6);
+  s.renderOrder = 11;
+  return s;
 }
 
 function makeDrop() {

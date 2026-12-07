@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, InventorySlot, LfgListing, MapId } from "@prismara/shared";
+import { normalizeProgress } from "@prismara/shared";
+import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId } from "@prismara/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -26,7 +27,7 @@ interface AppState {
   shards: number;
   chat: ChatMessage[];
   mapId: MapId;
-  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string } | null;
+  dialogue: { name: string; lines: string[]; quest?: { id: string; action: "accept" | "turn_in" }; shop?: string; station?: { npcId: string; kind: string } } | null;
   /** NPC id of the shop being browsed. */
   shop: string | null;
   setShop: (npcId: string | null) => void;
@@ -40,6 +41,26 @@ interface AppState {
   /** Name of the player whose party invite is waiting for an answer. */
   partyInvite: string | null;
   setPartyInvite: (from: string | null) => void;
+  /** The player's guild, or null when guildless. */
+  guild: GuildInfo | null;
+  setGuild: (g: GuildInfo | null) => void;
+  guildInvite: { guildName: string; from: string } | null;
+  setGuildInvite: (i: { guildName: string; from: string } | null) => void;
+  /** What the character is busy with: breaking a vein or working a forge batch. */
+  work: { kind: "gather" | "craft" | "fish"; nodeId?: string; recipeId?: string; left?: number; bite?: boolean; ms: number; startedAt: number } | null;
+  /** Pieces being performed within earshot, for the "now playing" line. */
+  performances: { sessionId: string; by: string; name: string }[];
+  setPerformances: (p: AppState["performances"]) => void;
+  setWork: (w: AppState["work"]) => void;
+  /** NPC whose crafting station is open, with the station kind. */
+  station: { npcId: string; kind: string; name: string } | null;
+  setStation: (s: AppState["station"]) => void;
+  /** The apprentice's order window, open while this is set. */
+  assistantWin: { hasStation: boolean } | null;
+  setAssistantWin: (a: AppState["assistantWin"]) => void;
+  /** Item chosen to place while building; null means the first placeable thing in the bag. */
+  buildItem: string | null;
+  setBuildItem: (id: string | null) => void;
   party: string[];
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
@@ -80,12 +101,26 @@ export const useStore = create<AppState>((set) => ({
   setShop: (shop) => set({ shop }),
   quests: {},
   setQuests: (quests) => set({ quests }),
-  progress: { skillRanks: {}, enchants: {}, mounts: [] },
+  progress: normalizeProgress(null),
   setProgress: (progress) => set({ progress }),
   lfg: [],
   setLfg: (lfg) => set({ lfg }),
   partyInvite: null,
   setPartyInvite: (partyInvite) => set({ partyInvite }),
+  guild: null,
+  setGuild: (guild) => set(guild ? { guild, guildInvite: null } : { guild }),
+  guildInvite: null,
+  setGuildInvite: (guildInvite) => set({ guildInvite }),
+  work: null,
+  setWork: (work) => set({ work }),
+  performances: [],
+  setPerformances: (performances) => set({ performances }),
+  station: null,
+  setStation: (station) => set({ station }),
+  assistantWin: null,
+  setAssistantWin: (assistantWin) => set({ assistantWin }),
+  buildItem: null,
+  setBuildItem: (buildItem) => set({ buildItem }),
   party: [],
   dead: false,
   banner: null,

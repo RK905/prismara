@@ -68,6 +68,31 @@ const GLYPHS: Record<string, ReactElement> = {
       <path d="M8.5 13h7" stroke="#ffd0dc" strokeWidth="1.6" strokeLinecap="round" />
     </>
   ),
+  fish: (
+    <>
+      <path d="M3 12c3-4.500 9-5.500 13-2.500l4.500-3v11l-4.500-3c-4 3-10 2-13-2.500z" fill="#ffb86b" stroke="#24183a" strokeWidth="1.400" strokeLinejoin="round" />
+      <circle cx="7.500" cy="11.200" r="1.100" fill="#24183a" />
+    </>
+  ),
+  ore: (
+    <>
+      <path d="M4 16.5 6.5 9l5-3.500 6.500 2 2.500 6-2.500 5.500H7z" fill="#8f8a9c" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="m9 11.500 2-1.800 1.800 1.800-1.800 2zM14 15l1.600-1.400 1.400 1.400-1.400 1.600zM8.500 16.500l1.200-1 1 1-1 1.200z" fill="#ffb469" stroke="#24183a" strokeWidth="0.9" strokeLinejoin="round" />
+    </>
+  ),
+  ingot: (
+    <>
+      <path d="M7 8.500h10l3.500 8.500h-17z" fill="#e0a56a" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M8.200 10.500h7.600" stroke="#fff0d6" strokeWidth="1.500" strokeLinecap="round" />
+    </>
+  ),
+  pick: (
+    <>
+      <path d="M7 19 16 8" stroke="#24183a" strokeWidth="3.800" strokeLinecap="round" />
+      <path d="M7 19 16 8" stroke="#b07a48" strokeWidth="1.900" strokeLinecap="round" />
+      <path d="M9.500 4.500c4-1 8.500 1.500 10.500 6.500-2.500-2.500-6-3.800-8.500-3.500z" fill="#cdd6e8" stroke="#24183a" strokeWidth="1.400" strokeLinejoin="round" />
+    </>
+  ),
   gem: (
     <path d="M6 4h12l3.5 5L12 21 2.5 9z" fill="#8fe3ff" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
   ),
@@ -143,6 +168,7 @@ const ITEM_GLYPH: Record<ItemType, string> = {
   furniture: "chair",
   block: "cube",
   mount: "swirl",
+  tool: "pick",
 };
 
 export function Glyph({ name, size = 24 }: { name: string; size?: number }) {
@@ -165,6 +191,7 @@ export function ItemIcon({ item, type, size }: { item?: ItemDef; type?: ItemType
   let name = "gem";
   if (item?.slot === "weapon") name = WEAPON_GLYPH[item.classId ?? ""] ?? "sword";
   else if (item?.slot) name = SLOT_GLYPH[item.slot] ?? "armor";
+  else if (item?.glyph) name = item.glyph;
   else if (item || type) name = ITEM_GLYPH[(item?.type ?? type)!];
   return <Glyph name={name} size={size} />;
 }

@@ -50,6 +50,8 @@ export interface MapDef {
   portals: PortalDef[];
   npcs: NpcDef[];
   spawns: MobSpawnDef[];
+  /** Gathering nodes, if the map has any. */
+  nodes?: { id: string; type: string; position: Vec3 }[];
   safeZone: boolean;
 }
 

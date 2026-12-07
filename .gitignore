@@ -11,3 +11,4 @@ build
 coverage
 .vite
 packages/server/prisma/dev.db*
+packages/server/data/

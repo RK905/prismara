@@ -427,6 +427,29 @@ function painter(id: number, face: FaceKind): (ctx: CanvasRenderingContext2D, r:
     case 17:
     case 32:
       return (c, r) => crystal(c, r, "#e0f7ff", "#a78bff");
+    case 33: // forge station: an anvil plate on top, a glowing firebox in each side
+      return (c, r) => {
+        stone(c, r, "#4b4552", "rgba(0,0,0,0.3)");
+        if (face === "top") {
+          c.fillStyle = "#2a2730";
+          c.fillRect(SIZE * 0.16, SIZE * 0.3, SIZE * 0.68, SIZE * 0.4);
+          c.fillStyle = "#8d8f9c";
+          c.fillRect(SIZE * 0.2, SIZE * 0.34, SIZE * 0.6, SIZE * 0.32);
+          c.fillStyle = "#c9ccd8";
+          c.fillRect(SIZE * 0.2, SIZE * 0.34, SIZE * 0.6, SIZE * 0.07);
+        } else if (face === "side") {
+          c.fillStyle = "#1c181d";
+          c.fillRect(SIZE * 0.24, SIZE * 0.4, SIZE * 0.52, SIZE * 0.44);
+          const g = c.createLinearGradient(0, SIZE * 0.84, 0, SIZE * 0.46);
+          g.addColorStop(0, "#fff0a0");
+          g.addColorStop(0.45, "#ff9a2e");
+          g.addColorStop(1, "rgba(200,50,20,0)");
+          c.fillStyle = g;
+          c.fillRect(SIZE * 0.29, SIZE * 0.46, SIZE * 0.42, SIZE * 0.38);
+          c.fillStyle = "#6f6a78";
+          c.fillRect(SIZE * 0.1, SIZE * 0.14, SIZE * 0.8, SIZE * 0.1);
+        }
+      };
     case 18:
       return (c, r) => leaves(c, r, "#2f8f45", "#5cc26a", "#1c5f2e");
     case 19:

@@ -1,4 +1,4 @@
-import type { Appearance, ClassId } from "@prismara/shared";
+import type { Appearance, ClassId, DesignInfo } from "@prismara/shared";
 
 const API = import.meta.env.VITE_API_URL || "";
 
@@ -65,4 +65,37 @@ export function gameServerUrl(): string {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   if (location.port === "5173") return `${proto}://${location.hostname}:2567`;
   return `${proto}://${location.host}`;
+}
+
+/* ---------------------------------------------------------------- designs */
+
+async function designCall(token: string, path: string, init: RequestInit = {}) {
+  const res = await fetch(`${API}/api/designs${path}`, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` } });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || (res.status === 413 ? "That design is too large to save" : "The design server didn't answer"));
+  }
+  return res;
+}
+
+export async function listDesigns(token: string, characterId: string): Promise<DesignInfo[]> {
+  const res = await designCall(token, `?characterId=${encodeURIComponent(characterId)}`);
+  return (await res.json()).designs;
+}
+
+/** Save a painted design. Pass `id` to replace an existing one. */
+export async function saveDesign(token: string, characterId: string, name: string, png: Blob, id?: string): Promise<DesignInfo> {
+  const q = new URLSearchParams({ characterId, name, slot: "shirt" });
+  if (id) q.set("id", id);
+  const res = await designCall(token, `?${q}`, { method: "PUT", headers: { "Content-Type": "image/png" }, body: png });
+  return (await res.json()).design;
+}
+
+export async function loadDesignImage(token: string, characterId: string, id: string): Promise<ImageBitmap> {
+  const res = await designCall(token, `/${encodeURIComponent(id)}/image?characterId=${encodeURIComponent(characterId)}`);
+  return createImageBitmap(await res.blob());
+}
+
+export async function deleteDesign(token: string, characterId: string, id: string): Promise<void> {
+  await designCall(token, `/${encodeURIComponent(id)}?characterId=${encodeURIComponent(characterId)}`, { method: "DELETE" });
 }

@@ -36,6 +36,54 @@ model Character {
   progress     String   @default("{}") // JSON: skill ranks, slot enchants, mounts
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  guildMember  GuildMember?
+  designs      Design[]
 
   @@index([userId])
+}
+
+model Guild {
+  id        String        @id @default(cuid())
+  name      String        @unique
+  funds     Int           @default(0)
+  xp        Int           @default(0)
+  notice    String        @default("")
+  housing   String        @default("[]") // JSON block edits for the guild hall
+  createdAt DateTime      @default(now())
+  members   GuildMember[]
+}
+
+model GuildMember {
+  characterId  String    @id
+  character    Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  guildId      String
+  guild        Guild     @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  role         String    @default("member") // leader | officer | member
+  contribution Int       @default(0)
+  joinedAt     DateTime  @default(now())
+  /// Founders can check in and donate on day one; everyone else waits for the next reset.
+  founder      Boolean   @default(false)
+  checkInDay   Int       @default(-1) // UTC day index of the last check-in
+  donatedDay   Int       @default(-1) // UTC day index the running donation total belongs to
+  donatedToday Int       @default(0)
+
+  @@index([guildId])
+}
+
+/// A player-painted outfit. The image itself lives in object storage; this row keeps only its key.
+model Design {
+  id          String    @id @default(cuid())
+  characterId String
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  slot        String    @default("shirt")
+  name        String
+  /// Object storage key of the PNG.
+  key         String
+  bytes       Int
+  /// "private" until a moderator review exists; nothing else is accepted yet.
+  status      String    @default("private")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([characterId])
 }

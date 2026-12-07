@@ -86,6 +86,18 @@ export function buildEmberfall(): MapDef {
     SKIP
   );
 
+  const veins: [string, number, number][] = [
+    ["iron_vein", 34, 58],
+    ["iron_vein", 47, 54],
+    ["iron_vein", 24, 46],
+    ["iron_vein", 58, 42],
+    ["iron_vein", 38, 30],
+    ["prism_vein", 26, 20],
+    ["prism_vein", 56, 16],
+    ["copper_vein", 44, 66],
+  ];
+  map.nodes = veins.map(([type, x, z], i) => ({ id: `node_${i}`, type, position: { x: x + 0.5, y: groundTop(map, x, z, SKIP) + 1, z: z + 0.5 } }));
+
   map.spawn = { x: 40.5, y: groundTop(map, 40, 68, SKIP) + 1.1, z: 68.5 };
   return map;
 }

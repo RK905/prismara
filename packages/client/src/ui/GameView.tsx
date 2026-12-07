@@ -2,6 +2,55 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CLASSES,
   ENCHANT_MATERIAL,
+  CLASS_INSTRUMENT,
+  EXAMPLE_SCORES,
+  FISH_DAILY_CAP,
+  INSTRUMENT_NAMES,
+  MUSIC_DAILY_XP,
+  SCORE_MAX_LENGTH,
+  SCORE_NAME_MAX,
+  parseScore,
+  BUFFS,
+  CRAFT_MAX_BATCH,
+  GATHER_DAILY_CAP,
+  NODE_TYPES,
+  PROFESSIONS,
+  RECIPES,
+  countItem,
+  craftBlocker,
+  craftableCount,
+  professionBar,
+  professionLevel,
+  recipesFor,
+  toolBonus,
+  utcDay,
+  type ProfessionId,
+  GUILD_CREATE_COST,
+  GUILD_DONATION_DAILY_CAP,
+  GUILD_DONATION_STEP,
+  ASSISTANT_HIRE_COST,
+  ASSISTANT_MAX_BATCH,
+  ASSISTANT_NAME,
+  ASSISTANT_STATION,
+  ASSISTANT_UPKEEP,
+  CLOSENESS_MAX_LEVEL,
+  CLOSENESS_PER_LEVEL,
+  assistantActive,
+  assistantBonusChance,
+  assistantItemMs,
+  assistantJobBlocker,
+  canTalkToday,
+  closenessLevel,
+  guildPlotSize,
+  GUILD_PLOT_MAX,
+  GUILD_MAX_MEMBERS,
+  GUILD_NOTICE_MAX,
+  ROLE_LABELS,
+  canInvite,
+  canManage,
+  donationBlocker,
+  guildNameBlocker,
+  msToGuildReset,
   ITEMS,
   LFG_ACTIVITIES,
   MAX_ENCHANT,
@@ -39,13 +88,16 @@ import {
 } from "@prismara/shared";
 import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
+import { playScore, type Playback } from "../game/audio";
 import { useStore } from "./store";
+import { Tailor } from "./Tailor";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
 const MAP_SUBTITLES: Record<string, string> = {
   solhaven: "Town of the Prism Core",
   sunveil: "Field · Recommended Lv 1–8",
   housing: "Your Homestead",
+  guild_house: "Members only",
   hollow_prism: "Dungeon · Party of up to 4",
   emberfall: "Field · Recommended Lv 8–14",
   frostmere: "Field · Recommended Lv 14–20",
@@ -56,6 +108,7 @@ const CHANNELS = [
   { id: "global", label: "All" },
   { id: "proximity", label: "Near" },
   { id: "party", label: "Party" },
+  { id: "guild", label: "Guild" },
 ] as const;
 
 const BAG_SLOTS = 24;
@@ -153,6 +206,37 @@ export function GameView() {
   const partyInvite = useStore((s) => s.partyInvite);
   const [showSkills, setShowSkills] = useState(false);
   const [showParty, setShowParty] = useState(false);
+  const work = useStore((s) => s.work);
+  const performances = useStore((s) => s.performances);
+  const [showMusic, setShowMusic] = useState(false);
+  const [showTailor, setShowTailor] = useState(false);
+  const [scoreSlot, setScoreSlot] = useState(0);
+  const [scoreName, setScoreName] = useState("");
+  const [scoreText, setScoreText] = useState("");
+  const preview = useRef<Playback | null>(null);
+  const station = useStore((s) => s.station);
+  const assistantWin = useStore((s) => s.assistantWin);
+  const buildItem = useStore((s) => s.buildItem);
+  // a clock for the apprentice's order countdown, running only while there is an order to count down
+  const [clock, setClock] = useState(() => Date.now());
+  const hasOrder = !!progress.assistant?.job;
+  useEffect(() => {
+    if (!hasOrder && !assistantWin) return;
+    setClock(Date.now());
+    const t = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [hasOrder, assistantWin]);
+  // the order window belongs to the homestead
+  useEffect(() => {
+    if (mapId !== "housing") useStore.getState().setAssistantWin(null);
+  }, [mapId]);
+  const guild = useStore((s) => s.guild);
+  const guildInvite = useStore((s) => s.guildInvite);
+  const [showGuild, setShowGuild] = useState(false);
+  const [guildName, setGuildName] = useState("");
+  const [guildInviteName, setGuildInviteName] = useState("");
+  const [noticeDraft, setNoticeDraft] = useState<string | null>(null);
+  const [confirmLeave, setConfirmLeave] = useState(false);
   const [enchantSlot, setEnchantSlot] = useState<EquipSlot | null>(null);
   const [lfgActivity, setLfgActivity] = useState<string>(LFG_ACTIVITIES[0]);
   const [lfgNote, setLfgNote] = useState("");
@@ -211,19 +295,63 @@ export function GameView() {
     return () => clearInterval(id);
   }, [showParty]);
 
+  // opening the composer, or picking another slot, loads what is saved there
+  useEffect(() => {
+    if (!showMusic) {
+      preview.current?.stop();
+      preview.current = null;
+      return;
+    }
+    const saved = useStore.getState().progress.scores[scoreSlot];
+    setScoreName(saved?.name ?? "");
+    setScoreText(saved?.text ?? "");
+  }, [showMusic, scoreSlot]);
+
+  // online status and levels drift, so the roster refreshes while the window is open
+  useEffect(() => {
+    if (!showGuild) return;
+    setConfirmLeave(false);
+    setNoticeDraft(null);
+    const pull = () => worldRef.current?.send({ type: "guild_info" });
+    pull();
+    const id = setInterval(pull, 10000);
+    return () => clearInterval(id);
+  }, [showGuild]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (document.activeElement?.tagName === "INPUT") return;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "")) return;
       if (e.code === "KeyI" || e.code === "KeyB") setShowInv((v) => !v);
       if (e.code === "KeyH") setShowKeys((v) => !v);
       if (e.code === "KeyL" || e.code === "KeyJ") setShowQuests((v) => !v);
       if (e.code === "KeyK") setShowSkills((v) => !v);
-      if (e.code === "KeyO") setShowParty((v) => !v);
+      if (e.code === "KeyO") {
+        setShowParty((v) => !v);
+        setShowGuild(false);
+        setShowMusic(false);
+      }
+      if (e.code === "KeyT") setShowTailor((v) => !v);
+      if (e.code === "KeyM") {
+        setShowMusic((v) => !v);
+        setShowParty(false);
+        setShowGuild(false);
+      }
+      // G removes a block while building at home or in the guild hall, so the guild window is menu-only there
+      if (e.code === "KeyG" && useStore.getState().mapId !== "housing" && useStore.getState().mapId !== "guild_house") {
+        setShowGuild((v) => !v);
+        setShowParty(false);
+        setShowMusic(false);
+      }
       if (e.code === "Escape") {
         setShowInv(false);
         setShowQuests(false);
         setShowSkills(false);
         setShowParty(false);
+        setShowGuild(false);
+        setShowMusic(false);
+        setShowTailor(false);
+        useStore.getState().setStation(null);
+        useStore.getState().setAssistantWin(null);
         useStore.getState().setDialogue(null);
         useStore.getState().setShop(null);
       }
@@ -270,6 +398,26 @@ export function GameView() {
     [vitals.classId, progress.skillRanks]
   );
   const freePoints = skillPointsFree(vitals.level, progress.skillRanks);
+  const activeBuffs = Object.entries(progress.buffs)
+    .filter(([id, until]) => BUFFS[id] && until > Date.now())
+    .map(([id, until]) => ({ ...BUFFS[id], mins: Math.max(1, Math.ceil((until - Date.now()) / 60_000)) }));
+  const gatheredToday = progress.gather.day === utcDay(Date.now()) ? progress.gather.count : 0;
+  const fishToday = progress.fish.day === utcDay(Date.now()) ? progress.fish.count : 0;
+  const musicToday = progress.music.day === utcDay(Date.now()) ? progress.music.xp : 0;
+  const lifeSkill = (id: ProfessionId) => {
+    const bar = professionBar(progress.professions[id] ?? 0);
+    return (
+      <div className="life-skill" key={id}>
+        <b>
+          {PROFESSIONS[id].name} <em>Lv.{bar.level}</em>
+        </b>
+        <div className="life-bar">
+          <i style={{ width: `${bar.span ? (bar.into / bar.span) * 100 : 100}%` }} />
+          <span>{bar.span ? `${bar.into} / ${bar.span}` : "Max"}</span>
+        </div>
+      </div>
+    );
+  };
   const myListing = lfg.find((l) => l.name === vitals.name);
   const epSegments = Math.floor(vitals.ep / 20);
   const hpPct = Math.max(0, Math.min(100, (vitals.hp / Math.max(1, vitals.maxHp)) * 100));
@@ -312,6 +460,15 @@ export function GameView() {
             <div className="pf-shards">
               <i className="shard-gem" /> {shards.toLocaleString()}
             </div>
+            {activeBuffs.length > 0 && (
+              <div className="buff-row">
+                {activeBuffs.map((b) => (
+                  <span key={b.id} className="buff-chip" title={`${b.name}: ${b.description}`}>
+                    <b>{b.name}</b> {b.mins}m
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
           {party.length > 0 && (
             <div className="party-list">
@@ -365,7 +522,7 @@ export function GameView() {
               {freePoints > 0 && <span className="menu-badge">{freePoints}</span>}
               <kbd>K</kbd>
             </button>
-            <button className={`menu-btn ${showParty ? "on" : ""}`} onClick={() => setShowParty((v) => !v)} title="Party finder (O)">
+            <button className={`menu-btn ${showParty ? "on" : ""}`} onClick={() => { setShowParty((v) => !v); setShowGuild(false); }} title="Party finder (O)">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
                 <circle cx="8" cy="8" r="3.4" />
                 <circle cx="16.5" cy="9" r="2.8" />
@@ -373,6 +530,41 @@ export function GameView() {
               </svg>
               {partyInvite && <span className="menu-badge">!</span>}
               <kbd>O</kbd>
+            </button>
+            <button
+              className={`menu-btn ${showMusic ? "on" : ""}`}
+              onClick={() => {
+                setShowMusic((v) => !v);
+                setShowParty(false);
+                setShowGuild(false);
+              }}
+              title="Music (M)"
+            >
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+                <path d="M9 4.500 19 2.500v12.200a3 3 0 1 1-2-2.800V7.200l-6 1.200v8.300a3 3 0 1 1-2-2.800z" />
+              </svg>
+              <kbd>M</kbd>
+            </button>
+            <button className={`menu-btn ${showTailor ? "on" : ""}`} onClick={() => setShowTailor((v) => !v)} title="Tailor (T)">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+                <path d="M8.500 3 4 5.500 1.500 10l3.300 1.800L6 10.200V21h12V10.200l1.200 1.600L22.500 10 20 5.500 15.500 3a3.500 3.500 0 0 1-7 0z" />
+              </svg>
+              <kbd>T</kbd>
+            </button>
+            <button
+              className={`menu-btn ${showGuild ? "on" : ""}`}
+              onClick={() => {
+                setShowGuild((v) => !v);
+                setShowParty(false);
+              }}
+              title="Guild (G)"
+            >
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+                <path d="M5 2h1.600v20H5z" />
+                <path d="M7.500 3.500h11.500l-2.600 4 2.600 4H7.500z" />
+              </svg>
+              {(guildInvite || (guild && !guild.me.checkedIn && !guild.me.waitingForReset)) && <span className="menu-badge">!</span>}
+              <kbd>G</kbd>
             </button>
             <button className={`menu-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)">
               <span className="q">?</span>
@@ -382,7 +574,29 @@ export function GameView() {
         </div>
 
         {/* ── interaction prompt ───────────────────────── */}
-        {hud.prompt && !dialogue && !shop && (
+        {work?.kind === "gather" && (
+          <div className="work-bar" key={work.startedAt}>
+            <span>Mining {NODE_TYPES[(worldRef.current?.room?.state as any)?.nodes?.get(work.nodeId ?? "")?.type]?.name ?? "vein"}</span>
+            <div className="work-track">
+              <i style={{ animationDuration: `${work.ms}ms` }} />
+            </div>
+          </div>
+        )}
+        {performances.length > 0 && (
+          <div className="now-playing">
+            {performances.map((p) => (
+              <span key={p.sessionId}>
+                ♪ {p.by} is playing <b>{p.name}</b>
+              </span>
+            ))}
+          </div>
+        )}
+        {work?.kind === "fish" && !dialogue && (
+          <div className={`interact-prompt fish ${work.bite ? "bite" : ""}`} key={work.bite ? "bite" : "wait"}>
+            <kbd>E</kbd> {work.bite ? "Reel in!" : "Waiting for a bite…"}
+          </div>
+        )}
+        {hud.prompt && !dialogue && !shop && !station && !assistantWin && !work && (
           <div className="interact-prompt">
             <kbd>E</kbd> {hud.prompt}
           </div>
@@ -505,7 +719,7 @@ export function GameView() {
         </div>
 
         {/* ── key legend ───────────────────────────────── */}
-        {showKeys && !showInv && !showSkills && !showParty && (
+        {showKeys && !showInv && !showSkills && !showParty && !showGuild && !showMusic && !station && (
           <div className="key-legend">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
             <div><kbd>Space</kbd> Jump</div>
@@ -513,15 +727,17 @@ export function GameView() {
             <div><kbd>Wheel</kbd> Zoom</div>
             <div><kbd>1</kbd>–<kbd>5</kbd> Skills</div>
             <div><kbd>E</kbd> Talk / Travel</div>
-            <div><kbd>I</kbd> Bag <kbd>K</kbd> Skills <kbd>O</kbd> Party</div>
+            <div><kbd>I</kbd> Bag <kbd>K</kbd> Skills</div>
+            <div><kbd>O</kbd> Party <kbd>G</kbd> Guild <kbd>M</kbd> Music</div>
+            <div><kbd>T</kbd> Tailor</div>
             {progress.mounts.length > 0 && (
               <div>
                 <kbd>V</kbd> Mount
               </div>
             )}
-            {mapId === "housing" && (
+            {(mapId === "housing" || (mapId === "guild_house" && guild && guild.me.role !== "member")) && (
               <div>
-                <kbd>F</kbd>/<kbd>G</kbd> Place / Break
+                <kbd>F</kbd>/<kbd>G</kbd> Place / Break <kbd>R</kbd> Pick block
               </div>
             )}
           </div>
@@ -818,6 +1034,13 @@ export function GameView() {
               })}
             </div>
             <div className="sk-foot">You earn 1 skill point per level. Each rank adds damage or effect and trims the cooldown.</div>
+            <div className="shop-head life-head">
+              Life skills{" "}
+              <small>
+                Veins today: {gatheredToday} / {GATHER_DAILY_CAP} · Fish today: {fishToday} / {FISH_DAILY_CAP}
+              </small>
+            </div>
+            <div className="life-skills">{(Object.keys(PROFESSIONS) as ProfessionId[]).map(lifeSkill)}</div>
           </div>
         )}
 
@@ -927,6 +1150,708 @@ export function GameView() {
                   );
                 })}
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── guild ────────────────────────────────────── */}
+        {showGuild && !shop && (
+          <div className="bag-window party-window guild-window">
+            <div className="win-title">
+              {guild ? guild.name : "Guild"}
+              <button className="win-close" onClick={() => setShowGuild(false)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            {!guild && guildInvite && (
+              <div className="pf-invite">
+                <span>
+                  <b>{guildInvite.from}</b> invited you to <b>{guildInvite.guildName}</b>
+                </span>
+                <button className="shop-buy main" onClick={() => worldRef.current?.send({ type: "guild_accept" })}>
+                  Join
+                </button>
+                <button
+                  className="shop-buy"
+                  onClick={() => {
+                    worldRef.current?.send({ type: "guild_decline" });
+                    useStore.getState().setGuildInvite(null);
+                  }}
+                >
+                  Decline
+                </button>
+              </div>
+            )}
+            {!guild &&
+              (() => {
+                const nameBlocker = guildName.trim() ? guildNameBlocker(guildName) : null;
+                const poor = shards < GUILD_CREATE_COST;
+                return (
+                  <div className="pf-section">
+                    <div className="shop-head">
+                      Found a guild <small>You are not in a guild</small>
+                    </div>
+                    <p className="guild-blurb">
+                      A guild gives you a shared roster, a chat channel that reaches every map, and a tag over your name. Anyone can found one, alone
+                      if they like.
+                    </p>
+                    <div className="pf-form">
+                      <input value={guildName} onChange={(e) => setGuildName(e.target.value)} placeholder="Guild name" maxLength={20} />
+                      <button
+                        className="shop-buy main"
+                        disabled={!guildName.trim() || !!nameBlocker || poor}
+                        onClick={() => worldRef.current?.send({ type: "guild_create", name: guildName.trim() })}
+                      >
+                        Found for {GUILD_CREATE_COST} shards
+                      </button>
+                    </div>
+                    {(nameBlocker || poor) && <p className="enchant-note bad">{nameBlocker ?? `You have ${shards} of the ${GUILD_CREATE_COST} shards needed`}</p>}
+                  </div>
+                );
+              })()}
+            {guild &&
+              (() => {
+                const me = guild.me;
+                const span = guild.xpNext == null ? 1 : guild.xpNext - guild.xpFloor;
+                const xpPct = guild.xpNext == null ? 100 : Math.min(100, ((guild.xp - guild.xpFloor) / span) * 100);
+                const resetH = Math.max(1, Math.ceil(msToGuildReset(Date.now()) / 3_600_000));
+                const donateBlocker = donationBlocker(GUILD_DONATION_STEP, shards, me.donatedToday, me.waitingForReset);
+                const onlineCount = guild.members.filter((m) => m.online).length;
+                return (
+                  <>
+                    <div className="guild-head">
+                      <div className="guild-level">
+                        <small>Level</small>
+                        <b>{guild.level}</b>
+                      </div>
+                      <div className="guild-meta">
+                        <div className="guild-xp" title="Guild experience">
+                          <i style={{ width: `${xpPct}%` }} />
+                          <span>{guild.xpNext == null ? "Max level" : `${guild.xp - guild.xpFloor} / ${span} XP`}</span>
+                        </div>
+                        <div className="guild-stats">
+                          <span>
+                            <i className="shard-gem" /> {guild.funds.toLocaleString()} in the guild fund
+                          </span>
+                          <span>
+                            {guild.members.length} / {GUILD_MAX_MEMBERS} members · {onlineCount} online
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {noticeDraft == null ? (
+                      <div className="guild-notice">
+                        <span>{guild.notice || (canInvite(me.role) ? "No notice yet. Write one for your members." : "No notice from the officers yet.")}</span>
+                        {canInvite(me.role) && (
+                          <button className="shop-buy" onClick={() => setNoticeDraft(guild.notice)}>
+                            Edit
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="pf-form">
+                        <input value={noticeDraft} onChange={(e) => setNoticeDraft(e.target.value)} placeholder="Guild notice" maxLength={GUILD_NOTICE_MAX} autoFocus />
+                        <button
+                          className="shop-buy main"
+                          onClick={() => {
+                            worldRef.current?.send({ type: "guild_notice", text: noticeDraft });
+                            setNoticeDraft(null);
+                          }}
+                        >
+                          Save
+                        </button>
+                        <button className="shop-buy" onClick={() => setNoticeDraft(null)}>
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="pf-section">
+                      <div className="shop-head">
+                        Guild Hall{" "}
+                        <small>
+                          Plot {guildPlotSize(guild.level)} × {guildPlotSize(guild.level)}
+                          {guildPlotSize(guild.level) < GUILD_PLOT_MAX ? " · grows with guild level" : ""}
+                        </small>
+                      </div>
+                      <div className="guild-daily">
+                        <button
+                          className="shop-buy main"
+                          disabled={mapId === "guild_house"}
+                          onClick={() => {
+                            worldRef.current?.send({ type: "guild_house" });
+                            setShowGuild(false);
+                          }}
+                        >
+                          {mapId === "guild_house" ? "You are in the hall" : "Enter the hall"}
+                        </button>
+                        <small>{me.role === "member" ? "Leader and officers build here" : "You can build here: F places, G breaks"}</small>
+                      </div>
+                    </div>
+
+                    <div className="pf-section">
+                      <div className="shop-head">
+                        Daily <small>Resets in about {resetH}h</small>
+                      </div>
+                      {me.waitingForReset ? (
+                        <p className="enchant-note">New members can check in and donate after the next daily reset.</p>
+                      ) : (
+                        <div className="guild-daily">
+                          <button className="shop-buy main" disabled={me.checkedIn} onClick={() => worldRef.current?.send({ type: "guild_checkin" })}>
+                            {me.checkedIn ? "Checked in today" : "Check in"}
+                          </button>
+                          <button
+                            className="shop-buy"
+                            disabled={!!donateBlocker}
+                            title={donateBlocker ?? undefined}
+                            onClick={() => worldRef.current?.send({ type: "guild_donate", amount: GUILD_DONATION_STEP })}
+                          >
+                            Donate {GUILD_DONATION_STEP} shards
+                          </button>
+                          <small>
+                            Donated today: {me.donatedToday} / {GUILD_DONATION_DAILY_CAP}
+                          </small>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pf-section">
+                      <div className="shop-head">
+                        Roster <small>Your rank: {ROLE_LABELS[me.role]}</small>
+                      </div>
+                      <div className="pf-list guild-roster">
+                        {guild.members.map((m) => {
+                          const mine = m.name === vitals.name;
+                          const manage = !mine && canManage(me.role, m.role);
+                          return (
+                            <div key={m.characterId} className={`pf-row ${mine ? "mine" : ""} ${m.online ? "" : "offline"}`}>
+                              <i className={`guild-dot ${m.online ? "on" : ""}`} title={m.online ? "Online" : "Offline"} />
+                              <span className="pf-who">
+                                <b>{m.name}</b>
+                                <small>
+                                  Lv.{m.level} {CLASSES[m.classId as ClassId]?.name}
+                                </small>
+                              </span>
+                              <span className="pf-what">
+                                <b className={`role-${m.role}`}>{ROLE_LABELS[m.role]}</b>
+                                <small>
+                                  {m.contribution} contribution
+                                  {m.online && m.mapId ? ` · ${MAP_LABELS[m.mapId as keyof typeof MAP_LABELS] ?? "Away"}` : ""}
+                                </small>
+                              </span>
+                              {me.role === "leader" && !mine && (
+                                <>
+                                  <button
+                                    className="shop-buy"
+                                    onClick={() =>
+                                      worldRef.current?.send({ type: "guild_role", characterId: m.characterId, role: m.role === "officer" ? "member" : "officer" })
+                                    }
+                                  >
+                                    {m.role === "officer" ? "Demote" : "Promote"}
+                                  </button>
+                                  {m.role === "officer" && (
+                                    <button
+                                      className="shop-buy"
+                                      title="Hand the guild over. You become an officer."
+                                      onClick={() => worldRef.current?.send({ type: "guild_role", characterId: m.characterId, role: "leader" })}
+                                    >
+                                      Make leader
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                              {manage && (
+                                <button className="shop-buy danger" onClick={() => worldRef.current?.send({ type: "guild_kick", characterId: m.characterId })}>
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="pf-form guild-foot">
+                      {canInvite(me.role) && (
+                        <>
+                          <input
+                            value={guildInviteName}
+                            onChange={(e) => setGuildInviteName(e.target.value)}
+                            placeholder="Invite a player by name (any map)"
+                            maxLength={24}
+                          />
+                          <button
+                            className="shop-buy main"
+                            disabled={!guildInviteName.trim()}
+                            onClick={() => {
+                              worldRef.current?.send({ type: "guild_invite", targetName: guildInviteName.trim() });
+                              setGuildInviteName("");
+                            }}
+                          >
+                            Invite
+                          </button>
+                        </>
+                      )}
+                      {!canInvite(me.role) && <span className="guild-spacer" />}
+                      {confirmLeave ? (
+                        <>
+                          <button
+                            className="shop-buy danger"
+                            onClick={() => {
+                              worldRef.current?.send({ type: "guild_leave" });
+                              setConfirmLeave(false);
+                            }}
+                          >
+                            {guild.members.length === 1 ? "Yes, disband" : "Yes, leave"}
+                          </button>
+                          <button className="shop-buy" onClick={() => setConfirmLeave(false)}>
+                            Stay
+                          </button>
+                        </>
+                      ) : (
+                        <button className="shop-buy" onClick={() => setConfirmLeave(true)}>
+                          {guild.members.length === 1 ? "Disband" : "Leave"}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+          </div>
+        )}
+
+        {/* ── music ────────────────────────────────────── */}
+        {showMusic &&
+          !shop &&
+          (() => {
+            const parsed = parseScore(scoreText.trim());
+            const saved = progress.scores[scoreSlot];
+            const dirty = !saved || saved.text !== scoreText.trim() || saved.name !== (scoreName.trim() || "Untitled");
+            const instrument = CLASS_INSTRUMENT[vitals.classId] ?? "lute";
+            const performingNow = performances.some((p) => p.by === vitals.name);
+            const stopPreview = () => {
+              preview.current?.stop();
+              preview.current = null;
+            };
+            return (
+              <div className="bag-window party-window music-window">
+                <div className="win-title">
+                  Music
+                  <button className="win-close" onClick={() => setShowMusic(false)} aria-label="Close">
+                    ×
+                  </button>
+                </div>
+                <div className="music-top">
+                  {lifeSkill("music")}
+                  <div className="music-meta">
+                    <span>
+                      Instrument: <b>{INSTRUMENT_NAMES[instrument]}</b>
+                    </span>
+                    <span>
+                      Music XP today: {musicToday} / {MUSIC_DAILY_XP}
+                    </span>
+                  </div>
+                </div>
+                <div className="music-slots">
+                  {progress.scores.map((sc, i) => (
+                    <button key={i} className={`music-slot ${i === scoreSlot ? "on" : ""} ${sc ? "" : "empty"}`} onClick={() => setScoreSlot(i)}>
+                      <small>Slot {i + 1}</small>
+                      <b>{sc?.name ?? "Empty"}</b>
+                    </button>
+                  ))}
+                </div>
+                <div className="pf-form">
+                  <input value={scoreName} onChange={(e) => setScoreName(e.target.value)} placeholder="Name of the piece" maxLength={SCORE_NAME_MAX} />
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const ex = EXAMPLE_SCORES[Number(e.target.value)];
+                      if (ex) {
+                        setScoreName(ex.name);
+                        setScoreText(ex.text);
+                      }
+                    }}
+                  >
+                    <option value="">Load an example…</option>
+                    {EXAMPLE_SCORES.map((ex, i) => (
+                      <option key={ex.name} value={i}>
+                        {ex.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <textarea
+                  className="music-score"
+                  value={scoreText}
+                  onChange={(e) => setScoreText(e.target.value.toUpperCase())}
+                  placeholder="P5 S2 E5 D5 C5 D5 | E5 E5 S3 E5"
+                  maxLength={SCORE_MAX_LENGTH}
+                  spellCheck={false}
+                  rows={3}
+                />
+                <div className={`music-status ${scoreText.trim() && parsed.error ? "bad" : ""}`}>
+                  <span>
+                    {!scoreText.trim()
+                      ? "Type notes to begin."
+                      : (parsed.error ?? `${parsed.notes.length} notes · ${(parsed.durationMs / 1000).toFixed(1)}s`)}
+                  </span>
+                  <span>
+                    {scoreText.length} / {SCORE_MAX_LENGTH}
+                  </span>
+                </div>
+                <div className="music-actions">
+                  <button
+                    className="shop-buy"
+                    disabled={!!parsed.error}
+                    onClick={() => {
+                      stopPreview();
+                      preview.current = playScore(parsed, instrument);
+                    }}
+                  >
+                    Preview
+                  </button>
+                  <button className="shop-buy" onClick={stopPreview}>
+                    Stop preview
+                  </button>
+                  <button
+                    className="shop-buy"
+                    disabled={!!parsed.error || !dirty}
+                    onClick={() => worldRef.current?.send({ type: "score_save", slot: scoreSlot, name: scoreName.trim(), text: scoreText.trim() })}
+                  >
+                    {dirty ? "Save to slot" : "Saved"}
+                  </button>
+                  {saved && (
+                    <button
+                      className="shop-buy danger"
+                      onClick={() => {
+                        worldRef.current?.send({ type: "score_delete", slot: scoreSlot });
+                        setScoreName("");
+                        setScoreText("");
+                      }}
+                    >
+                      Clear slot
+                    </button>
+                  )}
+                  <span className="guild-spacer" />
+                  {performingNow ? (
+                    <button className="shop-buy main" onClick={() => worldRef.current?.send({ type: "perform_stop" })}>
+                      Stop performing
+                    </button>
+                  ) : (
+                    <button
+                      className="shop-buy main"
+                      disabled={!saved || dirty}
+                      title={!saved || dirty ? "Save the piece first" : "Everyone nearby will hear it"}
+                      onClick={() => {
+                        stopPreview();
+                        worldRef.current?.send({ type: "perform", slot: scoreSlot });
+                      }}
+                    >
+                      Perform
+                    </button>
+                  )}
+                </div>
+                <div className="music-help">
+                  <span>
+                    <b>C D E F G A B</b> notes, <b>#</b> sharp, a digit sets the octave (<b>C5</b>)
+                  </span>
+                  <span>
+                    <b>R</b> rest · <b>S1–S4</b> note length · <b>V1–V9</b> loudness
+                  </span>
+                  <span>
+                    <b>P1–P9</b> speed · <b>M0–M3</b> motion · spaces and <b>|</b> are ignored
+                  </span>
+                  <span>Stand still to perform. A finished piece pays Music XP once a day.</span>
+                </div>
+              </div>
+            );
+          })()}
+
+        {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
+
+        {/* ── what F will place ────────────────────────── */}
+        {(mapId === "housing" || (mapId === "guild_house" && guild && guild.me.role !== "member")) &&
+          (() => {
+            const placeable = inventory.filter((s) => ITEMS[s.itemId]?.placeBlockId);
+            const chosen = placeable.find((s) => s.itemId === buildItem) ?? placeable[0];
+            return (
+              <button className="build-chip" onClick={() => worldRef.current?.cycleBuildChoice()} title="Change what F places">
+                {chosen ? (
+                  <>
+                    <ItemIcon item={ITEMS[chosen.itemId]} size={20} />
+                    <span>
+                      <small>Placing</small>
+                      <b>
+                        {ITEMS[chosen.itemId]?.name} ×{chosen.qty}
+                      </b>
+                    </span>
+                    {placeable.length > 1 && <kbd>R</kbd>}
+                  </>
+                ) : (
+                  <span>
+                    <small>Placing</small>
+                    <b>Nothing to place in your bag</b>
+                  </span>
+                )}
+              </button>
+            );
+          })()}
+
+        {/* ── apprentice ───────────────────────────────── */}
+        {assistantWin &&
+          progress.assistant &&
+          (() => {
+            const a = progress.assistant;
+            const send = (m: Parameters<World["send"]>[0]) => worldRef.current?.send(m);
+            const active = assistantActive(a, clock);
+            const daysLeft = Math.max(0, Math.ceil((a.hiredUntil - clock) / 86_400_000));
+            const cl = closenessLevel(a.closeness);
+            const into = cl >= CLOSENESS_MAX_LEVEL ? CLOSENESS_PER_LEVEL : a.closeness % CLOSENESS_PER_LEVEL;
+            const itemMs = assistantItemMs(a.closeness);
+            const job = a.job;
+            const jobRecipe = job ? RECIPES[job.recipeId] : undefined;
+            const jobLeft = job ? Math.max(0, job.finishAt - clock) : 0;
+            const jobPct = job ? Math.min(100, ((clock - job.startedAt) / Math.max(1, job.finishAt - job.startedAt)) * 100) : 0;
+            const span = (ms: number) => {
+              const s = Math.ceil(ms / 1000);
+              return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+            };
+            const xp = progress.professions.smithing ?? 0;
+            return (
+              <div className="bag-window party-window forge-window">
+                <div className="win-title">
+                  {ASSISTANT_NAME}
+                  <button className="win-close" onClick={() => useStore.getState().setAssistantWin(null)} aria-label="Close">
+                    ×
+                  </button>
+                </div>
+
+                <div className="asst-head">
+                  <div className="asst-card">
+                    <small>Contract</small>
+                    <b className={active ? "" : "bad"}>{active ? `${daysLeft} day${daysLeft === 1 ? "" : "s"} left` : "Run out"}</b>
+                    <button className="shop-buy" disabled={shards < ASSISTANT_UPKEEP} onClick={() => send({ type: "assistant_renew" })}>
+                      Add 30 days · <i className="shard-gem" /> {ASSISTANT_UPKEEP}
+                    </button>
+                  </div>
+                  <div className="asst-card">
+                    <small>Closeness</small>
+                    <b>
+                      Level {cl}
+                      {cl >= CLOSENESS_MAX_LEVEL ? " (max)" : ""}
+                    </b>
+                    <div className="asst-pips">
+                      {Array.from({ length: CLOSENESS_PER_LEVEL }, (_, i) => (
+                        <i key={i} className={i < into ? "on" : ""} />
+                      ))}
+                    </div>
+                    <button className="shop-buy main" disabled={!active || !canTalkToday(a, clock)} onClick={() => send({ type: "assistant_talk" })}>
+                      {canTalkToday(a, clock) ? "Catch up" : "Caught up today"}
+                    </button>
+                  </div>
+                  <div className="asst-card">
+                    <small>Working pace</small>
+                    <b>{span(itemMs)} an item</b>
+                    <span className="asst-note">
+                      {assistantBonusChance(a.closeness) > 0
+                        ? `${Math.round(assistantBonusChance(a.closeness) * 100)}% chance an item comes out doubled`
+                        : "Closeness speeds the work and can double an item"}
+                    </span>
+                  </div>
+                </div>
+
+                {!assistantWin.hasStation && (
+                  <p className="enchant-note">There is no forge station in the house yet. Pick it with R and place it with F, then talk to me again.</p>
+                )}
+
+                {job && jobRecipe ? (
+                  <div className="asst-job">
+                    <span className={`forge-icon r-${ITEMS[jobRecipe.output.itemId]?.rarity ?? "common"}`}>
+                      <ItemIcon item={ITEMS[jobRecipe.output.itemId]} size={26} />
+                    </span>
+                    <div className="asst-job-body">
+                      <b>
+                        {job.qty} × {ITEMS[jobRecipe.output.itemId]?.name}
+                      </b>
+                      <div className="asst-track">
+                        <i style={{ width: `${jobPct}%` }} />
+                      </div>
+                      <small>{jobLeft > 0 ? `Ready in ${span(jobLeft)}. It keeps going while you are away.` : "Finished. It goes straight to your bag."}</small>
+                    </div>
+                    {jobLeft > 0 && (
+                      <button className="shop-buy" onClick={() => send({ type: "assistant_cancel" })} title="The materials come back in full">
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="shop-head">
+                      Orders <small>Materials are taken up front. You get half the smithing XP.</small>
+                    </div>
+                    <div className="pf-list forge-list asst-list">
+                      {recipesFor(ASSISTANT_STATION).map((r) => {
+                        const out = ITEMS[r.output.itemId];
+                        const locked = professionLevel(xp) < r.level;
+                        const can = locked ? 0 : Math.min(ASSISTANT_MAX_BATCH, craftableCount(r, inventory));
+                        const blocker = assistantJobBlocker(a, clock, assistantWin.hasStation, r, 1, inventory, xp);
+                        return (
+                          <div key={r.id} className={`pf-row forge-row ${locked ? "locked" : ""}`}>
+                            <span className={`forge-icon r-${out?.rarity ?? "common"}`}>
+                              <ItemIcon item={out} size={26} />
+                            </span>
+                            <span className="forge-what">
+                              <b>{out?.name ?? r.id}</b>
+                              <span className="forge-inputs">
+                                {r.inputs.map((i) => {
+                                  const have = countItem(inventory, i.itemId);
+                                  return (
+                                    <em key={i.itemId} className={have < i.qty ? "bad" : ""}>
+                                      <ItemIcon item={ITEMS[i.itemId]} size={14} /> {ITEMS[i.itemId]?.name} {have}/{i.qty}
+                                    </em>
+                                  );
+                                })}
+                              </span>
+                            </span>
+                            <button
+                              className="shop-buy main"
+                              disabled={!!blocker}
+                              title={blocker ?? `Takes ${span(itemMs)}`}
+                              onClick={() => send({ type: "assistant_job", recipeId: r.id, qty: 1 })}
+                            >
+                              Order
+                            </button>
+                            {can > 1 && !blocker && (
+                              <button className="shop-buy" title={`Takes ${span(itemMs * can)}`} onClick={() => send({ type: "assistant_job", recipeId: r.id, qty: can })}>
+                                ×{can}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
+        {/* ── forge ────────────────────────────────────── */}
+        {station && !shop && (
+          <div className="bag-window party-window forge-window">
+            <div className="win-title">
+              {station.name.split(" ")[0]}'s Forge
+              <button
+                className="win-close"
+                onClick={() => {
+                  if (work?.kind === "craft") worldRef.current?.send({ type: "craft_cancel" });
+                  useStore.getState().setStation(null);
+                }}
+                aria-label="Close"
+              >
+                ×
+              </button>
+            </div>
+            <div className="life-skills">{(["mining", "smithing"] as ProfessionId[]).map(lifeSkill)}</div>
+            <div className="shop-head">
+              Recipes <small>Each item takes about a second. A hit or walking away stops the batch.</small>
+            </div>
+            <div className="pf-list forge-list">
+              {recipesFor(station.kind).map((r) => {
+                const out = ITEMS[r.output.itemId];
+                const xp = progress.professions[r.profession] ?? 0;
+                const locked = professionLevel(xp) < r.level;
+                const can = locked ? 0 : Math.min(CRAFT_MAX_BATCH, craftableCount(r, inventory));
+                const busy = work?.kind === "craft";
+                const mine = busy && work.recipeId === r.id;
+                return (
+                  <div key={r.id} className={`pf-row forge-row ${locked ? "locked" : ""} ${mine ? "mine" : ""}`}>
+                    <span className={`forge-icon r-${out?.rarity ?? "common"}`}>
+                      <ItemIcon item={out} size={26} />
+                    </span>
+                    <span className="forge-what">
+                      <b>{out?.name ?? r.id}</b>
+                      <small title={out?.description}>{locked ? `Needs ${PROFESSIONS[r.profession].name} level ${r.level}` : out?.description}</small>
+                      <span className="forge-inputs">
+                        {r.inputs.map((i) => {
+                          const have = countItem(inventory, i.itemId);
+                          return (
+                            <em key={i.itemId} className={have < i.qty ? "bad" : ""}>
+                              <ItemIcon item={ITEMS[i.itemId]} size={14} /> {ITEMS[i.itemId]?.name} {have}/{i.qty}
+                            </em>
+                          );
+                        })}
+                      </span>
+                    </span>
+                    {mine ? (
+                      <small className="pf-tag">{work.left} left</small>
+                    ) : (
+                      <>
+                        <button
+                          className="shop-buy main"
+                          disabled={busy || can < 1}
+                          title={craftBlocker(r, 1, inventory, xp) ?? undefined}
+                          onClick={() => worldRef.current?.send({ type: "craft", npcId: station.npcId, recipeId: r.id, qty: 1 })}
+                        >
+                          Make
+                        </button>
+                        {can > 1 && (
+                          <button className="shop-buy" disabled={busy} onClick={() => worldRef.current?.send({ type: "craft", npcId: station.npcId, recipeId: r.id, qty: can })}>
+                            ×{can}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {station.kind === ASSISTANT_STATION && (
+              <div className="asst-offer">
+                {progress.assistant ? (
+                  <span>
+                    <b>{ASSISTANT_NAME}</b> works for you. Give orders at your homestead
+                    {progress.assistant.job ? `; the current one is ready in about ${Math.max(1, Math.ceil((progress.assistant.job.finishAt - clock) / 60_000))} min.` : "."}
+                  </span>
+                ) : (
+                  <>
+                    <span>
+                      <b>Hire my apprentice.</b> Works orders at your homestead while you are away. Comes with a forge station, 30 days, then{" "}
+                      {ASSISTANT_UPKEEP} to extend.
+                    </span>
+                    <button
+                      className="shop-buy main"
+                      disabled={shards < ASSISTANT_HIRE_COST}
+                      title={shards < ASSISTANT_HIRE_COST ? "Not enough shards" : undefined}
+                      onClick={() => worldRef.current?.send({ type: "assistant_hire", npcId: station.npcId })}
+                    >
+                      Hire · <i className="shard-gem" /> {ASSISTANT_HIRE_COST}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            <div className="forge-foot">
+              {work?.kind === "craft" ? (
+                <>
+                  <div className="work-track" key={work.startedAt}>
+                    <i style={{ animationDuration: `${work.ms}ms` }} />
+                  </div>
+                  <span>
+                    Forging {ITEMS[RECIPES[work.recipeId ?? ""]?.output.itemId]?.name} · {work.left} left
+                  </span>
+                  <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "craft_cancel" })}>
+                    Stop
+                  </button>
+                </>
+              ) : (
+                <span className="forge-hint">
+                  {toolBonus(inventory, "mining").itemId
+                    ? `${ITEMS[toolBonus(inventory, "mining").itemId!]?.name} in your bag: ${Math.round(toolBonus(inventory, "mining").bonus * 100)}% chance of extra ore.`
+                    : "A pick in your bag gives a chance of extra ore from every vein."}
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -1063,8 +1988,21 @@ export function GameView() {
                   </button>
                 </>
               ) : (
-                <button className={`btn ${dialogue.shop ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
+                <button className={`btn ${dialogue.shop || dialogue.station ? "ghost" : ""}`} onClick={() => useStore.getState().setDialogue(null)}>
                   Farewell
+                </button>
+              )}
+              {dialogue.station && page === dialogue.lines.length - 1 && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    useStore.getState().setStation({ ...dialogue.station!, name: dialogue.name });
+                    useStore.getState().setDialogue(null);
+                    setShowGuild(false);
+                    setShowParty(false);
+                  }}
+                >
+                  Use the forge
                 </button>
               )}
               {dialogue.shop && page === dialogue.lines.length - 1 && (
@@ -1112,7 +2050,7 @@ export function GameView() {
         )}
 
         {toastVisible && (
-          <div className="toast" key={toast!.at}>
+          <div className={`toast ${toast!.text.length > 22 ? "long" : ""}`} key={toast!.at}>
             {toast!.text}
           </div>
         )}

@@ -1,6 +1,7 @@
 import type { ClassId } from "../constants.js";
 import { CLASSES, type SkillDef } from "../classes/defs.js";
 import { ITEMS, type EquipSlot, type ItemDef } from "../items/defs.js";
+import type { AssistantState } from "../professions/assistant.js";
 
 /** Long-term character growth beyond level and gear. Stored as one JSON blob per character. */
 export interface CharacterProgress {
@@ -10,6 +11,22 @@ export interface CharacterProgress {
   enchants: Partial<Record<EquipSlot, number>>;
   /** Mount ids the character has learned. */
   mounts: string[];
+  /** Total XP per life skill. */
+  professions: Record<string, number>;
+  /** Veins broken on `day` (a UTC day index). A different day means the count is stale. */
+  gather: { day: number; count: number };
+  /** Running buffs: buff id to the time it ends. */
+  buffs: Record<string, number>;
+  /** Fish caught on `day` (a UTC day index). */
+  fish: { day: number; count: number };
+  /** Saved scores by slot; an empty slot is null. */
+  scores: ({ name: string; text: string } | null)[];
+  /** Music XP earned on `day`, and the pieces already paid for that day. */
+  music: { day: number; xp: number; played: string[] };
+  /** The hired housing assistant, or null if there has never been one. */
+  assistant: AssistantState | null;
+  /** Id of the worn shirt design, or null for the stock outfit. Only the owner's client draws it. */
+  design: string | null;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -17,6 +34,21 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
     skillRanks: { ...(raw?.skillRanks ?? {}) },
     enchants: { ...(raw?.enchants ?? {}) },
     mounts: [...(raw?.mounts ?? [])],
+    professions: { ...(raw?.professions ?? {}) },
+    gather: { day: raw?.gather?.day ?? -1, count: raw?.gather?.count ?? 0 },
+    buffs: { ...(raw?.buffs ?? {}) },
+    fish: { day: raw?.fish?.day ?? -1, count: raw?.fish?.count ?? 0 },
+    scores: Array.from({ length: 5 }, (_, i) => raw?.scores?.[i] ?? null),
+    music: { day: raw?.music?.day ?? -1, xp: raw?.music?.xp ?? 0, played: [...(raw?.music?.played ?? [])] },
+    assistant: raw?.assistant
+      ? {
+          hiredUntil: raw.assistant.hiredUntil ?? 0,
+          closeness: raw.assistant.closeness ?? 0,
+          talkDay: raw.assistant.talkDay ?? -1,
+          job: raw.assistant.job ? { ...raw.assistant.job } : null,
+        }
+      : null,
+    design: typeof raw?.design === "string" ? raw.design : null,
   };
 }
 

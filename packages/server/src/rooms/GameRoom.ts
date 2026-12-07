@@ -1,6 +1,24 @@
 import { Room, type Client } from "@colyseus/core";
+import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
   applyHousingBlueprint,
+  ASSISTANT_HIRE_COST,
+  ASSISTANT_NAME,
+  ASSISTANT_NPC_ID,
+  ASSISTANT_STATION,
+  ASSISTANT_UPKEEP,
+  ASSISTANT_XP_SHARE,
+  STATION_BLOCK_ID,
+  STATION_ITEM_ID,
+  assistantActive,
+  assistantBonusChance,
+  assistantItemMs,
+  assistantJobBlocker,
+  canTalkToday,
+  contractEnd,
+  buildGuildHouse,
+  guildLevel,
+  inGuildPlot,
   applyResourceCosts,
   BLOCKS,
   canAffordSkill,
@@ -11,6 +29,31 @@ import {
   getMap,
   getSkill,
   ENCHANT_MATERIAL,
+  CLASS_INSTRUMENT,
+  FISH_BITE_MS,
+  FISH_CHARACTER_XP,
+  FISH_WAIT_MS,
+  FISHING_SPOT,
+  fishBlocker,
+  MUSIC_DAILY_XP,
+  parseScore,
+  PERFORM_COOLDOWN_MS,
+  rollCatch,
+  SCORE_NAME_MAX,
+  SCORE_SLOTS,
+  scoreXp,
+  BUFFS,
+  buffTotals,
+  craftBlocker,
+  CRAFT_MS,
+  gatherBlocker,
+  GATHER_RANGE,
+  NODE_TYPES,
+  professionLevel,
+  PROFESSIONS,
+  RECIPES,
+  toolBonus,
+  utcDay,
   LFG_ACTIVITIES,
   LFG_TTL_MS,
   MOUNTS,
@@ -62,7 +105,7 @@ import {
 } from "@prismara/shared";
 import { prisma } from "../db.js";
 import { verifyToken } from "../auth/routes.js";
-import {
+import { NodeState,
   DropState,
   MobState,
   NpcState,
@@ -90,6 +133,16 @@ interface InternalPlayer {
   guardBlock?: number;
   partyId: string;
   pendingInvite?: string;
+  /** A vein being worked: finishes at `doneAt` unless the player moves off or is interrupted. */
+  gathering?: { nodeId: string; doneAt: number; x: number; z: number };
+  /** A forge batch in progress, one item every CRAFT_MS. */
+  crafting?: { recipeId: string; npcId: string; left: number; nextAt: number };
+  /** A line in the water. `biteUntil` is set once something bites. */
+  lastBuildNotice?: number;
+  fishing?: { nodeId: string; biteAt: number; biteUntil?: number; x: number; z: number };
+  /** A piece being performed, and the XP it pays if it is finished. */
+  performing?: { endsAt: number; xp: number; key: string; x: number; z: number };
+  lastPerformAt?: number;
   seq: number;
   vx: number;
   vz: number;
@@ -158,6 +211,9 @@ export class GameRoom extends Room<WorldState> {
   private parties = new Map<string, Set<string>>();
   private dropSeq = 0;
   private housingOwnerId: string | null = null;
+  /** Guild hall only: the guild level the plot was laid out for, and the template edits are diffed against. */
+  private guildPlotLevel = 1;
+  private housingTemplate: MapDef | null = null;
   private simulationInterval?: ReturnType<typeof setInterval>;
   private saveInterval?: ReturnType<typeof setInterval>;
 
@@ -167,7 +223,15 @@ export class GameRoom extends Room<WorldState> {
     this.housingOwnerId = options.housingOwnerId || null;
 
     let map = getMap(this.mapId);
-    if (this.mapId === "housing" && this.housingOwnerId) {
+    if (this.mapId === "guild_house") {
+      // one private hall per guild; the plot is as big as the guild's level allows
+      const guild = this.housingOwnerId ? await prisma.guild.findUnique({ where: { id: this.housingOwnerId } }) : null;
+      if (!guild) throw new Error("No such guild");
+      this.guildPlotLevel = guildLevel(guild.xp);
+      this.housingTemplate = buildGuildHouse(this.guildPlotLevel);
+      map = applyHousingBlueprint(this.housingTemplate, parseJson<{ x: number; y: number; z: number; id: number }[]>(guild.housing, []));
+      this.setMetadata({ mapId: this.mapId, housingOwnerId: this.housingOwnerId });
+    } else if (this.mapId === "housing" && this.housingOwnerId) {
       const char = await prisma.character.findUnique({ where: { id: this.housingOwnerId } });
       const edits = char ? parseJson<{ x: number; y: number; z: number; id: number }[]>(char.housing, []) : [];
       map = applyHousingBlueprint(getMap("housing"), edits);
@@ -196,6 +260,16 @@ export class GameRoom extends Room<WorldState> {
       n.y = npc.position.y;
       n.z = npc.position.z;
       this.state.npcs.push(n);
+    }
+
+    for (const node of map.nodes ?? []) {
+      const ns = new NodeState();
+      ns.id = node.id;
+      ns.type = node.type;
+      ns.x = node.position.x;
+      ns.y = node.position.y;
+      ns.z = node.position.z;
+      this.state.nodes.set(node.id, ns);
     }
 
     for (const p of map.portals) {
@@ -237,6 +311,10 @@ export class GameRoom extends Room<WorldState> {
       where: { id: options.characterId, userId: payload.userId },
     });
     if (!character) throw new Error("Character not found");
+    if (this.mapId === "guild_house") {
+      const membership = await prisma.guildMember.findUnique({ where: { characterId: character.id } });
+      if (!membership || membership.guildId !== this.housingOwnerId) throw new Error("Guild members only");
+    }
     return { userId: payload.userId, character };
   }
 
@@ -316,6 +394,9 @@ export class GameRoom extends Room<WorldState> {
       this.questEvent(client, "visit", this.mapId);
       client.send("quests", { state: quests });
       client.send("progress", progress);
+      for (const [sid, perf] of this.performances) {
+        if (sid !== client.sessionId) client.send("perform", { ...perf.msg, sessionId: sid, elapsed: Date.now() - perf.startedAt });
+      }
       client.send("map_meta", {
         mapId: this.mapId,
         size: this.map.size,
@@ -323,6 +404,11 @@ export class GameRoom extends Room<WorldState> {
         voxels: Buffer.from(this.map.voxels).toString("base64"),
       });
     }, 50);
+
+    // guild tag, roster and any waiting invite; guild traffic follows the player across maps
+    const joined = this.internals.get(client.sessionId);
+    if (joined) this.ensureAssistantNpc(joined);
+    void guildOnJoin(character.id, client, player, this.mapId).catch((err) => console.error("guild join failed", err));
 
     // keep a party finder listing pointing at where the player actually is
     const listing = lfgBoard.get(character.id);
@@ -340,6 +426,8 @@ export class GameRoom extends Room<WorldState> {
     if (internal && player) {
       await this.persistPlayer(client.sessionId);
       if (internal.partyId) this.leaveParty(client.sessionId);
+      this.stopPerformance(client.sessionId, internal, false);
+      guildOnLeave(internal.characterId, client);
       this.pushChat("system", "System", `${player.name} left`);
     }
     this.state.players.delete(client.sessionId);
@@ -389,6 +477,17 @@ export class GameRoom extends Room<WorldState> {
     const internal = this.internals.get(client.sessionId);
     if (!player || !internal) return;
 
+    if (isGuildMessage(msg)) {
+      const before = player.shards;
+      void handleGuildMessage(internal.characterId, client, player, msg).then(() => {
+        // founding and donating spend shards: save at once and refresh the bag's balance
+        if (player.shards === before || !this.internals.has(client.sessionId)) return;
+        client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+        void this.persistPlayer(client.sessionId);
+      });
+      return;
+    }
+
     switch (msg.type) {
       case "move":
         this.handleMove(client.sessionId, player, internal, msg);
@@ -415,10 +514,20 @@ export class GameRoom extends Room<WorldState> {
         this.handleUnequip(client, player, internal, msg.equipSlot);
         break;
       case "place_block":
-        if (this.mapId === "housing") this.handlePlaceBlock(client, player, internal, msg);
+        if (this.mapId === "housing" || this.mapId === "guild_house") this.handlePlaceBlock(client, player, internal, msg);
         break;
       case "remove_block":
-        if (this.mapId === "housing") this.handleRemoveBlock(client, player, internal, msg);
+        if (this.mapId === "housing" || this.mapId === "guild_house") this.handleRemoveBlock(client, player, internal, msg);
+        break;
+      case "design_wear":
+        void this.handleDesignWear(client, internal, msg.id);
+        break;
+      case "assistant_hire":
+      case "assistant_renew":
+      case "assistant_talk":
+      case "assistant_job":
+      case "assistant_cancel":
+        this.handleAssistant(client, player, internal, msg);
         break;
       case "portal":
         this.handlePortal(client, player, msg.portalId);
@@ -452,6 +561,33 @@ export class GameRoom extends Room<WorldState> {
         break;
       case "mount":
         this.handleMount(client, player, internal, msg.mountId);
+        break;
+      case "gather":
+        this.handleGather(client, player, internal, msg.nodeId);
+        break;
+      case "craft":
+        this.handleCraft(client, player, internal, msg.npcId, msg.recipeId, msg.qty);
+        break;
+      case "craft_cancel":
+        this.stopWork(client, internal);
+        break;
+      case "reel":
+        this.handleReel(client, player, internal);
+        break;
+      case "score_save":
+        this.handleScoreSave(client, internal, msg.slot, msg.name, msg.text);
+        break;
+      case "score_delete":
+        if (Number.isInteger(msg.slot) && msg.slot >= 0 && msg.slot < SCORE_SLOTS) {
+          internal.progress.scores[msg.slot] = null;
+          client.send("progress", internal.progress);
+        }
+        break;
+      case "perform":
+        this.handlePerform(client, player, internal, msg.slot);
+        break;
+      case "perform_stop":
+        this.stopPerformance(client.sessionId, internal, false);
         break;
       case "lfg_post":
         this.handleLfgPost(client, player, internal, msg.activity, msg.note);
@@ -519,7 +655,7 @@ export class GameRoom extends Room<WorldState> {
     player.yaw = msg.yaw;
     internal.vx = msg.vx;
     internal.vz = msg.vz;
-    player.anim = distXZ > 0.02 ? 1 : 0;
+    player.anim = distXZ > 0.02 ? 1 : internal.performing ? 5 : 0;
   }
 
   private handleSkill(
@@ -541,6 +677,7 @@ export class GameRoom extends Room<WorldState> {
     internal.skillCd.set(skill.id, now);
     if (skill.epCost > 0) internal.lastEpUse = now;
     player.mount = ""; // fighting means getting off
+    this.stopWork(this.clients.find((c) => c.sessionId === sessionId), internal);
 
     if (skill.blockReduction) {
       internal.guardUntil = now + 2500;
@@ -567,7 +704,7 @@ export class GameRoom extends Room<WorldState> {
 
     player.anim = 2;
     const stats = statsFor(player.classId as ClassId, player.level);
-    stats.atk += internal.atkBonus;
+    stats.atk = (stats.atk + internal.atkBonus) * (1 + buffTotals(internal.progress.buffs, now).atkPct);
 
     const origin = {
       x: msg.aimX ?? player.x + Math.sin(player.yaw) * 1.2,
@@ -889,6 +1026,299 @@ export class GameRoom extends Room<WorldState> {
     void this.persistPlayer(client.sessionId);
   }
 
+  /* ------------------------------------------------------------ life skills */
+
+  private nodeRespawn = new Map<string, number>();
+
+  private sendBag(client: Client, player: PlayerState, internal: InternalPlayer) {
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+  }
+
+  /** Today's gather count, rolling the counter over when the UTC day has changed. */
+  private gatheredToday(internal: InternalPlayer): number {
+    const today = utcDay(Date.now());
+    if (internal.progress.gather.day !== today) internal.progress.gather = { day: today, count: 0 };
+    return internal.progress.gather.count;
+  }
+
+  private grantProfessionXp(client: Client, internal: InternalPlayer, profession: keyof typeof PROFESSIONS, xp: number) {
+    const before = internal.progress.professions[profession] ?? 0;
+    internal.progress.professions[profession] = before + xp;
+    const level = professionLevel(before + xp);
+    if (level > professionLevel(before)) client.send("notice", { text: `${PROFESSIONS[profession].name} reached level ${level}!` });
+  }
+
+  /** Drop whatever the player was mining or forging. Safe to call when they were doing neither. */
+  private stopWork(client: Client | undefined, internal: InternalPlayer, reason?: string) {
+    if (internal.performing && client) this.stopPerformance(client.sessionId, internal, false);
+    if (!internal.gathering && !internal.crafting && !internal.fishing) return;
+    internal.gathering = undefined;
+    internal.crafting = undefined;
+    internal.fishing = undefined;
+    client?.send("work", { kind: null, reason });
+  }
+
+  private handleGather(client: Client, player: PlayerState, internal: InternalPlayer, nodeId: string) {
+    if (player.dead || internal.gathering || internal.fishing) return;
+    const node = this.state.nodes.get(nodeId);
+    if (node?.type === FISHING_SPOT) return this.handleCast(client, player, internal, nodeId);
+    const type = node && NODE_TYPES[node.type];
+    if (!node || !type || !node.ready) return;
+    if (dist(player.x, player.y, player.z, node.x, node.y, node.z) > GATHER_RANGE) return;
+    const blocker = gatherBlocker(type, internal.progress.professions[type.profession] ?? 0, this.gatheredToday(internal));
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    internal.crafting = undefined;
+    player.mount = "";
+    internal.gathering = { nodeId, doneAt: Date.now() + type.gatherMs, x: player.x, z: player.z };
+    client.send("work", { kind: "gather", nodeId, ms: type.gatherMs });
+  }
+
+  private handleCraft(client: Client, player: PlayerState, internal: InternalPlayer, npcId: string, recipeId: string, rawQty: number) {
+    if (player.dead) return;
+    const recipe = RECIPES[recipeId];
+    const npc = this.state.npcs.find((n) => n.id === npcId);
+    if (!recipe || !npc || npc.role !== recipe.station) return;
+    if (!this.nearNpc(player, npcId)) {
+      client.send("notice", { text: "You're too far from the forge" });
+      return;
+    }
+    const qty = Math.floor(Number(rawQty));
+    const blocker = craftBlocker(recipe, qty, internal.inventory, internal.progress.professions[recipe.profession] ?? 0);
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    internal.gathering = undefined;
+    internal.crafting = { recipeId, npcId, left: qty, nextAt: Date.now() + CRAFT_MS };
+    client.send("work", { kind: "craft", recipeId, left: qty, ms: CRAFT_MS });
+  }
+
+  private tickWork(sessionId: string, player: PlayerState, internal: InternalPlayer, now: number) {
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    if (!client) return;
+
+    const g = internal.gathering;
+    if (g) {
+      const node = this.state.nodes.get(g.nodeId);
+      const type = node && NODE_TYPES[node.type];
+      // walking off, or someone else finishing the vein first, ends the attempt
+      if (!node || !type || !node.ready || Math.hypot(player.x - g.x, player.z - g.z) > 0.6) return this.stopWork(client, internal);
+      if (now < g.doneAt) return;
+      internal.gathering = undefined;
+      client.send("work", { kind: null });
+
+      const tool = toolBonus(internal.inventory, type.profession);
+      const got: { itemId: string; qty: number }[] = [];
+      type.yields.forEach((y, i) => {
+        if (Math.random() >= y.chance) return;
+        let qty = y.min + Math.floor(Math.random() * (y.max - y.min + 1));
+        if (i === 0 && Math.random() < tool.bonus) qty += 1;
+        got.push({ itemId: y.itemId, qty });
+      });
+      // the ore itself has to fit; a full bag leaves the vein standing
+      if (!got.length || !this.addItem(internal, got[0].itemId, got[0].qty)) {
+        client.send("notice", { text: "Your bag is full" });
+        return;
+      }
+      client.send("loot", got[0]);
+      for (const extra of got.slice(1)) if (this.addItem(internal, extra.itemId, extra.qty)) client.send("loot", extra);
+
+      node.ready = false;
+      this.nodeRespawn.set(g.nodeId, now + type.respawnMs);
+      internal.progress.gather.count = this.gatheredToday(internal) + 1;
+      this.grantProfessionXp(client, internal, type.profession, type.xp);
+      this.sendBag(client, player, internal);
+      client.send("progress", internal.progress);
+      return;
+    }
+
+    const c = internal.crafting;
+    if (c) {
+      const recipe = RECIPES[c.recipeId];
+      if (!recipe || !this.nearNpc(player, c.npcId)) return this.stopWork(client, internal);
+      if (now < c.nextAt) return;
+      if (craftBlocker(recipe, 1, internal.inventory, internal.progress.professions[recipe.profession] ?? 0)) return this.stopWork(client, internal);
+
+      const taken = recipe.inputs.map((i) => ({ ...i }));
+      for (const input of taken) this.takeItems(internal, input.itemId, input.qty);
+      if (!this.addItem(internal, recipe.output.itemId, recipe.output.qty)) {
+        // nowhere to put the result: hand the materials back and stop
+        for (const input of taken) this.addItem(internal, input.itemId, input.qty);
+        client.send("notice", { text: "Your bag is full" });
+        this.sendBag(client, player, internal);
+        return this.stopWork(client, internal);
+      }
+      client.send("loot", recipe.output);
+      this.grantProfessionXp(client, internal, recipe.profession, recipe.xp);
+      this.sendBag(client, player, internal);
+      client.send("progress", internal.progress);
+
+      c.left -= 1;
+      if (c.left <= 0) {
+        internal.crafting = undefined;
+        client.send("work", { kind: null });
+        void this.persistPlayer(sessionId);
+      } else {
+        c.nextAt = now + CRAFT_MS;
+        client.send("work", { kind: "craft", recipeId: c.recipeId, left: c.left, ms: CRAFT_MS });
+      }
+    }
+  }
+
+  /* ---------------------------------------------------------------- fishing */
+
+  private caughtToday(internal: InternalPlayer): number {
+    const today = utcDay(Date.now());
+    if (internal.progress.fish.day !== today) internal.progress.fish = { day: today, count: 0 };
+    return internal.progress.fish.count;
+  }
+
+  private handleCast(client: Client, player: PlayerState, internal: InternalPlayer, nodeId: string) {
+    const node = this.state.nodes.get(nodeId);
+    if (!node || dist(player.x, player.y, player.z, node.x, node.y, node.z) > GATHER_RANGE + 1) return;
+    const blocker = fishBlocker(this.caughtToday(internal));
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    this.stopWork(client, internal);
+    player.mount = "";
+    const wait = FISH_WAIT_MS[0] + Math.random() * (FISH_WAIT_MS[1] - FISH_WAIT_MS[0]);
+    internal.fishing = { nodeId, biteAt: Date.now() + wait, x: player.x, z: player.z };
+    client.send("work", { kind: "fish", nodeId });
+  }
+
+  private tickFishing(sessionId: string, player: PlayerState, internal: InternalPlayer, now: number) {
+    const f = internal.fishing!;
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    if (!client) return;
+    if (Math.hypot(player.x - f.x, player.z - f.z) > 0.6) return this.stopWork(client, internal);
+    if (!f.biteUntil && now >= f.biteAt) {
+      f.biteUntil = now + FISH_BITE_MS;
+      client.send("work", { kind: "fish", nodeId: f.nodeId, bite: true, ms: FISH_BITE_MS });
+    } else if (f.biteUntil && now > f.biteUntil) {
+      this.stopWork(client, internal, "It got away");
+    }
+  }
+
+  /** The player pulled the line. Only a pull during the bite window lands anything. */
+  private handleReel(client: Client, player: PlayerState, internal: InternalPlayer) {
+    const f = internal.fishing;
+    if (!f) return;
+    if (!f.biteUntil) return this.stopWork(client, internal, "Too early: nothing was on the line");
+    internal.fishing = undefined;
+    client.send("work", { kind: null });
+
+    const c = rollCatch(internal.progress.professions.fishing ?? 0, Math.random());
+    if (c.itemId) {
+      if (!this.addItem(internal, c.itemId, 1)) {
+        client.send("notice", { text: "Your bag is full" });
+        return;
+      }
+      client.send("loot", { itemId: c.itemId, qty: 1 });
+    } else if (c.shards) {
+      const amount = c.shards[0] + Math.floor(Math.random() * (c.shards[1] - c.shards[0] + 1));
+      player.shards += amount;
+      client.send("notice", { text: `You hooked a pouch of ${amount} shards` });
+    }
+    internal.progress.fish.count = this.caughtToday(internal) + 1;
+    this.grantProfessionXp(client, internal, "fishing", c.xp);
+    this.grantXp(client.sessionId, player, internal, FISH_CHARACTER_XP);
+    this.sendBag(client, player, internal);
+    client.send("progress", internal.progress);
+  }
+
+  /* ------------------------------------------------------------------ music */
+
+  private performances = new Map<string, { startedAt: number; msg: { by: string; name: string; text: string; instrument: string } }>();
+
+  private handleScoreSave(client: Client, internal: InternalPlayer, slot: number, rawName: string, rawText: string) {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= SCORE_SLOTS) return;
+    const text = String(rawText ?? "").trim();
+    const parsed = parseScore(text);
+    if (parsed.error) {
+      client.send("notice", { text: parsed.error });
+      return;
+    }
+    // names are shown to other players, so keep them to plain characters
+    const name = String(rawName ?? "").replace(/[^A-Za-z0-9 '\-]/g, "").replace(/\s+/g, " ").trim().slice(0, SCORE_NAME_MAX) || "Untitled";
+    internal.progress.scores[slot] = { name, text };
+    client.send("progress", internal.progress);
+    client.send("notice", { text: `Saved "${name}"` });
+  }
+
+  private handlePerform(client: Client, player: PlayerState, internal: InternalPlayer, slot: number) {
+    if (player.dead) return;
+    const score = Number.isInteger(slot) ? internal.progress.scores[slot] : null;
+    if (!score) return;
+    const now = Date.now();
+    if (now - (internal.lastPerformAt ?? 0) < PERFORM_COOLDOWN_MS) {
+      client.send("notice", { text: "Catch your breath before the next piece" });
+      return;
+    }
+    // re-check on the way out: a saved score is still only trusted after parsing
+    const parsed = parseScore(score.text);
+    if (parsed.error) {
+      client.send("notice", { text: parsed.error });
+      return;
+    }
+    this.stopWork(client, internal);
+    internal.lastPerformAt = now;
+    player.mount = "";
+    player.anim = 5;
+    internal.performing = { endsAt: now + parsed.durationMs + 400, xp: scoreXp(parsed), key: score.text, x: player.x, z: player.z };
+    const msg = { by: player.name, name: score.name, text: score.text, instrument: CLASS_INSTRUMENT[player.classId] ?? "lute" };
+    this.performances.set(client.sessionId, { startedAt: now, msg });
+    this.broadcast("perform", { ...msg, sessionId: client.sessionId, elapsed: 0 });
+  }
+
+  /** End a performance. Only a piece played to the end pays, once per piece per day, up to the daily cap. */
+  private stopPerformance(sessionId: string, internal: InternalPlayer, finished: boolean) {
+    const perf = internal.performing;
+    if (!perf) return;
+    internal.performing = undefined;
+    this.performances.delete(sessionId);
+    const player = this.state.players.get(sessionId);
+    if (player && player.anim === 5) player.anim = 0;
+    this.broadcast("perform_stop", { sessionId });
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    if (!finished || !client) return;
+
+    const today = utcDay(Date.now());
+    const music = internal.progress.music;
+    if (music.day !== today) internal.progress.music = { day: today, xp: 0, played: [] };
+    const m = internal.progress.music;
+    if (m.played.includes(perf.key)) {
+      client.send("notice", { text: "Lovely. This piece has already paid out today." });
+      return;
+    }
+    const xp = Math.min(perf.xp, MUSIC_DAILY_XP - m.xp);
+    if (xp <= 0) {
+      client.send("notice", { text: "You've earned all the music XP you can today" });
+      return;
+    }
+    m.xp += xp;
+    m.played.push(perf.key);
+    this.grantProfessionXp(client, internal, "music", xp);
+    client.send("progress", internal.progress);
+    client.send("notice", { text: `Performance complete: +${xp} Music XP` });
+  }
+
+  /** Remove `qty` of an item across stacks. Callers check the bag holds enough first. */
+  private takeItems(internal: InternalPlayer, itemId: string, qty: number) {
+    for (let i = internal.inventory.length - 1; i >= 0 && qty > 0; i--) {
+      const slot = internal.inventory[i];
+      if (slot.itemId !== itemId) continue;
+      const n = Math.min(slot.qty, qty);
+      slot.qty -= n;
+      qty -= n;
+      if (slot.qty <= 0) internal.inventory.splice(i, 1);
+    }
+  }
+
   private spawnDrop(itemId: string, qty: number, x: number, y: number, z: number) {
     const id = `drop_${++this.dropSeq}`;
     const d = new DropState();
@@ -927,6 +1357,11 @@ export class GameRoom extends Room<WorldState> {
       });
       return;
     }
+    if (msg.channel === "guild") {
+      if (!guildChat(internal.characterId, player.name, text))
+        this.clients.find((c) => c.sessionId === sessionId)?.send("notice", { text: "You are not in a guild" });
+      return;
+    }
     if (msg.channel === "party") {
       if (!internal.partyId) return;
       const members = this.parties.get(internal.partyId);
@@ -961,6 +1396,12 @@ export class GameRoom extends Room<WorldState> {
     if (dist(player.x, player.y, player.z, npc.x, npc.y, npc.z) > 4) return;
     const def = this.map.npcs.find((n) => n.id === targetId);
     const internal = this.internals.get(client.sessionId);
+    if (npc.id === ASSISTANT_NPC_ID) {
+      // the owner gets the order window; a visitor gets a polite brush-off
+      if (internal && internal.characterId === this.housingOwnerId) client.send("assistant", { hasStation: this.hasStation() });
+      else client.send("npc_dialogue", { id: npc.id, name: npc.name, role: npc.role, lines: ["Sorry, I only take orders from the owner of the house."] });
+      return;
+    }
     const nq = internal ? npcQuest(npc.id, internal.quests, player.level, internal.inventory) : { status: null, quest: null };
     const q = nq.quest;
     const lines =
@@ -972,6 +1413,7 @@ export class GameRoom extends Room<WorldState> {
       lines,
       quest: q && nq.status !== "waiting" ? { id: q.id, action: nq.status === "turnin" ? "turn_in" : "accept" } : undefined,
       shop: SHOPS[npc.id] ? npc.id : undefined,
+      station: Object.values(RECIPES).some((r) => r.station === npc.role) ? npc.role : undefined,
     });
   }
 
@@ -1038,6 +1480,16 @@ export class GameRoom extends Room<WorldState> {
       client.send("progress", internal.progress);
       client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
       void this.persistPlayer(client.sessionId);
+      return;
+    }
+    const buff = def?.buffId ? BUFFS[def.buffId] : undefined;
+    if (def?.type === "consumable" && buff) {
+      internal.progress.buffs[buff.id] = Date.now() + buff.durationMs;
+      item.qty -= 1;
+      if (item.qty <= 0) internal.inventory.splice(slot, 1);
+      client.send("notice", { text: `${buff.name}: ${buff.description} for ${Math.round(buff.durationMs / 60000)} minutes` });
+      client.send("progress", internal.progress);
+      client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
       return;
     }
     if (!def || def.type !== "consumable" || !def.heal) return;
@@ -1118,11 +1570,9 @@ export class GameRoom extends Room<WorldState> {
     internal: InternalPlayer,
     msg: Extract<ClientMessage, { type: "place_block" }>
   ) {
-    if (this.housingOwnerId && internal.characterId !== this.housingOwnerId) {
-      // visitors cannot edit
-      return;
-    }
     const { x, y, z, blockId } = msg;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) return;
+    if (!this.canBuildAt(client, internal, x, y, z)) return;
     if (!BLOCKS[blockId] || blockId === 0) return;
     if (x < 1 || y < 1 || z < 1 || x >= this.map.size.x - 1 || y >= this.map.size.y - 1 || z >= this.map.size.z - 1)
       return;
@@ -1141,6 +1591,7 @@ export class GameRoom extends Room<WorldState> {
     const i = y * this.map.size.x * this.map.size.z + z * this.map.size.x + x;
     this.map.voxels[i] = blockId;
     this.broadcast("voxel", { x, y, z, id: blockId });
+    if (blockId === STATION_BLOCK_ID) this.placeAssistantNpc();
     client.send("inventory", {
       inventory: internal.inventory,
       equipment: internal.equipment,
@@ -1155,9 +1606,10 @@ export class GameRoom extends Room<WorldState> {
     internal: InternalPlayer,
     msg: Extract<ClientMessage, { type: "remove_block" }>
   ) {
-    if (this.housingOwnerId && internal.characterId !== this.housingOwnerId) return;
     const { x, y, z } = msg;
-    if (y <= 0) return;
+    if (y <= 0 || !Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) return;
+    if (x < 0 || z < 0 || x >= this.map.size.x || y >= this.map.size.y || z >= this.map.size.z) return;
+    if (!this.canBuildAt(client, internal, x, y, z)) return;
     if (dist(player.x, player.y, player.z, x + 0.5, y, z + 0.5) > 6) return;
     const i = y * this.map.size.x * this.map.size.z + z * this.map.size.x + x;
     const prev = this.map.voxels[i];
@@ -1169,6 +1621,7 @@ export class GameRoom extends Room<WorldState> {
     if (pack) this.addItem(internal, pack.id, 1);
 
     this.broadcast("voxel", { x, y, z, id: 0 });
+    if (prev === STATION_BLOCK_ID) this.placeAssistantNpc();
     client.send("inventory", {
       inventory: internal.inventory,
       equipment: internal.equipment,
@@ -1177,9 +1630,36 @@ export class GameRoom extends Room<WorldState> {
     void this.saveHousing(internal.characterId);
   }
 
+  /** Homesteads belong to one character. A guild hall is built by its leader and officers, inside the plot. */
+  private canBuildAt(client: Client, internal: InternalPlayer, x: number, y: number, z: number): boolean {
+    if (this.mapId === "guild_house") {
+      const seat = guildSeat(internal.characterId);
+      if (!seat || seat.guildId !== this.housingOwnerId) return false;
+      if (seat.role === "member") {
+        this.buildNotice(client, internal, "Only the leader and officers can build here");
+        return false;
+      }
+      if (!inGuildPlot(this.guildPlotLevel, x, y, z)) {
+        this.buildNotice(client, internal, "Build inside the plot. It grows as the guild levels up.");
+        return false;
+      }
+      return true;
+    }
+    // visitors cannot edit
+    return !this.housingOwnerId || internal.characterId === this.housingOwnerId;
+  }
+
+  /** Refusals repeat while a key is held, so say why at most every few seconds. */
+  private buildNotice(client: Client, internal: InternalPlayer, text: string) {
+    const now = Date.now();
+    if (now - (internal.lastBuildNotice ?? 0) < 4000) return;
+    internal.lastBuildNotice = now;
+    client.send("notice", { text });
+  }
+
   private async saveHousing(characterId: string) {
-    if (this.mapId !== "housing") return;
-    const template = getMap("housing");
+    if (this.mapId !== "housing" && this.mapId !== "guild_house") return;
+    const template = this.housingTemplate ?? getMap("housing");
     const edits: { x: number; y: number; z: number; id: number }[] = [];
     for (let y = 0; y < this.map.size.y; y++) {
       for (let z = 0; z < this.map.size.z; z++) {
@@ -1190,10 +1670,191 @@ export class GameRoom extends Room<WorldState> {
         }
       }
     }
+    if (this.mapId === "guild_house") {
+      // the guild may have been disbanded while someone was still inside
+      await prisma.guild.updateMany({ where: { id: this.housingOwnerId ?? "" }, data: { housing: JSON.stringify(edits) } });
+      return;
+    }
     await prisma.character.update({
       where: { id: characterId },
       data: { housing: JSON.stringify(edits) },
     });
+  }
+
+  /** Wear one of your own saved designs, or none. Only the owner's client ever draws it. */
+  private async handleDesignWear(client: Client, internal: InternalPlayer, id: string | null) {
+    if (id != null) {
+      const design = typeof id === "string" ? await prisma.design.findFirst({ where: { id, characterId: internal.characterId } }) : null;
+      if (!design) return client.send("notice", { text: "That design isn't yours to wear" });
+    }
+    if (!this.internals.has(client.sessionId)) return;
+    internal.progress.design = id;
+    client.send("progress", internal.progress);
+    void this.persistPlayer(client.sessionId);
+  }
+
+  /* -------------------------------------------------------------- assistant */
+
+  private findStation(): { x: number; y: number; z: number } | null {
+    if (this.mapId !== "housing") return null;
+    const { x: sx, y: sy, z: sz } = this.map.size;
+    for (let i = 0; i < this.map.voxels.length; i++) {
+      if (this.map.voxels[i] !== STATION_BLOCK_ID) continue;
+      return { x: i % sx, y: Math.floor(i / (sx * sz)), z: Math.floor((i % (sx * sz)) / sx) };
+    }
+    void sy;
+    return null;
+  }
+
+  private hasStation(): boolean {
+    return this.findStation() !== null;
+  }
+
+  /** Put the apprentice beside the forge station, or on the deck when there is no station yet. */
+  private placeAssistantNpc() {
+    const npc = this.state.npcs.find((n) => n.id === ASSISTANT_NPC_ID);
+    if (!npc) return;
+    let spot = { x: 18.5, y: 2, z: 9.5 };
+    const st = this.findStation();
+    if (st) {
+      for (const [dx, dz] of [[0, -1], [1, 0], [-1, 0], [0, 1]]) {
+        const x = st.x + dx + 0.5;
+        const z = st.z + dz + 0.5;
+        if (isSolidAt(this.map, x, st.y - 0.5, z) && !isSolidAt(this.map, x, st.y + 0.5, z) && !isSolidAt(this.map, x, st.y + 1.5, z)) {
+          spot = { x, y: st.y, z };
+          break;
+        }
+      }
+    }
+    npc.x = spot.x;
+    npc.y = spot.y;
+    npc.z = spot.z;
+  }
+
+  /** The apprentice lives in the owner's homestead once hired. */
+  private ensureAssistantNpc(internal: InternalPlayer) {
+    if (this.mapId !== "housing" || internal.characterId !== this.housingOwnerId || !internal.progress.assistant) return;
+    if (this.state.npcs.find((n) => n.id === ASSISTANT_NPC_ID)) return;
+    const n = new NpcState();
+    n.id = ASSISTANT_NPC_ID;
+    n.name = ASSISTANT_NAME;
+    n.role = "assistant";
+    this.state.npcs.push(n);
+    this.placeAssistantNpc();
+  }
+
+  private handleAssistant(
+    client: Client,
+    player: PlayerState,
+    internal: InternalPlayer,
+    msg: Extract<ClientMessage, { type: `assistant_${string}` }>
+  ) {
+    if (player.dead) return;
+    const now = Date.now();
+    const a = internal.progress.assistant;
+    const say = (text: string) => client.send("notice", { text });
+    const sync = () => {
+      client.send("progress", internal.progress);
+      client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+      void this.persistPlayer(client.sessionId);
+    };
+
+    if (msg.type === "assistant_hire") {
+      const npc = this.state.npcs.find((n) => n.id === msg.npcId);
+      if (!npc || npc.role !== ASSISTANT_STATION || !this.nearNpc(player, npc.id)) return;
+      if (a) return say(assistantActive(a, now) ? "You already have an apprentice" : "Renew the contract from your homestead");
+      if (player.shards < ASSISTANT_HIRE_COST) return say("Not enough shards");
+      // the first contract comes with a forge station to put in the house
+      if (!this.addItem(internal, STATION_ITEM_ID, 1)) return say("Make room in your bag for the forge station first");
+      player.shards -= ASSISTANT_HIRE_COST;
+      internal.progress.assistant = { hiredUntil: contractEnd(null, now), closeness: 0, talkDay: -1, job: null };
+      say(`${ASSISTANT_NAME} will meet you at your homestead. Place the forge station there.`);
+      return sync();
+    }
+
+    if (!a) return say("You haven't hired an apprentice");
+
+    if (msg.type === "assistant_renew") {
+      if (a.hiredUntil - now > 2 * 30 * 86_400_000) return say("The contract is already paid well ahead");
+      if (player.shards < ASSISTANT_UPKEEP) return say("Not enough shards");
+      player.shards -= ASSISTANT_UPKEEP;
+      a.hiredUntil = contractEnd(a, now);
+      say("Contract extended by 30 days");
+      return sync();
+    }
+
+    if (msg.type === "assistant_cancel") {
+      const job = a.job;
+      const recipe = job && RECIPES[job.recipeId];
+      if (!job || !recipe) return;
+      if (now >= job.finishAt) return this.deliverAssistantJob(client.sessionId, internal, now);
+      // materials come back in full; check there is room for all of them before returning any
+      const newStacks = recipe.inputs.filter((i) => !internal.inventory.some((s) => s.itemId === i.itemId)).length;
+      if (internal.inventory.length + newStacks > 40) return say("Make room in your bag to take the materials back");
+      for (const i of recipe.inputs) this.addItem(internal, i.itemId, i.qty * job.qty);
+      a.job = null;
+      say("Order cancelled. The materials are back in your bag.");
+      return sync();
+    }
+
+    // talking and ordering happen face to face, at home
+    if (this.mapId !== "housing" || internal.characterId !== this.housingOwnerId || !this.nearNpc(player, ASSISTANT_NPC_ID))
+      return say("Talk to your apprentice at your homestead");
+
+    if (msg.type === "assistant_talk") {
+      if (!assistantActive(a, now)) return say("The contract has run out. Renew it first.");
+      if (!canTalkToday(a, now)) return say("You've already caught up today");
+      a.talkDay = utcDay(now);
+      a.closeness += 1;
+      say("You swap forge stories for a while. Closeness +1");
+      return sync();
+    }
+
+    if (msg.type === "assistant_job") {
+      const recipe = RECIPES[msg.recipeId];
+      const qty = Math.floor(Number(msg.qty));
+      const blocker = assistantJobBlocker(a, now, this.hasStation(), recipe, qty, internal.inventory, internal.progress.professions.smithing ?? 0);
+      if (blocker) return say(blocker);
+      for (const i of recipe.inputs) this.takeItems(internal, i.itemId, i.qty * qty);
+      a.job = { recipeId: recipe.id, qty, startedAt: now, finishAt: now + qty * assistantItemMs(a.closeness) };
+      return sync();
+    }
+  }
+
+  /** Hand a finished order to its owner, wherever they are. Leaves it waiting if the bag has no room. */
+  private deliverAssistantJob(sessionId: string, internal: InternalPlayer, now: number) {
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    const player = this.state.players.get(sessionId);
+    const a = internal.progress.assistant;
+    const job = a?.job;
+    if (!client || !player || !a || !job || now < job.finishAt) return;
+    const recipe = RECIPES[job.recipeId];
+    if (!recipe) {
+      a.job = null;
+      return;
+    }
+    const def = ITEMS[recipe.output.itemId];
+    const hasStack = def?.stackable && internal.inventory.some((s) => s.itemId === recipe.output.itemId);
+    const slotsNeeded = def?.stackable ? (hasStack ? 0 : 1) : job.qty * recipe.output.qty;
+    if (internal.inventory.length + slotsNeeded > 40) {
+      if (now - (internal.bagFullAt ?? 0) > 30_000) {
+        internal.bagFullAt = now;
+        client.send("notice", { text: "Your apprentice has finished an order, but your bag is full" });
+      }
+      return;
+    }
+    let made = 0;
+    const bonus = assistantBonusChance(a.closeness);
+    for (let i = 0; i < job.qty; i++) made += recipe.output.qty * (Math.random() < bonus ? 2 : 1);
+    if (def?.stackable) this.addItem(internal, recipe.output.itemId, made);
+    else for (let i = 0; i < made; i++) this.addItem(internal, recipe.output.itemId, 1);
+    a.job = null;
+    this.grantProfessionXp(client, internal, "smithing", Math.round(recipe.xp * job.qty * ASSISTANT_XP_SHARE));
+    client.send("loot", { itemId: recipe.output.itemId, qty: made });
+    client.send("notice", { text: `Your apprentice finished ${made} × ${def?.name ?? recipe.output.itemId}` });
+    client.send("progress", internal.progress);
+    client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+    void this.persistPlayer(sessionId);
   }
 
   private handlePortal(client: Client, player: PlayerState, portalId: string) {
@@ -1325,7 +1986,23 @@ export class GameRoom extends Room<WorldState> {
         player.hp = Math.min(player.maxHp, player.hp + HP_REGEN_PER_SEC * 2 * dt);
       }
       if (player.anim === 2 && this.state.tick % 10 === 0) player.anim = 0;
+      if (internal.gathering || internal.crafting) this.tickWork(sid, player, internal, now);
+      if (internal.fishing) this.tickFishing(sid, player, internal, now);
+      if (internal.progress.assistant?.job && now >= internal.progress.assistant.job.finishAt && this.state.tick % 20 === 0)
+        this.deliverAssistantJob(sid, internal, now);
+      if (internal.performing) {
+        if (Math.hypot(player.x - internal.performing.x, player.z - internal.performing.z) > 0.6) this.stopPerformance(sid, internal, false);
+        else if (now >= internal.performing.endsAt) this.stopPerformance(sid, internal, true);
+      }
     });
+
+    // Spent veins come back
+    for (const [id, at] of this.nodeRespawn) {
+      if (now < at) continue;
+      this.nodeRespawn.delete(id);
+      const node = this.state.nodes.get(id);
+      if (node) node.ready = true;
+    }
 
     // Mob AI
     this.state.mobs.forEach((mob, mobId) => {
@@ -1444,6 +2121,8 @@ export class GameRoom extends Room<WorldState> {
     const source = this.state.mobs.get(sourceId);
     let dmg = amount * (source ? levelThreatMul(source.level - player.level) : 1);
     if (Date.now() < internal.guardUntil) dmg *= 1 - (internal.guardBlock ?? 0.55);
+    dmg *= 1 - buffTotals(internal.progress.buffs, Date.now()).guardPct;
+    this.stopWork(this.clients.find((c) => c.sessionId === sessionId), internal, "Interrupted: you took a hit");
     dmg = Math.max(1, Math.round(dmg * (100 / (100 + internal.defBonus * 5))));
     player.hp = Math.max(0, player.hp - dmg);
     player.anim = 3;

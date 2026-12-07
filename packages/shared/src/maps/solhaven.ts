@@ -151,6 +151,16 @@ export function buildSolhaven(): MapDef {
       ],
     },
     {
+      id: "garrik",
+      name: "Garrik the Smith",
+      role: "smith",
+      position: { x: 44, y: 2, z: 25 },
+      dialogue: [
+        "Ore in, ingots out. That's the whole secret.",
+        "Copper veins dot Sunveil Meadows. Bring me three ore for every bar you want.",
+      ],
+    },
+    {
       id: "selene",
       name: "Selene of the Board",
       role: "dungeon",

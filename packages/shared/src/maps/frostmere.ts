@@ -69,6 +69,16 @@ export function buildFrostmere(): MapDef {
     SKIP
   );
 
+  const veins: [string, number, number][] = [
+    ["iron_vein", 33, 62],
+    ["iron_vein", 48, 58],
+    ["prism_vein", 22, 46],
+    ["prism_vein", 58, 44],
+    ["prism_vein", 36, 28],
+    ["prism_vein", 48, 18],
+  ];
+  map.nodes = veins.map(([type, x, z], i) => ({ id: `node_${i}`, type, position: { x: x + 0.5, y: groundTop(map, x, z, SKIP) + 1, z: z + 0.5 } }));
+
   map.spawn = { x: 40.5, y: groundTop(map, 40, 68, SKIP) + 1.1, z: 68.5 };
   return map;
 }
