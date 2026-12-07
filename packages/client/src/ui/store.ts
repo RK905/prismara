@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, InventorySlot, LfgListing, MapId } from "@prismara/shared";
+import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId } from "@prismara/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -40,6 +40,11 @@ interface AppState {
   /** Name of the player whose party invite is waiting for an answer. */
   partyInvite: string | null;
   setPartyInvite: (from: string | null) => void;
+  /** The player's guild, or null when guildless. */
+  guild: GuildInfo | null;
+  setGuild: (g: GuildInfo | null) => void;
+  guildInvite: { guildName: string; from: string } | null;
+  setGuildInvite: (i: { guildName: string; from: string } | null) => void;
   party: string[];
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
@@ -86,6 +91,10 @@ export const useStore = create<AppState>((set) => ({
   setLfg: (lfg) => set({ lfg }),
   partyInvite: null,
   setPartyInvite: (partyInvite) => set({ partyInvite }),
+  guild: null,
+  setGuild: (guild) => set(guild ? { guild, guildInvite: null } : { guild }),
+  guildInvite: null,
+  setGuildInvite: (guildInvite) => set({ guildInvite }),
   party: [],
   dead: false,
   banner: null,

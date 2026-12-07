@@ -2,6 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CLASSES,
   ENCHANT_MATERIAL,
+  GUILD_CREATE_COST,
+  GUILD_DONATION_DAILY_CAP,
+  GUILD_DONATION_STEP,
+  GUILD_MAX_MEMBERS,
+  GUILD_NOTICE_MAX,
+  ROLE_LABELS,
+  canInvite,
+  canManage,
+  donationBlocker,
+  guildNameBlocker,
+  msToGuildReset,
   ITEMS,
   LFG_ACTIVITIES,
   MAX_ENCHANT,
@@ -56,6 +67,7 @@ const CHANNELS = [
   { id: "global", label: "All" },
   { id: "proximity", label: "Near" },
   { id: "party", label: "Party" },
+  { id: "guild", label: "Guild" },
 ] as const;
 
 const BAG_SLOTS = 24;
@@ -153,6 +165,13 @@ export function GameView() {
   const partyInvite = useStore((s) => s.partyInvite);
   const [showSkills, setShowSkills] = useState(false);
   const [showParty, setShowParty] = useState(false);
+  const guild = useStore((s) => s.guild);
+  const guildInvite = useStore((s) => s.guildInvite);
+  const [showGuild, setShowGuild] = useState(false);
+  const [guildName, setGuildName] = useState("");
+  const [guildInviteName, setGuildInviteName] = useState("");
+  const [noticeDraft, setNoticeDraft] = useState<string | null>(null);
+  const [confirmLeave, setConfirmLeave] = useState(false);
   const [enchantSlot, setEnchantSlot] = useState<EquipSlot | null>(null);
   const [lfgActivity, setLfgActivity] = useState<string>(LFG_ACTIVITIES[0]);
   const [lfgNote, setLfgNote] = useState("");
@@ -211,6 +230,17 @@ export function GameView() {
     return () => clearInterval(id);
   }, [showParty]);
 
+  // online status and levels drift, so the roster refreshes while the window is open
+  useEffect(() => {
+    if (!showGuild) return;
+    setConfirmLeave(false);
+    setNoticeDraft(null);
+    const pull = () => worldRef.current?.send({ type: "guild_info" });
+    pull();
+    const id = setInterval(pull, 10000);
+    return () => clearInterval(id);
+  }, [showGuild]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (document.activeElement?.tagName === "INPUT") return;
@@ -218,12 +248,20 @@ export function GameView() {
       if (e.code === "KeyH") setShowKeys((v) => !v);
       if (e.code === "KeyL" || e.code === "KeyJ") setShowQuests((v) => !v);
       if (e.code === "KeyK") setShowSkills((v) => !v);
-      if (e.code === "KeyO") setShowParty((v) => !v);
+      if (e.code === "KeyO") {
+        setShowParty((v) => !v);
+        setShowGuild(false);
+      }
+      if (e.code === "KeyG") {
+        setShowGuild((v) => !v);
+        setShowParty(false);
+      }
       if (e.code === "Escape") {
         setShowInv(false);
         setShowQuests(false);
         setShowSkills(false);
         setShowParty(false);
+        setShowGuild(false);
         useStore.getState().setDialogue(null);
         useStore.getState().setShop(null);
       }
@@ -365,7 +403,7 @@ export function GameView() {
               {freePoints > 0 && <span className="menu-badge">{freePoints}</span>}
               <kbd>K</kbd>
             </button>
-            <button className={`menu-btn ${showParty ? "on" : ""}`} onClick={() => setShowParty((v) => !v)} title="Party finder (O)">
+            <button className={`menu-btn ${showParty ? "on" : ""}`} onClick={() => { setShowParty((v) => !v); setShowGuild(false); }} title="Party finder (O)">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
                 <circle cx="8" cy="8" r="3.4" />
                 <circle cx="16.5" cy="9" r="2.8" />
@@ -373,6 +411,21 @@ export function GameView() {
               </svg>
               {partyInvite && <span className="menu-badge">!</span>}
               <kbd>O</kbd>
+            </button>
+            <button
+              className={`menu-btn ${showGuild ? "on" : ""}`}
+              onClick={() => {
+                setShowGuild((v) => !v);
+                setShowParty(false);
+              }}
+              title="Guild (G)"
+            >
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+                <path d="M5 2h1.600v20H5z" />
+                <path d="M7.500 3.500h11.500l-2.600 4 2.600 4H7.500z" />
+              </svg>
+              {(guildInvite || (guild && !guild.me.checkedIn && !guild.me.waitingForReset)) && <span className="menu-badge">!</span>}
+              <kbd>G</kbd>
             </button>
             <button className={`menu-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)">
               <span className="q">?</span>
@@ -505,7 +558,7 @@ export function GameView() {
         </div>
 
         {/* ── key legend ───────────────────────────────── */}
-        {showKeys && !showInv && !showSkills && !showParty && (
+        {showKeys && !showInv && !showSkills && !showParty && !showGuild && (
           <div className="key-legend">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
             <div><kbd>Space</kbd> Jump</div>
@@ -513,7 +566,8 @@ export function GameView() {
             <div><kbd>Wheel</kbd> Zoom</div>
             <div><kbd>1</kbd>–<kbd>5</kbd> Skills</div>
             <div><kbd>E</kbd> Talk / Travel</div>
-            <div><kbd>I</kbd> Bag <kbd>K</kbd> Skills <kbd>O</kbd> Party</div>
+            <div><kbd>I</kbd> Bag <kbd>K</kbd> Skills</div>
+            <div><kbd>O</kbd> Party <kbd>G</kbd> Guild</div>
             {progress.mounts.length > 0 && (
               <div>
                 <kbd>V</kbd> Mount
@@ -928,6 +982,250 @@ export function GameView() {
                 })}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* ── guild ────────────────────────────────────── */}
+        {showGuild && !shop && (
+          <div className="bag-window party-window guild-window">
+            <div className="win-title">
+              {guild ? guild.name : "Guild"}
+              <button className="win-close" onClick={() => setShowGuild(false)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            {!guild && guildInvite && (
+              <div className="pf-invite">
+                <span>
+                  <b>{guildInvite.from}</b> invited you to <b>{guildInvite.guildName}</b>
+                </span>
+                <button className="shop-buy main" onClick={() => worldRef.current?.send({ type: "guild_accept" })}>
+                  Join
+                </button>
+                <button
+                  className="shop-buy"
+                  onClick={() => {
+                    worldRef.current?.send({ type: "guild_decline" });
+                    useStore.getState().setGuildInvite(null);
+                  }}
+                >
+                  Decline
+                </button>
+              </div>
+            )}
+            {!guild &&
+              (() => {
+                const nameBlocker = guildName.trim() ? guildNameBlocker(guildName) : null;
+                const poor = shards < GUILD_CREATE_COST;
+                return (
+                  <div className="pf-section">
+                    <div className="shop-head">
+                      Found a guild <small>You are not in a guild</small>
+                    </div>
+                    <p className="guild-blurb">
+                      A guild gives you a shared roster, a chat channel that reaches every map, and a tag over your name. Anyone can found one, alone
+                      if they like.
+                    </p>
+                    <div className="pf-form">
+                      <input value={guildName} onChange={(e) => setGuildName(e.target.value)} placeholder="Guild name" maxLength={20} />
+                      <button
+                        className="shop-buy main"
+                        disabled={!guildName.trim() || !!nameBlocker || poor}
+                        onClick={() => worldRef.current?.send({ type: "guild_create", name: guildName.trim() })}
+                      >
+                        Found for {GUILD_CREATE_COST} shards
+                      </button>
+                    </div>
+                    {(nameBlocker || poor) && <p className="enchant-note bad">{nameBlocker ?? `You have ${shards} of the ${GUILD_CREATE_COST} shards needed`}</p>}
+                  </div>
+                );
+              })()}
+            {guild &&
+              (() => {
+                const me = guild.me;
+                const span = guild.xpNext == null ? 1 : guild.xpNext - guild.xpFloor;
+                const xpPct = guild.xpNext == null ? 100 : Math.min(100, ((guild.xp - guild.xpFloor) / span) * 100);
+                const resetH = Math.max(1, Math.ceil(msToGuildReset(Date.now()) / 3_600_000));
+                const donateBlocker = donationBlocker(GUILD_DONATION_STEP, shards, me.donatedToday, me.waitingForReset);
+                const onlineCount = guild.members.filter((m) => m.online).length;
+                return (
+                  <>
+                    <div className="guild-head">
+                      <div className="guild-level">
+                        <small>Level</small>
+                        <b>{guild.level}</b>
+                      </div>
+                      <div className="guild-meta">
+                        <div className="guild-xp" title="Guild experience">
+                          <i style={{ width: `${xpPct}%` }} />
+                          <span>{guild.xpNext == null ? "Max level" : `${guild.xp - guild.xpFloor} / ${span} XP`}</span>
+                        </div>
+                        <div className="guild-stats">
+                          <span>
+                            <i className="shard-gem" /> {guild.funds.toLocaleString()} in the guild fund
+                          </span>
+                          <span>
+                            {guild.members.length} / {GUILD_MAX_MEMBERS} members · {onlineCount} online
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {noticeDraft == null ? (
+                      <div className="guild-notice">
+                        <span>{guild.notice || (canInvite(me.role) ? "No notice yet. Write one for your members." : "No notice from the officers yet.")}</span>
+                        {canInvite(me.role) && (
+                          <button className="shop-buy" onClick={() => setNoticeDraft(guild.notice)}>
+                            Edit
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="pf-form">
+                        <input value={noticeDraft} onChange={(e) => setNoticeDraft(e.target.value)} placeholder="Guild notice" maxLength={GUILD_NOTICE_MAX} autoFocus />
+                        <button
+                          className="shop-buy main"
+                          onClick={() => {
+                            worldRef.current?.send({ type: "guild_notice", text: noticeDraft });
+                            setNoticeDraft(null);
+                          }}
+                        >
+                          Save
+                        </button>
+                        <button className="shop-buy" onClick={() => setNoticeDraft(null)}>
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="pf-section">
+                      <div className="shop-head">
+                        Daily <small>Resets in about {resetH}h</small>
+                      </div>
+                      {me.waitingForReset ? (
+                        <p className="enchant-note">New members can check in and donate after the next daily reset.</p>
+                      ) : (
+                        <div className="guild-daily">
+                          <button className="shop-buy main" disabled={me.checkedIn} onClick={() => worldRef.current?.send({ type: "guild_checkin" })}>
+                            {me.checkedIn ? "Checked in today" : "Check in"}
+                          </button>
+                          <button
+                            className="shop-buy"
+                            disabled={!!donateBlocker}
+                            title={donateBlocker ?? undefined}
+                            onClick={() => worldRef.current?.send({ type: "guild_donate", amount: GUILD_DONATION_STEP })}
+                          >
+                            Donate {GUILD_DONATION_STEP} shards
+                          </button>
+                          <small>
+                            Donated today: {me.donatedToday} / {GUILD_DONATION_DAILY_CAP}
+                          </small>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pf-section">
+                      <div className="shop-head">
+                        Roster <small>Your rank: {ROLE_LABELS[me.role]}</small>
+                      </div>
+                      <div className="pf-list guild-roster">
+                        {guild.members.map((m) => {
+                          const mine = m.name === vitals.name;
+                          const manage = !mine && canManage(me.role, m.role);
+                          return (
+                            <div key={m.characterId} className={`pf-row ${mine ? "mine" : ""} ${m.online ? "" : "offline"}`}>
+                              <i className={`guild-dot ${m.online ? "on" : ""}`} title={m.online ? "Online" : "Offline"} />
+                              <span className="pf-who">
+                                <b>{m.name}</b>
+                                <small>
+                                  Lv.{m.level} {CLASSES[m.classId as ClassId]?.name}
+                                </small>
+                              </span>
+                              <span className="pf-what">
+                                <b className={`role-${m.role}`}>{ROLE_LABELS[m.role]}</b>
+                                <small>
+                                  {m.contribution} contribution
+                                  {m.online && m.mapId ? ` · ${MAP_LABELS[m.mapId as keyof typeof MAP_LABELS] ?? "Away"}` : ""}
+                                </small>
+                              </span>
+                              {me.role === "leader" && !mine && (
+                                <>
+                                  <button
+                                    className="shop-buy"
+                                    onClick={() =>
+                                      worldRef.current?.send({ type: "guild_role", characterId: m.characterId, role: m.role === "officer" ? "member" : "officer" })
+                                    }
+                                  >
+                                    {m.role === "officer" ? "Demote" : "Promote"}
+                                  </button>
+                                  {m.role === "officer" && (
+                                    <button
+                                      className="shop-buy"
+                                      title="Hand the guild over. You become an officer."
+                                      onClick={() => worldRef.current?.send({ type: "guild_role", characterId: m.characterId, role: "leader" })}
+                                    >
+                                      Make leader
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                              {manage && (
+                                <button className="shop-buy danger" onClick={() => worldRef.current?.send({ type: "guild_kick", characterId: m.characterId })}>
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="pf-form guild-foot">
+                      {canInvite(me.role) && (
+                        <>
+                          <input
+                            value={guildInviteName}
+                            onChange={(e) => setGuildInviteName(e.target.value)}
+                            placeholder="Invite a player by name (any map)"
+                            maxLength={24}
+                          />
+                          <button
+                            className="shop-buy main"
+                            disabled={!guildInviteName.trim()}
+                            onClick={() => {
+                              worldRef.current?.send({ type: "guild_invite", targetName: guildInviteName.trim() });
+                              setGuildInviteName("");
+                            }}
+                          >
+                            Invite
+                          </button>
+                        </>
+                      )}
+                      {!canInvite(me.role) && <span className="guild-spacer" />}
+                      {confirmLeave ? (
+                        <>
+                          <button
+                            className="shop-buy danger"
+                            onClick={() => {
+                              worldRef.current?.send({ type: "guild_leave" });
+                              setConfirmLeave(false);
+                            }}
+                          >
+                            {guild.members.length === 1 ? "Yes, disband" : "Yes, leave"}
+                          </button>
+                          <button className="shop-buy" onClick={() => setConfirmLeave(false)}>
+                            Stay
+                          </button>
+                        </>
+                      ) : (
+                        <button className="shop-buy" onClick={() => setConfirmLeave(true)}>
+                          {guild.members.length === 1 ? "Disband" : "Leave"}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
           </div>
         )}
 

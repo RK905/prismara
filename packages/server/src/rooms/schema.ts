@@ -26,6 +26,8 @@ export class PlayerState extends Schema {
   partyId: string = "";
   anim: number = 0;
   mount: string = "";
+  /** Guild name shown under the nameplate; empty when guildless. */
+  guild: string = "";
 }
 defineTypes(PlayerState, {
   id: "string",
@@ -53,6 +55,7 @@ defineTypes(PlayerState, {
   partyId: "string",
   anim: "number",
   mount: "string",
+  guild: "string",
 });
 
 export class MobState extends Schema {

@@ -454,6 +454,12 @@ export class World {
       (this as any)._pendingParty = true;
     });
     room.onMessage("party_update", (msg) => useStore.getState().setParty(msg.members || []));
+    room.onMessage("guild", (msg) => useStore.getState().setGuild(msg.guild ?? null));
+    room.onMessage("guild_invite", (msg: { guildName: string; from: string }) => {
+      useStore.getState().setGuildInvite(msg);
+      useStore.getState().showToast(`${msg.from} invited you to ${msg.guildName}`);
+      useStore.getState().pushChat({ channel: "system", from: "Guild", text: `${msg.from} invited you to join ${msg.guildName}. Press G to answer.`, at: Date.now() });
+    });
     room.onMessage("player_death", (msg) => {
       if (msg.sessionId === this.localId) useStore.getState().setDead(true);
     });
@@ -493,8 +499,8 @@ export class World {
     state.players?.forEach((p: any, id: string) => {
       seenPlayers.add(id);
       let mesh = this.playerMeshes.get(id);
-      // a different weapon means a different model in the hand: rebuild
-      if (mesh && mesh.userData.weaponId !== (p.weapon ?? "")) {
+      // a different weapon means a different model in the hand, a different guild a different tag: rebuild
+      if (mesh && (mesh.userData.weaponId !== (p.weapon ?? "") || mesh.userData.guild !== (p.guild ?? ""))) {
         this.entityGroup.remove(mesh);
         this.playerMeshes.delete(id);
         mesh = undefined;
@@ -509,9 +515,11 @@ export class World {
           eyes: p.eyes,
           outfit: p.outfit,
           name: p.name,
+          title: p.guild || undefined,
           tagStyle: id === this.localId ? "self" : "player",
         });
         mesh.userData.weaponId = p.weapon ?? "";
+        mesh.userData.guild = p.guild ?? "";
         this.playerMeshes.set(id, mesh);
         this.entityGroup.add(mesh);
         mesh.position.set(p.x, p.y, p.z);

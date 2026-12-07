@@ -1437,3 +1437,55 @@ kbd {
 .pf-row b { font: 800 0.82rem var(--display); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-row small { font-size: 0.68rem; font-weight: 700; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-tag { flex: none; }
+
+/* ── guild ────────────────────────────────────────── */
+.guild-window { width: 540px; }
+.guild-blurb { margin: 0 0 8px; font-size: 0.78rem; font-weight: 700; line-height: 1.4; color: var(--muted); }
+.guild-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.guild-level {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, #8f7bff, #5a43d6);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35), 0 3px 0 var(--ink);
+}
+.guild-level small { font-size: 0.6rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #e6dfff; margin-bottom: -6px; }
+.guild-level b { font: 800 1.5rem var(--display); color: #fff; }
+.guild-meta { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.guild-xp { position: relative; height: 18px; border-radius: 9px; overflow: hidden; background: rgba(0, 0, 0, 0.4); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.12); }
+.guild-xp i { position: absolute; inset: 0 auto 0 0; border-radius: 9px; background: linear-gradient(180deg, #ffe27a, #ffb347); }
+.guild-xp span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.68rem; font-weight: 800; color: #fff; text-shadow: 0 1px 0 var(--ink), 0 0 4px var(--ink); }
+.guild-stats { display: flex; justify-content: space-between; gap: 10px; font-size: 0.74rem; font-weight: 800; color: var(--muted); }
+.guild-stats span { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.guild-stats span:first-child { color: #ffe27a; }
+.guild-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.35;
+  background: rgba(0, 0, 0, 0.28);
+  border-left: 3px solid var(--trim);
+}
+.guild-notice span { flex: 1; overflow-wrap: anywhere; }
+.guild-daily { display: flex; align-items: center; gap: 8px; }
+.guild-daily small { margin-left: auto; font-size: 0.72rem; font-weight: 800; color: var(--muted); }
+.guild-roster { max-height: 230px; }
+.guild-roster .pf-row.offline .pf-who b { color: var(--muted); }
+.guild-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, 0.22); }
+.guild-dot.on { background: var(--mint); box-shadow: 0 0 6px var(--mint); }
+.pf-row b.role-leader { color: #ffe27a; }
+.pf-row b.role-officer { color: #b9a8ff; }
+.guild-foot { margin: 0; }
+.guild-spacer { flex: 1; }
+.shop-buy.danger { color: #ffb3bd; }
+.shop-buy.danger:hover:not(:disabled) { background: #c8324a; color: #fff; }
+.chat-log .ch-guild .from { color: #b9a8ff; }
+.chat-log .ch-guild .msg { color: #e4dcff; }

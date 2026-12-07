@@ -38,7 +38,7 @@ export interface AuthUser {
 export type ClientMessage =
   | { type: "move"; seq: number; x: number; y: number; z: number; yaw: number; vx: number; vz: number; jumping?: boolean }
   | { type: "skill"; skillId: string; targetId?: string; aimX?: number; aimY?: number; aimZ?: number }
-  | { type: "chat"; channel: "global" | "proximity" | "party"; text: string }
+  | { type: "chat"; channel: "global" | "proximity" | "party" | "guild"; text: string }
   | { type: "interact"; targetId: string }
   | { type: "pickup"; dropId: string }
   | { type: "use_item"; slot: number }
@@ -61,7 +61,18 @@ export type ClientMessage =
   | { type: "lfg_post"; activity: string; note: string }
   | { type: "lfg_remove" }
   | { type: "lfg_list" }
-  | { type: "party_decline" };
+  | { type: "party_decline" }
+  | { type: "guild_info" }
+  | { type: "guild_create"; name: string }
+  | { type: "guild_invite"; targetName: string }
+  | { type: "guild_accept" }
+  | { type: "guild_decline" }
+  | { type: "guild_leave" }
+  | { type: "guild_kick"; characterId: string }
+  | { type: "guild_role"; characterId: string; role: "leader" | "officer" | "member" }
+  | { type: "guild_checkin" }
+  | { type: "guild_donate"; amount: number }
+  | { type: "guild_notice"; text: string };
 
 export interface ChatEvent {
   channel: string;

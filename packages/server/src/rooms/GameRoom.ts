@@ -1,4 +1,5 @@
 import { Room, type Client } from "@colyseus/core";
+import { guildChat, guildOnJoin, guildOnLeave, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
   applyHousingBlueprint,
   applyResourceCosts,
@@ -324,6 +325,9 @@ export class GameRoom extends Room<WorldState> {
       });
     }, 50);
 
+    // guild tag, roster and any waiting invite; guild traffic follows the player across maps
+    void guildOnJoin(character.id, client, player, this.mapId).catch((err) => console.error("guild join failed", err));
+
     // keep a party finder listing pointing at where the player actually is
     const listing = lfgBoard.get(character.id);
     if (listing) {
@@ -340,6 +344,7 @@ export class GameRoom extends Room<WorldState> {
     if (internal && player) {
       await this.persistPlayer(client.sessionId);
       if (internal.partyId) this.leaveParty(client.sessionId);
+      guildOnLeave(internal.characterId, client);
       this.pushChat("system", "System", `${player.name} left`);
     }
     this.state.players.delete(client.sessionId);
@@ -388,6 +393,17 @@ export class GameRoom extends Room<WorldState> {
     const player = this.state.players.get(client.sessionId);
     const internal = this.internals.get(client.sessionId);
     if (!player || !internal) return;
+
+    if (isGuildMessage(msg)) {
+      const before = player.shards;
+      void handleGuildMessage(internal.characterId, client, player, msg).then(() => {
+        // founding and donating spend shards: save at once and refresh the bag's balance
+        if (player.shards === before || !this.internals.has(client.sessionId)) return;
+        client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
+        void this.persistPlayer(client.sessionId);
+      });
+      return;
+    }
 
     switch (msg.type) {
       case "move":
@@ -925,6 +941,11 @@ export class GameRoom extends Room<WorldState> {
           });
         }
       });
+      return;
+    }
+    if (msg.channel === "guild") {
+      if (!guildChat(internal.characterId, player.name, text))
+        this.clients.find((c) => c.sessionId === sessionId)?.send("notice", { text: "You are not in a guild" });
       return;
     }
     if (msg.channel === "party") {
