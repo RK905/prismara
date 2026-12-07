@@ -6,6 +6,7 @@ import { useStore } from "./store";
 import { GameView } from "./GameView";
 import { CharacterPreview } from "./CharacterPreview";
 import { Gallery } from "./Gallery";
+import { FullscreenIcon, useFullscreen } from "./fullscreen";
 
 export function App() {
   const screen = useStore((s) => s.screen);
@@ -80,6 +81,7 @@ function AuthScreen() {
 }
 
 function CharsScreen() {
+  const fullscreen = useFullscreen();
   const characters = useStore((s) => s.characters);
   const selectCharacter = useStore((s) => s.selectCharacter);
   const setScreen = useStore((s) => s.setScreen);
@@ -141,6 +143,11 @@ function CharsScreen() {
           ))}
         </div>
         <footer>
+          {fullscreen.supported && (
+            <button className="btn icon secondary" onClick={fullscreen.toggle} title={fullscreen.on ? "Leave fullscreen" : "Fullscreen"}>
+              <FullscreenIcon on={fullscreen.on} size={20} />
+            </button>
+          )}
           <button className="btn icon secondary" onClick={logout} title="Log out">
             ⎋
           </button>

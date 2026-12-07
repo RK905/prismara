@@ -52,6 +52,7 @@ import {
 import { gameServerUrl, loadDesignImage } from "../net/api";
 import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
+import { coarsePointer, Input, type PadAction } from "./input";
 import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, makeNameTag, setShirtDesign, triggerAttack, type AttackStyle } from "./characters";
 import { BORDER, buildTerrain, disposeGroup, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
 import { spriteTexture } from "./textures";
@@ -72,6 +73,7 @@ export interface HudInfo {
   cooldowns: number[];
   x: number;
   z: number;
+  mounted: boolean;
 }
 
 
@@ -140,8 +142,19 @@ export class World {
   localPos = new THREE.Vector3();
   velocity = new THREE.Vector3();
   onGround = true;
-  dragging = false;
-  dragMoved = 0;
+  /** The on-screen stick and the gamepad. */
+  input = new Input((mode) => useStore.getState().setInputMode(mode));
+  /** Set by the HUD: a pad button asked for one of its windows. */
+  onMenu: ((panel: "bag" | "quests") => void) | null = null;
+  /** Fingers (or the mouse) down on the canvas, by pointer id. One turns the camera, two zoom. */
+  private pointers = new Map<number, { x: number; y: number }>();
+  private pinch = 0;
+  private resizer: ResizeObserver;
+  /** Phones and tablets draw fewer pixels and a smaller shadow map. */
+  private lowSpec = coarsePointer();
+  get dragging() {
+    return this.pointers.size > 0;
+  }
 
   playerMeshes = new Map<string, THREE.Group>();
   mountMeshes = new Map<string, THREE.Group>();
@@ -168,8 +181,8 @@ export class World {
   camPitch = 0.62;
 
   constructor(private canvas: HTMLCanvasElement, private minimapCanvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.lowSpec, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -185,7 +198,7 @@ export class World {
     this.hemi = new THREE.HemisphereLight(0xd8efff, 0x6f8f4a, 1.55);
     this.sun = new THREE.DirectionalLight(0xfff0d2, 2.3);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(this.lowSpec ? 1024 : 2048, this.lowSpec ? 1024 : 2048);
     const sc = this.sun.shadow.camera;
     sc.near = 1;
     sc.far = 90;
@@ -217,14 +230,17 @@ export class World {
 
     this.minimapCtx = minimapCanvas.getContext("2d");
 
-    window.addEventListener("resize", this.onResize);
+    // the canvas changes size on rotation, fullscreen and when a phone's toolbars slide away, not only on window resize
+    this.resizer = new ResizeObserver(this.onResize);
+    this.resizer.observe(canvas);
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("blur", this.onBlur);
     canvas.addEventListener("pointerdown", this.onPointerDown);
     window.addEventListener("pointerup", this.onPointerUp);
+    window.addEventListener("pointercancel", this.onPointerUp);
     window.addEventListener("pointermove", this.onPointerMove);
-    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("contextmenu", this.onContextMenu);
     canvas.addEventListener("wheel", this.onWheel, { passive: true });
     this.onResize();
   }
@@ -817,6 +833,7 @@ export class World {
     const t = this.clock.elapsedTime;
     this.frame++;
     terrainUniforms.uTime.value = t;
+    this.updatePad(dt);
     this.updateLocal(dt);
     this.updateEntities(dt, t);
     this.updateCamera(dt);
@@ -1006,9 +1023,14 @@ export class World {
       if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) ix -= 1;
       if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) ix += 1;
     }
-    const len = Math.hypot(ix, iz) || 1;
-    ix /= len;
-    iz /= len;
+    ix += this.input.moveX;
+    iz += this.input.moveZ;
+    // keys give a full push in any direction; a stick pushed part way stays part way
+    const len = Math.hypot(ix, iz);
+    if (len > 1) {
+      ix /= len;
+      iz /= len;
+    }
 
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -1019,7 +1041,7 @@ export class World {
     this.velocity.y -= GRAVITY * dt;
     if (move.lengthSq() > 0.01) this.facing = Math.atan2(move.x, move.z);
 
-    if (this.onGround && this.keys.has("Space") && !typing) {
+    if (this.onGround && ((this.keys.has("Space") && !typing) || this.input.jump)) {
       this.velocity.y = PLAYER_JUMP_VELOCITY;
       this.onGround = false;
     }
@@ -1856,10 +1878,16 @@ export class World {
     this.targetId = null;
   }
 
+  private pixelRatio() {
+    return Math.min(devicePixelRatio, this.lowSpec ? 1.25 : 1.75);
+  }
+
   private onResize = () => {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(w, h, false);
+    this.composer.setPixelRatio(this.pixelRatio());
     this.composer.setSize(w, h);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
@@ -1868,6 +1896,7 @@ export class World {
   private onKeyDown = (e: KeyboardEvent) => {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "")) return;
     this.keys.add(e.code);
+    if (!e.repeat && !e.metaKey && !e.ctrlKey) this.input.used("kbm");
     if (e.code.startsWith("Digit")) {
       const n = Number(e.code.replace("Digit", ""));
       if (n >= 1 && n <= 5) this.castSkill(n - 1);
@@ -1875,35 +1904,99 @@ export class World {
     if (e.code === "KeyE" || e.code === "KeyX") this.interactNearest();
     if (e.code === "KeyF") this.tryPlaceOrBreak(true);
     if (e.code === "KeyG") this.tryPlaceOrBreak(false);
-    if (e.code === "KeyR" && !useStore.getState().dead && ["housing", "guild_house"].includes(useStore.getState().mapId)) this.cycleBuildChoice();
+    if (e.code === "KeyR" && !useStore.getState().dead && this.canBuild()) this.cycleBuildChoice();
     if (e.code === "KeyQ") this.yaw += Math.PI / 4;
     if (e.code === "KeyP" && (this as any)._pendingParty) {
       this.acceptParty();
     }
     if (e.code === "KeyV") this.toggleMount();
-    if (e.code === "KeyR" && useStore.getState().dead) {
-      this.send({ type: "respawn" });
-      useStore.getState().setDead(false);
+    if (e.code === "KeyR" && useStore.getState().dead) this.respawn();
+  };
+
+  canBuild() {
+    return ["housing", "guild_house"].includes(useStore.getState().mapId);
+  }
+
+  respawn() {
+    this.send({ type: "respawn" });
+    useStore.getState().setDead(false);
+  }
+
+  /** The gamepad: sticks move and look, buttons do what the keys do. */
+  private updatePad(dt: number) {
+    const look = this.input.pollPad(dt, this.onPadAction);
+    if (look.yaw) this.yaw += look.yaw;
+    if (look.pitch) this.pitch = Math.max(0.12, Math.min(1.25, this.pitch + look.pitch));
+    if (look.zoom) this.distance = Math.max(4, Math.min(20, this.distance + look.zoom));
+  }
+
+  private onPadAction = (action: PadAction) => {
+    const dead = useStore.getState().dead;
+    if (dead) {
+      if (action === "jump") this.respawn();
+      return;
+    }
+    switch (action) {
+      case "skill0": case "skill1": case "skill2": case "skill3": case "skill4":
+        return this.castSkill(Number(action.slice(5)));
+      case "interact":
+        return this.interactNearest();
+      case "mount":
+        return this.toggleMount();
+      case "snap":
+        this.yaw += Math.PI / 4;
+        return;
+      case "bag": case "quests":
+        return this.onMenu?.(action);
+      case "place": case "break":
+        if (this.canBuild()) this.tryPlaceOrBreak(action === "place");
+        return;
+      case "cycle":
+        if (this.canBuild()) this.cycleBuildChoice();
+        return;
     }
   };
 
   private onKeyUp = (e: KeyboardEvent) => this.keys.delete(e.code);
-  private onBlur = () => this.keys.clear();
+  private onBlur = () => {
+    this.keys.clear();
+    this.input.release();
+    this.pointers.clear();
+  };
+  private onContextMenu = (e: Event) => e.preventDefault();
 
   private onPointerDown = (e: PointerEvent) => {
-    this.dragging = true;
-    this.dragMoved = 0;
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.pinch = 0;
+    this.input.used(e.pointerType === "touch" ? "touch" : "kbm");
     (document.activeElement as HTMLElement | null)?.blur?.();
-    this.canvas.setPointerCapture?.(e.pointerId);
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // the pointer is already gone; the window listeners still see it move and lift
+    }
   };
-  private onPointerUp = () => {
-    this.dragging = false;
+  private onPointerUp = (e: PointerEvent) => {
+    this.pointers.delete(e.pointerId);
+    this.pinch = 0;
   };
   private onPointerMove = (e: PointerEvent) => {
-    if (!this.dragging) return;
-    this.dragMoved += Math.abs(e.movementX) + Math.abs(e.movementY);
-    this.yaw -= e.movementX * 0.006;
-    this.pitch = Math.max(0.12, Math.min(1.25, this.pitch + e.movementY * 0.004));
+    const p = this.pointers.get(e.pointerId);
+    if (!p) return;
+    // our own deltas: movementX is unreliable for touch on some phones
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (this.pointers.size >= 2) {
+      const [a, b] = [...this.pointers.values()];
+      const spread = Math.hypot(a.x - b.x, a.y - b.y);
+      if (this.pinch) this.distance = Math.max(4, Math.min(20, this.distance - (spread - this.pinch) * 0.04));
+      this.pinch = spread;
+      return;
+    }
+    this.yaw -= dx * 0.006;
+    this.pitch = Math.max(0.12, Math.min(1.25, this.pitch + dy * 0.004));
   };
   private onWheel = (e: WheelEvent) => {
     this.distance = Math.max(4, Math.min(20, this.distance + e.deltaY * 0.012));
@@ -1950,6 +2043,7 @@ export class World {
       cooldowns,
       x: this.localPos.x,
       z: this.localPos.z,
+      mounted: !!me?.mount,
     };
   }
 
@@ -1958,7 +2052,11 @@ export class World {
     for (const sid of [...this.performing.keys()]) this.endPerformance(sid);
     cancelAnimationFrame(this.raf);
     this.room?.leave();
-    window.removeEventListener("resize", this.onResize);
+    this.resizer.disconnect();
+    this.canvas.removeEventListener("pointerdown", this.onPointerDown);
+    this.canvas.removeEventListener("contextmenu", this.onContextMenu);
+    this.canvas.removeEventListener("wheel", this.onWheel);
+    window.removeEventListener("pointercancel", this.onPointerUp);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("blur", this.onBlur);

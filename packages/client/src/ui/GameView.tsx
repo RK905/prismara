@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CoresWindow, RaidBanner, RaidRecapCard } from "./Raid";
+import { TouchControls } from "./TouchControls";
+import { FullscreenIcon, useFullscreen } from "./fullscreen";
 import { ChannelPicker } from "./Channels";
 import {
   CLASSES,
@@ -191,6 +193,38 @@ function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: It
   );
 }
 
+const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor"] as const;
+type Panel = (typeof PANELS)[number];
+
+function closeNpcWindows() {
+  const store = useStore.getState();
+  store.setStation(null);
+  store.setAssistantWin(null);
+  store.setShop(null);
+  store.setCoresNpc(null);
+}
+
+/** What to show on a control for the way the player is steering: a key, a pad button, or nothing on a touch screen. */
+function Hint({ k, pad }: { k: string; pad?: string }) {
+  const mode = useStore((s) => s.inputMode);
+  if (mode === "touch") return null;
+  if (mode === "pad") return pad ? <kbd className="pad">{pad}</kbd> : null;
+  return <kbd>{k}</kbd>;
+}
+/** Whether a media query matches, kept up to date. */
+function useMedia(query: string) {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const mq = matchMedia(query);
+    const sync = () => setMatches(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, [query]);
+  return matches;
+}
+const PAD_SKILLS = ["X", "Y", "B", "RB", "RT"];
+
 export function GameView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const minimapRef = useRef<HTMLCanvasElement>(null);
@@ -216,12 +250,28 @@ export function GameView() {
   const progress = useStore((s) => s.progress);
   const lfg = useStore((s) => s.lfg);
   const partyInvite = useStore((s) => s.partyInvite);
-  const [showSkills, setShowSkills] = useState(false);
-  const [showParty, setShowParty] = useState(false);
+  const inputMode = useStore((s) => s.inputMode);
+  const coresNpc = useStore((s) => s.coresNpc);
+  const fullscreen = useFullscreen();
+  const compact = useMedia("(max-width: 900px), (max-height: 620px)");
+  const folded = compact || inputMode === "touch";
+  // one window at a time: opening any of these closes the others, and whatever an NPC had open
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const toggler = (name: Panel) => (next: boolean | ((open: boolean) => boolean)) =>
+    setPanel((cur) => {
+      const open = typeof next === "function" ? next(cur === name) : next;
+      if (open) closeNpcWindows();
+      return open ? name : cur === name ? null : cur;
+    });
+  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor] = PANELS.map((name) => panel === name);
+  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor] = useMemo(() => PANELS.map(toggler), []);
+  /** The menu and the chat fold away on small screens; these open them. */
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  /** In the shop: a tap sells the whole stack. What shift-click does with a mouse. */
+  const [sellStack, setSellStack] = useState(false);
   const work = useStore((s) => s.work);
   const performances = useStore((s) => s.performances);
-  const [showMusic, setShowMusic] = useState(false);
-  const [showTailor, setShowTailor] = useState(false);
   const [scoreSlot, setScoreSlot] = useState(0);
   const [scoreName, setScoreName] = useState("");
   const [scoreText, setScoreText] = useState("");
@@ -244,7 +294,6 @@ export function GameView() {
   }, [mapId]);
   const guild = useStore((s) => s.guild);
   const guildInvite = useStore((s) => s.guildInvite);
-  const [showGuild, setShowGuild] = useState(false);
   const [guildName, setGuildName] = useState("");
   const [guildInviteName, setGuildInviteName] = useState("");
   const [noticeDraft, setNoticeDraft] = useState<string | null>(null);
@@ -258,7 +307,6 @@ export function GameView() {
   const [lfgActivity, setLfgActivity] = useState<string>(LFG_ACTIVITIES[0]);
   const [lfgNote, setLfgNote] = useState("");
   const [inviteName, setInviteName] = useState("");
-  const [showQuests, setShowQuests] = useState(false);
   const look = useStore((s) => s.characters.find((c) => c.id === s.selectedCharacterId)?.appearance);
   const [vitals, setVitals] = useState({
     hp: 100,
@@ -269,9 +317,8 @@ export function GameView() {
     name: "",
     classId: "bladewarden" as ClassId,
   });
-  const [hud, setHud] = useState<HudInfo>({ prompt: null, target: null, xp: 0, xpNext: 1, cooldowns: [], x: 0, z: 0 });
+  const [hud, setHud] = useState<HudInfo>({ prompt: null, target: null, xp: 0, xpNext: 1, cooldowns: [], x: 0, z: 0, mounted: false });
   const [chatText, setChatText] = useState("");
-  const [showInv, setShowInv] = useState(false);
   useEffect(() => {
     if (!showInv) {
       setDismantling(false);
@@ -291,6 +338,7 @@ export function GameView() {
     if (!canvas || !minimap) return;
     const world = new World(canvas, minimap);
     worldRef.current = world;
+    world.onMenu = (which) => (which === "bag" ? setShowInv((v) => !v) : setShowQuests((v) => !v));
     if (import.meta.env.DEV) (window as any).__world = world;
     void world.connect(token, characterId, "solhaven");
     const id = setInterval(() => {
@@ -308,6 +356,9 @@ export function GameView() {
   }, [chat]);
 
   useEffect(() => setPage(0), [dialogue]);
+  useEffect(() => {
+    if (shopId || station || assistantWin || coresNpc) setPanel(null);
+  }, [shopId, station, assistantWin, coresNpc]);
 
   // the party finder refreshes itself while it is open
   useEffect(() => {
@@ -366,18 +417,11 @@ export function GameView() {
         setShowMusic(false);
       }
       if (e.code === "Escape") {
-        setShowInv(false);
-        setShowQuests(false);
-        setShowSkills(false);
-        setShowParty(false);
-        setShowGuild(false);
-        setShowMusic(false);
-        setShowTailor(false);
-        useStore.getState().setStation(null);
-        useStore.getState().setAssistantWin(null);
+        setPanel(null);
+        setMenuOpen(false);
+        setChatOpen(false);
+        closeNpcWindows();
         useStore.getState().setDialogue(null);
-        useStore.getState().setShop(null);
-        useStore.getState().setCoresNpc(null);
       }
       if (e.code === "Enter") {
         e.preventDefault();
@@ -454,6 +498,45 @@ export function GameView() {
     chatInput.current?.blur();
   }
 
+  /**
+   * On a touch screen there is no hover, so the first tap on a slot shows what it is and the
+   * second tap does what a click does. Skills are left alone: they show theirs on a long press.
+   */
+  const inspecting = useRef<Element | null>(null);
+  function tapToInspect(e: React.MouseEvent) {
+    if (inputMode !== "touch") return;
+    const slot = (e.target as Element).closest(".bag-slot, .equip-slot");
+    const had = inspecting.current;
+    if (had && had !== slot) had.classList.remove("tip-open");
+    inspecting.current = null;
+    if (!slot || !slot.querySelector(":scope > .tip")) return;
+    inspecting.current = slot;
+    if (had === slot && slot.classList.contains("tip-open")) return slot.classList.remove("tip-open");
+    slot.classList.add("tip-open");
+    e.stopPropagation();
+    e.preventDefault();
+  }
+  const pressTimer = useRef(0);
+  const longPressed = useRef(false);
+  const skillPress = {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      const el = e.currentTarget;
+      longPressed.current = false;
+      pressTimer.current = window.setTimeout(() => {
+        longPressed.current = true;
+        el.classList.add("tip-open");
+      }, 420);
+    },
+    onPointerUp: (e: React.PointerEvent) => {
+      clearTimeout(pressTimer.current);
+      const el = e.currentTarget;
+      if (longPressed.current) setTimeout(() => el.classList.remove("tip-open"), 1800);
+    },
+    onPointerLeave: () => clearTimeout(pressTimer.current),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+  };
+
   const bannerVisible = banner && Date.now() - banner.at < 3600;
   const toastVisible = toast && Date.now() - toast.at < 2600;
   const unlocked = useStore((s) => s.unlocked);
@@ -464,9 +547,17 @@ export function GameView() {
   const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotalsEnchanted(equipment, progress.enchants) };
 
   return (
-    <div className={`game-root ${dead ? "is-dead" : ""}`}>
+    <div className={`game-root mode-${inputMode} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""}`}>
       <canvas ref={canvasRef} />
-      <div className="hud">
+      {inputMode === "touch" && !dead && (
+        <TouchControls
+          world={worldRef.current}
+          canMount={progress.mounts.length > 0}
+          mounted={hud.mounted}
+          building={mapId === "housing" || (mapId === "guild_house" && !!guild && guild.me.role !== "member")}
+        />
+      )}
+      <div className="hud" onClickCapture={tapToInspect}>
         {/* ── player frame ─────────────────────────────── */}
         <div className="player-frame">
           <div className="portrait">
@@ -483,6 +574,18 @@ export function GameView() {
             </div>
             <div className="pf-shards">
               <i className="shard-gem" /> {shards.toLocaleString()}
+            </div>
+            <div className="pf-bars">
+              <span className="hp">
+                <i style={{ width: `${hpPct}%` }} />
+                <b>
+                  {Math.ceil(vitals.hp)} / {Math.ceil(vitals.maxHp)}
+                </b>
+              </span>
+              <span className="sp">
+                <i style={{ width: `${Math.max(0, Math.min(100, vitals.sp))}%` }} />
+                <b>{Math.floor(vitals.sp)} SP</b>
+              </span>
             </div>
             {activeBuffs.length > 0 && (
               <div className="buff-row">
@@ -535,100 +638,129 @@ export function GameView() {
             </div>
             <ChannelPicker send={(m) => worldRef.current?.send(m)} />
           </div>
-          <div className="menu-row">
-            <button className={`menu-btn ${showInv ? "on" : ""}`} onClick={() => setShowInv((v) => !v)} title="Bag (I)">
-              <ItemIcon type="armor" size={22} />
-              <kbd>I</kbd>
-            </button>
-            <button className={`menu-btn ${showQuests ? "on" : ""}`} onClick={() => setShowQuests((v) => !v)} title="Quests (L)">
-              <span className="q">!</span>
-              <kbd>L</kbd>
-            </button>
-            <button className={`menu-btn ${showSkills ? "on" : ""}`} onClick={() => setShowSkills((v) => !v)} title="Skills (K)">
-              <SkillIcon id={CLASSES[vitals.classId].skills[1].id} size={22} />
-              {freePoints > 0 && <span className="menu-badge">{freePoints}</span>}
-              <kbd>K</kbd>
-            </button>
-            <button className={`menu-btn ${showParty ? "on" : ""}`} onClick={() => { setShowParty((v) => !v); setShowGuild(false); }} title="Party finder (O)">
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
-                <circle cx="8" cy="8" r="3.4" />
-                <circle cx="16.5" cy="9" r="2.8" />
-                <path d="M2 19c0-3.3 2.7-6 6-6s6 2.7 6 6v1H2zM15 20v-1c0-1.7-.6-3.300-1.600-4.500.7-.300 1.400-.500 2.100-.500 2.800 0 5 2.200 5 5v1z" />
-              </svg>
-              {partyInvite && <span className="menu-badge">!</span>}
-              <kbd>O</kbd>
-            </button>
-            <button
-              className={`menu-btn ${showMusic ? "on" : ""}`}
-              onClick={() => {
-                setShowMusic((v) => !v);
-                setShowParty(false);
-                setShowGuild(false);
-              }}
-              title="Music (M)"
-            >
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
-                <path d="M9 4.500 19 2.500v12.200a3 3 0 1 1-2-2.800V7.200l-6 1.200v8.300a3 3 0 1 1-2-2.800z" />
-              </svg>
-              <kbd>M</kbd>
-            </button>
-            <button className={`menu-btn ${showTailor ? "on" : ""}`} onClick={() => setShowTailor((v) => !v)} title="Tailor (T)">
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
-                <path d="M8.500 3 4 5.500 1.500 10l3.300 1.800L6 10.200V21h12V10.200l1.200 1.600L22.500 10 20 5.500 15.500 3a3.500 3.500 0 0 1-7 0z" />
-              </svg>
-              <kbd>T</kbd>
-            </button>
-            <button
-              className={`menu-btn ${showGuild ? "on" : ""}`}
-              onClick={() => {
-                setShowGuild((v) => !v);
-                setShowParty(false);
-              }}
-              title="Guild (G)"
-            >
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
-                <path d="M5 2h1.600v20H5z" />
-                <path d="M7.500 3.500h11.500l-2.600 4 2.600 4H7.500z" />
-              </svg>
-              {(guildInvite || (guild && !guild.me.checkedIn && !guild.me.waitingForReset)) && <span className="menu-badge">!</span>}
-              <kbd>G</kbd>
-            </button>
-            <button className={`menu-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)">
-              <span className="q">?</span>
-              <kbd>H</kbd>
-            </button>
-          </div>
         </div>
 
-        {/* ── interaction prompt ───────────────────────── */}
-        {work?.kind === "gather" && (
-          <div className="work-bar" key={work.startedAt}>
-            <span>Mining {NODE_TYPES[(worldRef.current?.room?.state as any)?.nodes?.get(work.nodeId ?? "")?.type]?.name ?? "vein"}</span>
-            <div className="work-track">
-              <i style={{ animationDuration: `${work.ms}ms` }} />
+        {/* ── menu ─────────────────────────────────────── */}
+        <button className={`menu-toggle ${menuOpen ? "on" : ""}`} onClick={() => setMenuOpen((v) => !v)} aria-label="Menu">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round">
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+        {(freePoints > 0 || partyInvite || guildInvite) && <span className="menu-badge">!</span>}
+        </button>
+        <div className={`menu-row ${menuOpen ? "open" : ""}`} onClick={() => setMenuOpen(false)}>
+          <button className={`menu-btn ${showInv ? "on" : ""}`} onClick={() => setShowInv((v) => !v)} title="Bag (I)" data-label="Bag">
+            <ItemIcon type="armor" size={22} />
+            <Hint k="I" pad="Start" />
+          </button>
+          <button className={`menu-btn ${showQuests ? "on" : ""}`} onClick={() => setShowQuests((v) => !v)} title="Quests (L)" data-label="Quests">
+            <span className="q">!</span>
+            <Hint k="L" pad="Select" />
+          </button>
+          <button className={`menu-btn ${showSkills ? "on" : ""}`} onClick={() => setShowSkills((v) => !v)} title="Skills (K)" data-label="Skills">
+            <SkillIcon id={CLASSES[vitals.classId].skills[1].id} size={22} />
+            {freePoints > 0 && <span className="menu-badge">{freePoints}</span>}
+            <Hint k="K" />
+          </button>
+          <button className={`menu-btn ${showParty ? "on" : ""}`} onClick={() => { setShowParty((v) => !v); setShowGuild(false); }} title="Party finder (O)" data-label="Party">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+              <circle cx="8" cy="8" r="3.4" />
+              <circle cx="16.5" cy="9" r="2.8" />
+              <path d="M2 19c0-3.3 2.7-6 6-6s6 2.7 6 6v1H2zM15 20v-1c0-1.7-.6-3.300-1.600-4.500.7-.300 1.400-.500 2.100-.500 2.800 0 5 2.200 5 5v1z" />
+            </svg>
+            {partyInvite && <span className="menu-badge">!</span>}
+            <Hint k="O" />
+          </button>
+          <button
+            className={`menu-btn ${showMusic ? "on" : ""}`}
+            onClick={() => {
+              setShowMusic((v) => !v);
+              setShowParty(false);
+              setShowGuild(false);
+            }}
+            title="Music (M)" data-label="Music"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+              <path d="M9 4.500 19 2.500v12.200a3 3 0 1 1-2-2.800V7.200l-6 1.200v8.300a3 3 0 1 1-2-2.800z" />
+            </svg>
+            <Hint k="M" />
+          </button>
+          <button className={`menu-btn ${showTailor ? "on" : ""}`} onClick={() => setShowTailor((v) => !v)} title="Tailor (T)" data-label="Tailor">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+              <path d="M8.500 3 4 5.500 1.500 10l3.300 1.800L6 10.200V21h12V10.200l1.200 1.600L22.500 10 20 5.500 15.500 3a3.500 3.500 0 0 1-7 0z" />
+            </svg>
+            <Hint k="T" />
+          </button>
+          <button
+            className={`menu-btn ${showGuild ? "on" : ""}`}
+            onClick={() => {
+              setShowGuild((v) => !v);
+              setShowParty(false);
+            }}
+            title="Guild (G)" data-label="Guild"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+              <path d="M5 2h1.600v20H5z" />
+              <path d="M7.500 3.500h11.500l-2.600 4 2.600 4H7.500z" />
+            </svg>
+            {(guildInvite || (guild && !guild.me.checkedIn && !guild.me.waitingForReset)) && <span className="menu-badge">!</span>}
+            <Hint k="G" />
+          </button>
+          {fullscreen.supported && (
+            <button className={`menu-btn ${fullscreen.on ? "on" : ""}`} onClick={fullscreen.toggle} title={fullscreen.on ? "Leave fullscreen" : "Fullscreen"} data-label="Fullscreen">
+              <FullscreenIcon on={fullscreen.on} />
+            </button>
+          )}
+          <button className={`menu-btn controls-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)" data-label="Controls">
+            <span className="q">?</span>
+            <Hint k="H" />
+          </button>
+        </div>
+
+        {/* ── top centre: things going on around you ───── */}
+        <div className="hud-stack top">
+          <RaidBanner />
+          {performances.length > 0 && (
+            <div className="now-playing">
+              {performances.map((p) => (
+                <span key={p.sessionId}>
+                  ♪ {p.by} is playing <b>{p.name}</b>
+                </span>
+              ))}
             </div>
+          )}
+        </div>
+
+        {/* ── bottom centre: loot, work and what E would do ── */}
+        <div className="hud-stack bottom">
+          <div className="loot-feed">
+            {loot
+              .filter((l) => Date.now() - l.at < 4000)
+              .map((l) => (
+                <div key={l.id} className={`loot-line r-${l.rarity}`}>
+                  <span>Obtained</span> <b>{l.name}</b>
+                  {l.qty > 1 && <i>×{l.qty}</i>}
+                </div>
+              ))}
           </div>
-        )}
-        <RaidBanner />
-        {performances.length > 0 && (
-          <div className="now-playing">
-            {performances.map((p) => (
-              <span key={p.sessionId}>
-                ♪ {p.by} is playing <b>{p.name}</b>
-              </span>
-            ))}
-          </div>
-        )}
-        {work?.kind === "fish" && !dialogue && (
-          <div className={`interact-prompt fish ${work.bite ? "bite" : ""}`} key={work.bite ? "bite" : "wait"}>
-            <kbd>E</kbd> {work.bite ? "Reel in!" : "Waiting for a bite…"}
-          </div>
-        )}
-        {hud.prompt && !dialogue && !shop && !station && !assistantWin && !work && (
-          <div className="interact-prompt">
-            <kbd>E</kbd> {hud.prompt}
-          </div>
-        )}
+          {work?.kind === "gather" && (
+            <div className="work-bar" key={work.startedAt}>
+              <span>Mining {NODE_TYPES[(worldRef.current?.room?.state as any)?.nodes?.get(work.nodeId ?? "")?.type]?.name ?? "vein"}</span>
+              <div className="work-track">
+                <i style={{ animationDuration: `${work.ms}ms` }} />
+              </div>
+            </div>
+          )}
+          {work?.kind === "fish" && !dialogue && (
+            <button className={`interact-prompt fish ${work.bite ? "bite" : ""}`} key={work.bite ? "bite" : "wait"} onClick={() => worldRef.current?.interactNearest()}>
+              <Hint k="E" pad="LB" /> {work.bite ? "Reel in!" : "Waiting for a bite…"}
+            </button>
+          )}
+          {hud.prompt && !dialogue && !shop && !station && !assistantWin && !work && (
+            <button className="interact-prompt" onClick={() => worldRef.current?.interactNearest()}>
+              <Hint k="E" pad="LB" /> {hud.prompt}
+            </button>
+          )}
+        </div>
 
         {/* ── action bar ───────────────────────────────── */}
         <div className="action-dock">
@@ -657,7 +789,11 @@ export function GameView() {
                   <button
                     key={s.id}
                     className={`hotkey ${s.kind} ${lacking ? "lacking" : ""} ${cd > 0 ? "cooling" : ""} ${locked ? "locked" : ""}`}
-                    onClick={() => worldRef.current?.castSkill(i)}
+                    onClick={() => {
+                      if (!longPressed.current) worldRef.current?.castSkill(i);
+                      longPressed.current = false;
+                    }}
+                    {...skillPress}
                   >
                     <span className="hk-icon">
                       <SkillIcon id={s.id} size={30} />
@@ -667,7 +803,7 @@ export function GameView() {
                         {remaining >= 1 ? Math.ceil(remaining) : ""}
                       </span>
                     )}
-                    <kbd>{i + 1}</kbd>
+                    <Hint k={String(i + 1)} pad={PAD_SKILLS[i]} />
                     {locked && (
                       <span className="hk-lock">
                         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
@@ -714,7 +850,12 @@ export function GameView() {
         </div>
 
         {/* ── chat ─────────────────────────────────────── */}
-        <div className="chat-panel">
+        <button className={`chat-toggle ${chatOpen ? "on" : ""}`} onClick={() => setChatOpen((v) => !v)} aria-label="Chat">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+            <path d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" />
+          </svg>
+        </button>
+        <div className={`chat-panel ${chatOpen ? "open" : ""}`}>
           <div className="chat-tabs">
             {CHANNELS.map((c) => (
               <button key={c.id} className={channel === c.id ? "on" : ""} onClick={() => setChannel(c.id)}>
@@ -741,13 +882,28 @@ export function GameView() {
                 if (e.key === "Escape") chatInput.current?.blur();
                 e.stopPropagation();
               }}
-              placeholder="Press Enter to chat…"
+              placeholder={inputMode === "kbm" ? "Press Enter to chat…" : "Say something…"}
+              enterKeyHint="send"
             />
           </div>
         </div>
 
         {/* ── key legend ───────────────────────────────── */}
-        {showKeys && !showInv && !showSkills && !showParty && !showGuild && !showMusic && !station && (
+        {showKeys && inputMode === "pad" && !panel && !station && (
+          <div className="key-legend">
+            <div><kbd>L stick</kbd> Move <kbd>R stick</kbd> Camera</div>
+            <div><kbd>A</kbd> Jump <kbd>LB</kbd> Talk / Travel</div>
+            <div><kbd>X</kbd><kbd>Y</kbd><kbd>B</kbd><kbd>RB</kbd><kbd>RT</kbd> Skills</div>
+            <div><kbd>LT</kbd> Mount <kbd>D-pad ↑↓</kbd> Zoom</div>
+            <div><kbd>Start</kbd> Bag <kbd>Select</kbd> Quests</div>
+            {(mapId === "housing" || (mapId === "guild_house" && guild && guild.me.role !== "member")) && (
+              <div>
+                <kbd>D-pad →←</kbd> Place / Break <kbd>L3</kbd> Pick block
+              </div>
+            )}
+          </div>
+        )}
+        {showKeys && inputMode === "kbm" && !panel && !station && (
           <div className="key-legend">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
             <div><kbd>Space</kbd> Jump</div>
@@ -772,7 +928,7 @@ export function GameView() {
         )}
 
         {/* ── quest tracker ────────────────────────────── */}
-        {active.length > 0 && !showInv && !showQuests && !showSkills && !showParty && !shop && (
+        {active.length > 0 && !panel && !shop && (
           <div className="quest-tracker">
             {active.slice(0, 3).map((q) => {
               const prog = questProgress(q, quests[q.id], inventory);
@@ -846,18 +1002,6 @@ export function GameView() {
             </div>
           </div>
         )}
-
-        {/* ── loot feed ────────────────────────────────── */}
-        <div className="loot-feed">
-          {loot
-            .filter((l) => Date.now() - l.at < 4000)
-            .map((l) => (
-              <div key={l.id} className={`loot-line r-${l.rarity}`}>
-                <span>Obtained</span> <b>{l.name}</b>
-                {l.qty > 1 && <i>×{l.qty}</i>}
-              </div>
-            ))}
-        </div>
 
         {/* ── character & bag ──────────────────────────── */}
         {showInv && !shop && !showSkills && !showParty && (
@@ -1685,7 +1829,7 @@ export function GameView() {
                         {ITEMS[chosen.itemId]?.name} ×{chosen.qty}
                       </b>
                     </span>
-                    {placeable.length > 1 && <kbd>R</kbd>}
+                    {placeable.length > 1 && <Hint k="R" pad="L3" />}
                   </>
                 ) : (
                   <span>
@@ -1979,7 +2123,7 @@ export function GameView() {
                       const blocker = item.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
                       const buy = (qty: number) => worldRef.current?.send({ type: "shop_buy", npcId: shop.npcId, itemId: item.id, qty });
                       return (
-                        <div key={item.id} className={`shop-row r-${item.rarity} ${shopHover === item.id ? "on" : ""}`} onMouseEnter={() => setShopHover(item.id)}>
+                        <div key={item.id} className={`shop-row r-${item.rarity} ${shopHover === item.id ? "on" : ""}`} onMouseEnter={() => setShopHover(item.id)} onClick={() => setShopHover(item.id)}>
                           <span className="shop-icon">
                             <ItemIcon item={item} size={26} />
                           </span>
@@ -2005,7 +2149,14 @@ export function GameView() {
               </div>
               <div>
                 <div className="shop-head">
-                  Your bag <small>Click to sell · Shift-click sells the stack</small>
+                  Your bag{" "}
+                  {inputMode === "touch" ? (
+                    <button className={`shop-buy ${sellStack ? "main" : ""}`} onClick={() => setSellStack((v) => !v)}>
+                      {sellStack ? "Selling whole stacks" : "Selling one at a time"}
+                    </button>
+                  ) : (
+                    <small>Click to sell · Shift-click sells the stack</small>
+                  )}
                 </div>
                 <div className="bag-grid">
                   {Array.from({ length: Math.max(BAG_SLOTS, inventory.length) }, (_, i) => {
@@ -2017,7 +2168,7 @@ export function GameView() {
                       <button
                         key={`${slot.itemId}-${i}`}
                         className={`bag-slot r-${item.rarity}`}
-                        onClick={(e) => worldRef.current?.send({ type: "shop_sell", npcId: shop.npcId, slot: i, qty: e.shiftKey ? slot.qty : 1 })}
+                        onClick={(e) => worldRef.current?.send({ type: "shop_sell", npcId: shop.npcId, slot: i, qty: e.shiftKey || (sellStack && inputMode === "touch") ? slot.qty : 1 })}
                       >
                         <ItemIcon item={item} size={30} />
                         {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
@@ -2032,7 +2183,7 @@ export function GameView() {
                 </div>
                 {(() => {
                   const item = shopHover ? ITEMS[shopHover] : undefined;
-                  if (!item) return <div className="shop-detail empty">Point at an item to see its details.</div>;
+                  if (!item) return <div className="shop-detail empty">{inputMode === "touch" ? "Tap an item to see its details." : "Point at an item to see its details."}</div>;
                   const worn = item.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
                   return (
                     <div className="shop-detail">
@@ -2167,6 +2318,15 @@ export function GameView() {
           </div>
         )}
 
+        <div className="rotate-card">
+          <svg viewBox="0 0 24 24" width="54" height="54" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="7" y="2.500" width="10" height="19" rx="2.200" />
+            <path d="M2.500 9a9 9 0 0 1 3-4M21.500 15a9 9 0 0 1-3 4" />
+          </svg>
+          <b>Turn your phone sideways</b>
+          <span>Lumerus plays in landscape.</span>
+        </div>
+
         <RaidRecapCard />
         {dead && (
           <div className="death-overlay">
@@ -2179,12 +2339,9 @@ export function GameView() {
               </p>
               {!(raid?.phase === "boss" || raid?.phase === "wipe") && <button
                 className="btn"
-                onClick={() => {
-                  worldRef.current?.send({ type: "respawn" });
-                  useStore.getState().setDead(false);
-                }}
+                onClick={() => worldRef.current?.respawn()}
               >
-                Revive <kbd>R</kbd>
+                Revive <Hint k="R" pad="A" />
               </button>}
             </div>
           </div>

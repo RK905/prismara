@@ -1800,3 +1800,205 @@ kbd {
 .fam-tide .core-family-head b { color: #7fe8c8; }
 .core-family-head.active span { color: #fff; }
 .core-row { grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
+
+/* ============================================================ layout pass
+   Stacks for things that used to share a spot, the menu on its own row, touch controls,
+   and what folds away on small screens. `.compact` and `.folded` are set on .game-root by GameView:
+   compact = a small window or a phone, folded = compact or steering by touch. */
+
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+}
+html, body, #root { height: 100dvh; overscroll-behavior: none; }
+body { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+.hud { inset: var(--sat) var(--sar) var(--sab) var(--sal); }
+.hud button { touch-action: manipulation; }
+.auth-shell { height: 100%; overflow-y: auto; }
+
+/* ── stacks: one column each, so nothing lands on top of anything else ── */
+.hud-stack { position: absolute; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; }
+.hud-stack.top { top: 74px; }
+.hud-stack.bottom { bottom: 190px; }
+.hud-stack > * { position: static; transform: none; flex: none; }
+.hud-stack .interact-prompt { border: 0; font-family: var(--display); cursor: pointer; pointer-events: auto; animation: bob-y 1.4s ease-in-out infinite, pop-in 0.18s ease-out; }
+.hud-stack .interact-prompt.fish { animation: none; cursor: default; }
+.hud-stack .interact-prompt.fish.bite { cursor: pointer; animation: bite-y 0.28s ease-in-out infinite alternate; }
+@keyframes bob-y { 50% { transform: translateY(-4px); } }
+@keyframes bite-y { to { transform: translateY(-6px) scale(1.07); } }
+.toast.long { white-space: normal; width: max-content; max-width: calc(100vw - 32px); text-align: center; }
+
+/* ── menu: its own row under the map, so the map sits in the corner ── */
+.menu-row { position: absolute; top: 262px; right: 19px; }
+.menu-btn kbd { right: -3px; bottom: -4px; }
+.menu-toggle, .chat-toggle {
+  display: none;
+  position: absolute;
+  top: 14px;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #5a5bb0, #34347e);
+  box-shadow: 0 0 0 2px var(--ink), 0 3px 0 #1d1d52, inset 0 1.5px 0 rgba(255, 255, 255, 0.25);
+}
+.menu-toggle.on, .chat-toggle.on { background: linear-gradient(180deg, #8f7bff, #5a43e0); }
+.menu-badge { pointer-events: none; }
+kbd.pad { border-radius: 999px; }
+.pf-bars { display: none; }
+
+/* windows on a short desktop screen: hang them from the bottom or the top so they are not cut off */
+@media (max-height: 900px) {
+  .bag-window { top: auto; bottom: 16px; }
+  .skills-window, .party-window, .shop-window, .tailor-window { top: 110px; bottom: auto; }
+}
+@media (max-height: 800px) {
+  .skills-window, .party-window, .shop-window, .tailor-window { top: 12px; }
+}
+
+/* ── touch controls ─────────────────────────────────── */
+.stick-zone { position: absolute; left: 0; bottom: 0; width: 42%; height: 62%; touch-action: none; }
+.stick { position: absolute; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%; background: rgba(20, 16, 48, 0.3); box-shadow: inset 0 0 0 2.5px rgba(255, 255, 255, 0.4), 0 0 0 2px rgba(20, 12, 44, 0.35); pointer-events: none; }
+.stick i { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(255, 255, 255, 0.82); box-shadow: 0 0 0 2.5px var(--ink), 0 4px 10px rgba(10, 6, 40, 0.35); }
+.stick.rest { left: calc(96px + var(--sal)); top: auto; bottom: calc(34px + var(--sab)); margin: 0 0 0 -62px; opacity: 0.5; }
+.touch-buttons { position: absolute; right: calc(236px + var(--sar)); bottom: calc(24px + var(--sab)); display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.touch-btn {
+  display: grid;
+  place-items: center;
+  border: 0;
+  color: #fff;
+  font: 800 0.8rem var(--display);
+  background: rgba(38, 34, 96, 0.72);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.3), 0 0 0 2px var(--ink), 0 4px 10px rgba(10, 6, 40, 0.35);
+  touch-action: none;
+  user-select: none;
+}
+.touch-btn:active, .touch-btn.on { background: rgba(120, 100, 255, 0.85); }
+.touch-btn.jump { width: 72px; height: 72px; border-radius: 50%; }
+.touch-btn.small { min-width: 72px; height: 40px; padding: 0 12px; border-radius: 999px; }
+
+.mode-touch .action-dock { left: auto; right: 14px; bottom: 18px; transform: none; }
+.mode-touch .orb { display: none; }
+/* the first skill sits in the bottom right corner, under the thumb */
+.mode-touch .hotbar { display: flex; flex-flow: row-reverse wrap-reverse; gap: 8px; width: 184px; }
+.mode-touch .hotkey { width: 56px; height: 56px; }
+.mode-touch .ep-row { justify-content: flex-end; }
+.mode-touch .pf-bars { display: grid; gap: 3px; width: 150px; margin-top: 4px; }
+.pf-bars span { position: relative; display: block; height: 11px; border-radius: 6px; background: rgba(20, 12, 44, 0.7); box-shadow: 0 0 0 1.5px var(--ink); overflow: hidden; }
+.pf-bars i { position: absolute; inset: 0 auto 0 0; border-radius: 6px; }
+.pf-bars .hp i { background: linear-gradient(180deg, #ff9aa8, var(--hp)); }
+.pf-bars .sp i { background: linear-gradient(180deg, #a8dcff, var(--sp)); }
+.pf-bars b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.56rem; color: #fff; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; }
+.mode-touch .hud-stack.bottom { bottom: 34px; }
+.mode-touch .hud-stack .interact-prompt { padding: 12px 22px; font-size: 1.05rem; }
+.mode-touch .build-chip { bottom: auto; top: 74px; }
+.mode-touch .dialogue { bottom: 24px; }
+/* no hover on a touch screen: a tap opens the tooltip instead (GameView.tapToInspect) */
+@media (hover: none) {
+  .hotkey:hover { filter: none; transform: none; }
+  .hotkey:hover .tip, .bag-slot:hover .tip, .equip-slot.filled:hover .tip { opacity: 0; }
+}
+.tip-open > .tip, .hotkey.tip-open .tip, .equip-slot.filled.tip-open .tip { opacity: 1 !important; transform: translate(-50%, 0); }
+
+/* ── folded: the menu and the chat tuck behind a button each ── */
+.folded .menu-toggle, .folded .chat-toggle { display: grid; }
+.folded .menu-toggle { right: calc(var(--map) + 30px); }
+.folded .chat-toggle { right: calc(var(--map) + 84px); }
+.game-root { --map: 192px; }
+.folded .menu-row { display: none; }
+.folded .menu-row.open {
+  display: grid;
+  grid-template-columns: repeat(3, 76px);
+  gap: 10px;
+  top: 68px;
+  right: calc(var(--map) + 30px);
+  padding: 12px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--glass-2), var(--glass));
+  box-shadow: 0 0 0 2px var(--trim), 0 0 0 4.5px var(--ink), 0 18px 40px rgba(10, 6, 40, 0.45);
+  z-index: 45;
+}
+.folded .menu-row.open .menu-btn { width: 76px; height: 62px; padding-bottom: 16px; }
+.folded .menu-row.open .menu-btn::after { content: attr(data-label); position: absolute; left: 0; right: 0; bottom: 5px; font: 800 0.62rem var(--display); color: #fff; text-align: center; }
+.folded .menu-row.open .controls-btn, .mode-touch .controls-btn { display: none; }
+.folded .chat-panel { display: none; }
+.folded .chat-panel.open { display: block; left: 0; right: 0; top: 68px; bottom: auto; margin: 0 auto; width: min(440px, calc(100vw - 24px)); z-index: 45; background: rgba(20, 16, 48, 0.88); }
+.folded .key-legend, .folded .quest-tracker { display: none; }
+
+/* ── compact: a small window, or a phone on its side ── */
+@media (max-width: 900px), (max-height: 620px) {
+  .game-root { --map: 118px; }
+  .minimap { width: 106px; height: 106px; padding: 4px; }
+  .map-cluster { top: 10px; right: 12px; gap: 4px; }
+  .map-ribbon { font-size: 0.72rem; padding: 3px 10px; margin-bottom: -14px; }
+  .map-coords { display: none; }
+  .player-frame { top: 10px; left: 12px; gap: 8px; }
+  .portrait { width: 54px; height: 54px; }
+  .pf-name { font-size: 0.95rem; }
+  .target-frame { top: 12px; width: min(300px, 34vw); }
+  .hud-stack.top { top: 62px; }
+  .map-banner { top: 16%; }
+  .unlock-card { top: 12%; min-width: 0; width: min(340px, calc(100vw - 24px)); }
+  .toast { top: 26%; font-size: 1.9rem; }
+  .toast.long { font-size: 1.2rem; }
+  .death-card, .raid-recap .death-card { min-width: 0; width: min(380px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; }
+  .dialogue { bottom: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; }
+  .channel-list { right: 0; transform: none; max-height: calc(100dvh - 190px); overflow-y: auto; }
+
+  /* windows: centred, never wider or taller than the screen, and they scroll */
+  .hud .bag-window {
+    top: 8px;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    transform: none;
+    animation: none;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    z-index: 50;
+    touch-action: pan-y;
+  }
+  .hud .bag-window .win-title { position: sticky; top: 0; z-index: 3; }
+  .hud .bag-window .win-close { top: 3px; width: 40px; height: 32px; }
+  /* a scrolling window would cut its tooltips off, so they sit at the foot of the screen instead */
+  .hud .bag-window .tip { position: fixed; left: 0; right: 0; top: auto; bottom: 10px; margin: 0 auto; width: min(320px, calc(100vw - 24px)); transform: none; z-index: 60; }
+  .hud .bag-window .tip-open > .tip, .hud .bag-window .bag-slot:hover .tip, .hud .bag-window .equip-slot.filled:hover .tip { transform: none; }
+  .tailor-canvas { width: 100% !important; height: auto !important; aspect-ratio: 2 / 1; }
+  .tailor-ruler { width: 100% !important; }
+  .shop-cols { grid-template-columns: 1fr 1fr; }
+  .asst-head { grid-template-columns: 1fr; }
+}
+@media (max-width: 620px) {
+  .shop-cols { grid-template-columns: 1fr; }
+}
+
+/* ── a phone held upright: ask for landscape ── */
+.rotate-card { display: none; }
+@media (orientation: portrait) and (max-width: 600px) and (pointer: coarse) {
+  .rotate-card {
+    display: grid;
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    place-content: center;
+    justify-items: center;
+    gap: 10px;
+    padding: 24px;
+    text-align: center;
+    color: #fff;
+    background: linear-gradient(180deg, #2a2473, #151238);
+    pointer-events: auto;
+  }
+  .rotate-card svg { animation: turn 2.4s ease-in-out infinite; }
+  .rotate-card b { font: 800 1.4rem var(--display); }
+  .rotate-card span { font: 700 0.95rem Nunito, sans-serif; color: var(--muted); }
+}
+@keyframes turn { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+.mode-touch .bag-slot.tip-open > .tip::after, .mode-touch .equip-slot.tip-open > .tip::after { content: "Tap again to choose it"; color: var(--trim); font-size: 0.72rem; }
+.bag-window { z-index: 20; }
