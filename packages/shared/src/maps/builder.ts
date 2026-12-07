@@ -176,3 +176,29 @@ export function settleNpcs(map: MapDef): string[] {
   }
   return moved;
 }
+
+/** Block id of water. */
+export const WATER = 12;
+
+/**
+ * Where a line cast from (x, z) lands: straight out over the nearest water, `reach` blocks
+ * away, at the height of the water's surface. Null when there is no water within `range`.
+ */
+export function castPoint(map: MapDef, x: number, z: number, reach = 2.6, range = 5): Vec3 | null {
+  const water: Vec3[] = [];
+  const cx = Math.floor(x);
+  const cz = Math.floor(z);
+  for (let dx = -range; dx <= range; dx++) {
+    for (let dz = -range; dz <= range; dz++) {
+      const y = highestSolidY(map, cx + dx, cz + dz);
+      // only the top of each column counts: water under a roof or a bridge is out of reach
+      if (getVoxel(map, cx + dx, y, cz + dz) === WATER) water.push({ x: cx + dx + 0.5, y: y + 1, z: cz + dz + 0.5 });
+    }
+  }
+  const closest = (tx: number, tz: number) =>
+    water.reduce<Vec3 | null>((best, w) => (!best || Math.hypot(w.x - tx, w.z - tz) < Math.hypot(best.x - tx, best.z - tz) ? w : best), null);
+  const near = closest(x, z);
+  if (!near) return null;
+  const d = Math.hypot(near.x - x, near.z - z) || 1;
+  return closest(x + ((near.x - x) / d) * reach, z + ((near.z - z) / d) * reach);
+}

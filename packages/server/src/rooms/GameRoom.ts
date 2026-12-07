@@ -43,6 +43,8 @@ import {
   FISH_CHARACTER_XP,
   FISH_WAIT_MS,
   FISHING_SPOT,
+  ANIM_FISHING,
+  WATER,
   fishBlocker,
   MUSIC_DAILY_XP,
   parseScore,
@@ -846,7 +848,7 @@ export class GameRoom extends Room<WorldState> {
     internal.vx = msg.vx;
     internal.vz = msg.vz;
     internal.lastMoveAt = Date.now();
-    player.anim = distXZ > 0.02 ? 1 : internal.performing ? 5 : 0;
+    player.anim = distXZ > 0.02 ? 1 : internal.performing ? 5 : internal.fishing ? ANIM_FISHING : 0;
   }
 
   private handleSkill(
@@ -1286,6 +1288,7 @@ export class GameRoom extends Room<WorldState> {
     if (!internal.gathering && !internal.crafting && !internal.fishing) return;
     internal.gathering = undefined;
     internal.crafting = undefined;
+    if (internal.fishing && client) this.stowRod(client.sessionId);
     internal.fishing = undefined;
     client?.send("work", { kind: null, reason });
   }
@@ -1411,6 +1414,11 @@ export class GameRoom extends Room<WorldState> {
   private handleCast(client: Client, player: PlayerState, internal: InternalPlayer, nodeId: string) {
     const node = this.state.nodes.get(nodeId);
     if (!node || dist(player.x, player.y, player.z, node.x, node.y, node.z) > GATHER_RANGE + 1) return;
+    // you fish from the bank, not from the middle of the pond
+    if (getVoxel(this.map, Math.floor(player.x), Math.floor(player.y), Math.floor(player.z)) === WATER) {
+      client.send("notice", { text: "Stand on the bank to cast" });
+      return;
+    }
     const blocker = fishBlocker(this.caughtToday(internal));
     if (blocker) {
       client.send("notice", { text: blocker });
@@ -1420,7 +1428,14 @@ export class GameRoom extends Room<WorldState> {
     player.mount = "";
     const wait = FISH_WAIT_MS[0] + Math.random() * (FISH_WAIT_MS[1] - FISH_WAIT_MS[0]);
     internal.fishing = { nodeId, biteAt: Date.now() + wait, x: player.x, z: player.z };
+    // everyone nearby sees the rod come out
+    player.anim = ANIM_FISHING;
     client.send("work", { kind: "fish", nodeId });
+  }
+
+  private stowRod(sessionId: string) {
+    const player = this.state.players.get(sessionId);
+    if (player && player.anim === ANIM_FISHING) player.anim = 0;
   }
 
   private tickFishing(sessionId: string, player: PlayerState, internal: InternalPlayer, now: number) {
@@ -1442,6 +1457,7 @@ export class GameRoom extends Room<WorldState> {
     if (!f) return;
     if (!f.biteUntil) return this.stopWork(client, internal, "Too early: nothing was on the line");
     internal.fishing = undefined;
+    this.stowRod(client.sessionId);
     client.send("work", { kind: null });
 
     const c = rollCatch(internal.progress.professions.fishing ?? 0, Math.random());
@@ -2314,7 +2330,7 @@ export class GameRoom extends Room<WorldState> {
       if ((this.state.tick + player.nid) % REGEN_FLUSH_TICKS === 0) this.flushRegen(player, internal);
       if (player.anim === 2 && this.state.tick % 10 === 0) player.anim = 0;
       // moves only arrive while something changes, so a walker who stops is stood still here
-      if (player.anim === 1 && now - internal.lastMoveAt > 200) player.anim = internal.performing ? 5 : 0;
+      if (player.anim === 1 && now - internal.lastMoveAt > 200) player.anim = internal.performing ? 5 : internal.fishing ? ANIM_FISHING : 0;
       if (internal.gathering || internal.crafting) this.tickWork(sid, player, internal, now);
       if (internal.fishing) this.tickFishing(sid, player, internal, now);
       if (internal.progress.assistant?.job && now >= internal.progress.assistant.job.finishAt && this.state.tick % 20 === 0)

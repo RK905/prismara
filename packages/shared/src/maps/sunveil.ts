@@ -57,9 +57,21 @@ export function buildSunveil(): MapDef {
   fillBox(map, 61, 3, 21, 65, 9, 25, 0);
   fillBox(map, 62, 3, 20, 63, 5, 20, 0);
 
-  // Pond
-  fillBox(map, 15, 2, 50, 24, 2, 58, 12);
-  fillBox(map, 15, 3, 50, 24, 8, 58, 0);
+  // Pond: one block of water over a sand bed, its surface level with the bank, so wading in
+  // leaves you a single block below the grass and a jump gets you out anywhere.
+  fillBox(map, 15, 0, 50, 24, 1, 58, 2);
+  fillBox(map, 15, 2, 50, 24, 2, 58, 6);
+  fillBox(map, 15, 3, 50, 24, 3, 58, 12);
+  fillBox(map, 15, 4, 50, 24, 8, 58, 0);
+  // the bank: a level ring of grass all the way round, no ledges to get stuck under
+  for (let z = 49; z <= 59; z++) {
+    for (let x = 14; x <= 25; x++) {
+      if (x >= 15 && x <= 24 && z >= 50 && z <= 58) continue;
+      fillBox(map, x, 0, z, x, 2, z, 2);
+      setVoxel(map, x, 3, z, 1);
+      fillBox(map, x, 4, z, x, 8, z, 0);
+    }
+  }
 
   // Trees scattered
   for (let i = 0; i < 40; i++) {
@@ -67,6 +79,8 @@ export function buildSunveil(): MapDef {
     const tz = 5 + Math.floor(noise2(i, 2) * 65);
     const ty = highestSolidY(map, tx, tz) + 1;
     if (ty < 2 || ty > 8) continue;
+    // none in the pond or on its bank: the water's edge stays open all the way round
+    if (tx >= 13 && tx <= 26 && tz >= 48 && tz <= 60) continue;
     fillBox(map, tx, ty, tz, tx, ty + 3, tz, 4);
     fillBox(map, tx - 1, ty + 3, tz - 1, tx + 1, ty + 5, tz + 1, 5);
   }
@@ -76,7 +90,8 @@ export function buildSunveil(): MapDef {
     const fx = 5 + Math.floor(noise2(i, 9) * 70);
     const fz = 5 + Math.floor(noise2(i, 11) * 70);
     const fy = highestSolidY(map, fx, fz) + 1;
-    if (getSafe(map, fx, fy, fz) === 0) setVoxel(map, fx, fy, fz, 11);
+    // not on the pond: flowers do not grow on water
+    if (getSafe(map, fx, fy, fz) === 0 && getSafe(map, fx, fy - 1, fz) !== 12) setVoxel(map, fx, fy, fz, 11);
   }
 
   // Path from south spawn toward crystal
@@ -180,13 +195,14 @@ export function buildSunveil(): MapDef {
     return { id: `node_${i}`, type, position: { x: x + 0.5, y: gy + 1, z: z + 0.5 } };
   });
 
-  // Fishing spots sit on the pond, a step in from the quiet west, north and south banks
+  // Fishing spots stand on the bank; the line is cast from there into the pond (see castPoint)
   for (const [i, [x, z]] of [
-    [15.5, 54.5],
-    [17.5, 50.5],
-    [16.5, 57.5],
+    [14.5, 54.5],
+    [18.5, 49.5],
+    [20.5, 59.5],
+    [25.5, 53.5],
   ].entries())
-    map.nodes.push({ id: `fish_${i}`, type: "fishing_spot", position: { x, y: 3, z } });
+    map.nodes.push({ id: `fish_${i}`, type: "fishing_spot", position: { x, y: 4, z } });
 
   map.spawn = { x: 40, y: highestSolidY(map, 40, 60) + 1.1, z: 60 };
   return map;

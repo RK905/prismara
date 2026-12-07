@@ -317,6 +317,8 @@ export function buffTotals(buffs: Record<string, number>, now: number): { atkPct
 
 /** Node type id of a fishing spot. Spots never run dry; the daily catch cap is the limit. */
 export const FISHING_SPOT = "fishing_spot";
+/** PlayerState.anim while a line is in the water. */
+export const ANIM_FISHING = 6;
 export const FISH_DAILY_CAP = 50;
 /** A bite comes after a random wait in this range. */
 export const FISH_WAIT_MS: [number, number] = [2200, 5500];
