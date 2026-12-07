@@ -1,5 +1,5 @@
 import type { MapId } from "../constants.js";
-import type { MapDef } from "./builder.js";
+import { settleNpcs, type MapDef } from "./builder.js";
 import { buildSolhaven } from "./solhaven.js";
 import { buildSunveil } from "./sunveil.js";
 import { buildHousingTemplate } from "./housing.js";
@@ -46,6 +46,7 @@ export function getMap(id: MapId): MapDef {
       default:
         throw new Error(`Unknown map: ${id}`);
     }
+    settleNpcs(map);
     cache.set(id, map);
   }
   return map;
