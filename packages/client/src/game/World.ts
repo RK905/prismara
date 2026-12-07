@@ -36,6 +36,8 @@ import {
   skillsUnlockedAt,
   GATHER_RANGE,
   FISHING_SPOT,
+  ANIM_FISHING,
+  castPoint,
   PERFORM_RANGE,
   fishBlocker,
   parseScore,
@@ -164,7 +166,8 @@ export class World {
   private drops = new Map<string, { itemId: string; qty: number; x: number; y: number; z: number }>();
   nodeMeshes = new Map<string, THREE.Group>();
   private lastSwing = 0;
-  private bobber: THREE.Mesh | null = null;
+  /** Rod, line and float for everyone with a line in the water, by session id. */
+  private tackle = new Map<string, Tackle>();
   private performing = new Map<string, { by: string; name: string; playback: Playback | null; note: THREE.Sprite }>();
   floaters: DamageFloater[] = [];
 
@@ -900,7 +903,9 @@ export class World {
         mesh.rotation.y = lerpAngle(mesh.rotation.y, this.facing, 1 - Math.pow(0.0001, dt));
         const moving = Math.hypot(this.velocity.x, this.velocity.z) > 0.1;
         // the mount does the running; the rider sits still
-        animateCharacter(mesh, mesh.userData.anim >= 3 ? mesh.userData.anim : moving && !riding ? 1 : 0, t);
+        const casting = useStore.getState().work?.kind === "fish" && !moving;
+        mesh.userData.fishBite = casting && !!useStore.getState().work?.bite;
+        animateCharacter(mesh, casting ? ANIM_FISHING : mesh.userData.anim >= 3 && mesh.userData.anim !== ANIM_FISHING ? mesh.userData.anim : moving && !riding ? 1 : 0, t);
       } else if (mesh.userData.npc) {
         animateCharacter(mesh, 0, t + mesh.position.x);
         const marker = mesh.userData.marker as THREE.Object3D;
@@ -946,10 +951,19 @@ export class World {
       } else mesh.scale.setScalar(1);
     }
     const work = useStore.getState().work;
-    this.updateBobber(work, t);
+    this.updateFishing(work, t);
     this.updatePerformances(t);
     for (const [id, g] of this.nodeMeshes) {
       if (g.userData.fishing) {
+        // the spot is a post on the bank; the ripples and the float go out on the water. Worked
+        // out here, not when the node arrives, because the node can arrive before the map does.
+        if (!g.userData.cast && this.map) {
+          const c = castPoint(this.map, g.position.x, g.position.z);
+          if (c) {
+            g.userData.cast = new THREE.Vector3(c.x, c.y, c.z);
+            (g.userData.place as (cast: THREE.Vector3) => void)(new THREE.Vector3(c.x, c.y, c.z).sub(g.position));
+          }
+        }
         (g.userData.rings as THREE.Mesh[]).forEach((ring, i) => {
           const u = (t * 0.45 + i / 3) % 1;
           ring.scale.setScalar(0.3 + u * 1.3);
@@ -1296,21 +1310,68 @@ export class World {
     return best;
   }
 
-  /** The float on the water while fishing: it rides the ripples, then ducks under on a bite. */
-  private updateBobber(work: ReturnType<typeof useStore.getState>["work"], t: number) {
-    const node = work?.kind === "fish" && work.nodeId ? this.nodeMeshes.get(work.nodeId) : undefined;
-    if (!node) {
-      if (this.bobber) this.bobber.visible = false;
-      return;
+  /**
+   * Rod in hand, line out, float on the water, for everyone who is fishing. Yours also knows
+   * about the bite: the float ducks under and the rod bends.
+   */
+  private updateFishing(work: ReturnType<typeof useStore.getState>["work"], t: number) {
+    const seen = new Set<string>();
+    for (const [id, mesh] of this.playerMeshes) {
+      if (mesh.userData.npc || !mesh.visible) continue;
+      const local = id === this.localId;
+      if (!(local ? work?.kind === "fish" : mesh.userData.anim === ANIM_FISHING)) continue;
+      const cast = local && work?.nodeId ? (this.nodeMeshes.get(work.nodeId)?.userData.cast as THREE.Vector3 | undefined) : this.castNear(mesh.position);
+      if (!cast) continue;
+      seen.add(id);
+      let k = this.tackle.get(id);
+      if (!k) {
+        k = makeTackle(t);
+        mesh.add(k.rod);
+        this.entityGroup.add(k.line, k.bobber);
+        this.tackle.set(id, k);
+      }
+      const bite = local && !!work?.bite;
+      if (local) this.facing = Math.atan2(cast.x - this.localPos.x, cast.z - this.localPos.z);
+      k.rod.rotation.x = ROD_PITCH + (bite ? 0.2 + Math.sin(t * 30) * 0.07 : Math.sin(t * 1.7) * 0.02);
+      const tip = k.tip.getWorldPosition(new THREE.Vector3());
+      // the cast: the float flies out in an arc, then sits on the water
+      const u = Math.min(1, (t - k.t0) / 0.55);
+      const dip = bite ? -0.15 + Math.sin(t * 30) * 0.05 : Math.sin(t * 2.6 + k.t0) * 0.03;
+      const rest = new THREE.Vector3(cast.x, cast.y + 0.05 + dip, cast.z);
+      k.bobber.position.lerpVectors(tip, rest, u * u * (3 - 2 * u));
+      k.bobber.position.y += Math.sin(Math.PI * u) * 1.1;
+      // the line hangs slack while waiting and pulls straight on a bite
+      const sag = u < 1 || bite ? 0.02 : 0.28;
+      const pos = k.line.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const f = i / (pos.count - 1);
+        pos.setXYZ(i, tip.x + (k.bobber.position.x - tip.x) * f, tip.y + (k.bobber.position.y - tip.y) * f - Math.sin(Math.PI * f) * sag, tip.z + (k.bobber.position.z - tip.z) * f);
+      }
+      pos.needsUpdate = true;
+      k.line.geometry.computeBoundingSphere();
     }
-    if (!this.bobber) {
-      this.bobber = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshLambertMaterial({ color: 0xff5a6e, emissive: 0x7a1020 }));
-      this.entityGroup.add(this.bobber);
+    for (const [id, k] of this.tackle) {
+      if (seen.has(id)) continue;
+      k.rod.removeFromParent();
+      this.entityGroup.remove(k.line, k.bobber);
+      k.line.geometry.dispose();
+      this.tackle.delete(id);
     }
-    this.bobber.visible = true;
-    const dip = work!.bite ? -0.16 + Math.sin(t * 30) * 0.05 : Math.sin(t * 2.6) * 0.03;
-    this.bobber.position.set(node.position.x, node.position.y + 0.08 + dip, node.position.z);
-    this.facing = Math.atan2(node.position.x - this.localPos.x, node.position.z - this.localPos.z);
+  }
+
+  /** Where someone standing here would have cast: out from the nearest fishing spot. */
+  private castNear(at: THREE.Vector3): THREE.Vector3 | undefined {
+    let best: THREE.Vector3 | undefined;
+    let bestD = GATHER_RANGE + 2;
+    for (const g of this.nodeMeshes.values()) {
+      if (!g.userData.cast) continue;
+      const d = Math.hypot(g.position.x - at.x, g.position.z - at.z);
+      if (d < bestD) {
+        bestD = d;
+        best = g.userData.cast;
+      }
+    }
+    return best;
   }
 
   /** Fade each performance with distance and float a note over the player making it. */
@@ -2128,7 +2189,54 @@ function makeOreNode(typeId: string, seedKey: string): THREE.Group {
   return g;
 }
 
-/** Ripples on the water with a label; fishing spots never run dry. */
+interface Tackle {
+  rod: THREE.Group;
+  tip: THREE.Object3D;
+  line: THREE.Line;
+  bobber: THREE.Group;
+  /** When the cast began. */
+  t0: number;
+}
+/** How far the rod leans forward from upright. */
+const ROD_PITCH = 0.95;
+
+/** A fishing rod to hang on a character, with the line and float that go with it. */
+function makeTackle(t0: number): Tackle {
+  const rod = new THREE.Group();
+  rod.position.set(0.04, 0.72, 0.3);
+  rod.rotation.x = ROD_PITCH;
+  const wood = new THREE.MeshLambertMaterial({ color: 0x8a5a2b });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.028, 1.7, 8), wood);
+  shaft.position.y = 0.65;
+  shaft.castShadow = true;
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.3, 8), new THREE.MeshLambertMaterial({ color: 0x3a2a1c }));
+  grip.position.y = -0.05;
+  const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 12), new THREE.MeshLambertMaterial({ color: 0xd9dde6 }));
+  reel.rotation.z = Math.PI / 2;
+  reel.position.set(0, 0.16, -0.05);
+  const tip = new THREE.Object3D();
+  tip.position.y = 1.5;
+  rod.add(shaft, grip, reel, tip);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(10 * 3), 3));
+  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x2a2440, transparent: true, opacity: 0.9 }));
+  line.frustumCulled = false;
+
+  const bobber = new THREE.Group();
+  const top = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xff4a5e, emissive: 0x6a0c1a }));
+  const bottom = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x555555 }));
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.16, 6), new THREE.MeshLambertMaterial({ color: 0xffd23f }));
+  stem.position.y = 0.17;
+  bobber.add(top, bottom, stem);
+  return { rod, tip, line, bobber, t0 };
+}
+
+/**
+ * A fishing spot: a signpost on the bank where you stand, and ripples out on the water where
+ * the line lands. `userData.place(cast)` puts the parts where they belong once that place is
+ * known, relative to the post. Spots never run dry.
+ */
 function makeFishingSpot(): THREE.Group {
   const g = new THREE.Group();
   const rings: THREE.Mesh[] = [];
@@ -2138,21 +2246,47 @@ function makeFishingSpot(): THREE.Group {
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.03;
+    ring.visible = false;
     rings.push(ring);
     g.add(ring);
   }
   const glint = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: spriteTexture("glint"), color: 0xbfe9ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
   );
-  glint.position.y = 0.25;
   glint.scale.setScalar(0.7);
+  glint.visible = false;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.05, 8), new THREE.MeshLambertMaterial({ color: 0x8a5a2b }));
+  post.castShadow = true;
+  const board = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.34, 0.06), new THREE.MeshLambertMaterial({ color: 0xc9995a }));
+  board.castShadow = true;
+  const fish = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshLambertMaterial({ color: 0x4aa8ff }));
+  fish.scale.set(1.6, 0.8, 0.25);
   const tag = makeNameTag("Fishing Spot", { style: "portal" });
-  tag.position.y = 1.1;
   tag.scale.multiplyScalar(0.7);
   const ore = new THREE.Group();
   ore.add(glint);
-  g.add(ore, tag);
+  g.add(ore, tag, post, board, fish);
+  const place = (cast: THREE.Vector3) => {
+    for (const ring of rings) {
+      ring.position.set(cast.x, cast.y + 0.03, cast.z);
+      ring.visible = true;
+    }
+    glint.position.set(cast.x, cast.y + 0.25, cast.z);
+    glint.visible = true;
+    // the post stands a little to one side, so you stand next to it and not in it; the board faces away from the water
+    const out = new THREE.Vector3(cast.x, 0, cast.z).normalize();
+    const side = new THREE.Vector3(-out.z, 0, out.x).multiplyScalar(0.8);
+    post.position.set(side.x, 0.52, side.z);
+    board.position.set(side.x, 0.95, side.z);
+    board.rotation.y = Math.atan2(out.x, out.z);
+    fish.position.copy(board.position).addScaledVector(out, -0.04);
+    fish.rotation.y = board.rotation.y + Math.PI / 2;
+    tag.position.set(side.x, 1.55, side.z);
+  };
+  place(new THREE.Vector3(0, 0, 1));
+  for (const ring of rings) ring.visible = false;
+  glint.visible = false;
+  g.userData.place = place;
   g.userData.fishing = true;
   g.userData.rings = rings;
   g.userData.ore = ore;

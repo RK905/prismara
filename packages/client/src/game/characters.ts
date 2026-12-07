@@ -1026,6 +1026,16 @@ export function animateCharacter(root: THREE.Group, anim: number, t: number) {
     if (weapon) setArmed(weapon, false);
   }
 
+  if (anim === 6) {
+    // fishing: both hands out in front on the rod, weight settled, watching the float
+    const tug = root.userData.fishBite ? Math.sin(t * 30) * 0.06 - 0.18 : 0;
+    p.torso.rotation.set(0.07 - tug * 0.4, 0, 0);
+    p.head.rotation.set(0.1, 0, 0);
+    p.armR.rotation.set(-1.2 + tug + breathe * 0.025, 0, restR - 0.36);
+    p.armL.rotation.set(-1.0 + tug + breathe * 0.025, 0, restL + 0.4);
+    if (weapon) setArmed(weapon, false);
+  }
+
   const a = root.userData.attack as { style: AttackStyle; t0: number; dur: number; combo: number } | undefined;
   if (!a) return;
   const u = (t - a.t0) / a.dur;
