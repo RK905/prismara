@@ -138,3 +138,41 @@ export function isSolidAt(map: MapDef, x: number, y: number, z: number): boolean
   // furniture & solids from blocks — treat non-air non-flower non-water as solid
   return id !== 11 && id !== 12;
 }
+
+/** Can someone stand at this spot: floor under them, and room for feet and head? */
+export function canStandAt(map: MapDef, x: number, y: number, z: number): boolean {
+  return isSolidAt(map, x, y - 1, z) && !isSolidAt(map, x, y, z) && !isSolidAt(map, x, y + 1, z);
+}
+
+/**
+ * Make sure every NPC stands somewhere a player can walk up to. One placed inside a block, or
+ * over a hole, is moved to the nearest open cell on its own level, and the move is logged so the
+ * map file gets fixed. Returns the ids of the NPCs it had to move.
+ */
+export function settleNpcs(map: MapDef): string[] {
+  const moved: string[] = [];
+  for (const npc of map.npcs) {
+    const { x, y, z } = npc.position;
+    if (canStandAt(map, x, y, z)) continue;
+    let best: { x: number; z: number; d: number } | null = null;
+    const cx = Math.floor(x);
+    const cz = Math.floor(z);
+    for (let r = 1; r <= 8 && !best; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dz = -r; dz <= r; dz++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          const nx = cx + dx + 0.5;
+          const nz = cz + dz + 0.5;
+          if (!inBounds(map, Math.floor(nx), Math.floor(y), Math.floor(nz)) || !canStandAt(map, nx, y, nz)) continue;
+          const d = Math.hypot(nx - x, nz - z);
+          if (!best || d < best.d) best = { x: nx, z: nz, d };
+        }
+      }
+    }
+    if (!best) continue;
+    console.warn(`[maps] ${map.id}: NPC "${npc.id}" was inside a block at ${x}, ${y}, ${z}; moved to ${best.x}, ${y}, ${best.z}`);
+    npc.position = { x: best.x, y, z: best.z };
+    moved.push(npc.id);
+  }
+  return moved;
+}

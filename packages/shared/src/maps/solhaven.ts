@@ -144,7 +144,8 @@ export function buildSolhaven(): MapDef {
       id: "borin",
       name: "Borin the Vendor",
       role: "vendor",
-      position: { x: 48, y: 2, z: 28 },
+      // in front of his stall, on the plaza side: the stalls are solid, nobody stands in one
+      position: { x: 45, y: 2, z: 28 },
       dialogue: [
         "Shards for goods, goods for shards!",
         "Come back when you've got loot from the meadows.",
@@ -174,7 +175,8 @@ export function buildSolhaven(): MapDef {
       id: "selene",
       name: "Selene of the Board",
       role: "dungeon",
-      position: { x: 50, y: 2, z: 34 },
+      // in the lane between the stalls, on the way to the Hollow Prism portal
+      position: { x: 47.5, y: 2, z: 32 },
       dialogue: [
         "The Hollow Prism cracks again.",
         "Gather a party of up to four — or brave it alone.",
