@@ -193,6 +193,50 @@ function countOf(inventory: { itemId: string; qty: number }[], itemId: string): 
   return inventory.reduce((n, s) => (s.itemId === itemId ? n + s.qty : n), 0);
 }
 
+/* ------------------------------------------------------------- gear score */
+
+/** One number for how strong a piece of gear is, from the stats it gives. */
+export function itemScore(def: ItemDef | undefined): number {
+  if (!def?.slot) return 0;
+  return Math.round((def.atk ?? 0) * 4 + (def.def ?? 0) * 5 + (def.hp ?? 0) * 0.6);
+}
+
+/** Score an item adds at an enchant level: 5% of its own score per level, at least 1 per level. */
+export function enchantScore(def: ItemDef | undefined, level: number): number {
+  const base = itemScore(def);
+  return base && level > 0 ? Math.max(level, Math.round(base * 0.05 * level)) : 0;
+}
+
+/** Gear score: the equipped items' scores plus what their slots' enchants add. */
+export function gearScore(equipment: Partial<Record<EquipSlot, string>>, enchants: Partial<Record<EquipSlot, number>> = {}): number {
+  let total = 0;
+  for (const [slot, id] of Object.entries(equipment) as [EquipSlot, string | undefined][]) {
+    const def = id ? ITEMS[id] : undefined;
+    if (def) total += itemScore(def) + enchantScore(def, enchants[slot] || 0);
+  }
+  return total;
+}
+
+/**
+ * Gear score doors. A soft door only warns: the player is told once and may walk in anyway.
+ * A hard door refuses entry, at the portal and again when the room is joined.
+ */
+export interface GearGate {
+  score: number;
+  hard: boolean;
+}
+
+export const GEAR_GATES: Partial<Record<string, GearGate>> = {
+  cinder_vault: { score: 260, hard: false },
+};
+
+/** How a character's score stands against a map's door: null when the map has none or the score is enough. */
+export function gearGateStatus(mapId: string, score: number): (GearGate & { short: number }) | null {
+  const gate = Object.hasOwn(GEAR_GATES, mapId) ? GEAR_GATES[mapId] : undefined;
+  if (!gate || score >= gate.score) return null;
+  return { ...gate, short: gate.score - score };
+}
+
 /* ----------------------------------------------------------------- mounts */
 
 export interface MountDef {

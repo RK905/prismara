@@ -1689,3 +1689,10 @@ kbd {
 .armed-tag { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 0; font: 800 0.56rem var(--display); text-align: center; color: #fff; background: #d8455b; border-radius: 0 0 8px 8px; }
 .dismantle-note { margin: 6px 0 0; }
 .dismantle-toggle { margin-left: 10px; }
+
+/* ── gear score ───────────────────────────────────── */
+.gear-score { display: flex; align-items: baseline; justify-content: space-between; margin: 4px 0 6px; padding: 5px 9px; border-radius: 9px; background: linear-gradient(180deg, rgba(255, 226, 122, 0.2), rgba(255, 179, 71, 0.12)); box-shadow: inset 0 0 0 1.5px rgba(255, 226, 122, 0.4); }
+.gear-score span { font-size: 0.7rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #ffe27a; }
+.gear-score b { font: 800 1.05rem var(--display); color: #fff; }
+.gear-gate { display: block; margin-top: 4px; font-size: 0.66rem; font-weight: 800; color: #ff9a9a; }
+.gear-gate.ok { color: var(--r-uncommon); }

@@ -8,6 +8,8 @@ import {
   CLASSES,
   GRAVITY,
   ITEMS,
+  gearGateStatus,
+  gearScore,
   QUESTS,
   npcQuest,
   type QuestState,
@@ -1151,7 +1153,13 @@ export class World {
     });
     state.portals?.forEach((p: any) => {
       const d = this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z));
-      if (d < p.radius + 1.2) best = { kind: "portal", id: p.id, label: `Travel to ${p.label}` };
+      if (d < p.radius + 1.2) {
+        const { equipment, progress } = useStore.getState();
+        const score = gearScore(equipment, progress.enchants);
+        const gate = gearGateStatus(p.to, score);
+        const door = gate ? ` · gear score ${gate.score} ${gate.hard ? "required" : "recommended"}, yours ${score}` : "";
+        best = { kind: "portal", id: p.id, label: `Travel to ${p.label}${door}` };
+      }
     });
     return best;
   }

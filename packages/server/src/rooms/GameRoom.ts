@@ -2,6 +2,9 @@ import { Room, type Client } from "@colyseus/core";
 import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
   applyHousingBlueprint,
+  MAP_LABELS,
+  gearGateStatus,
+  gearScore,
   ENCHANT_CHARGE_CAP,
   ENCHANT_DUST,
   dismantleYield,
@@ -129,6 +132,7 @@ interface InternalPlayer {
   atkBonus: number;
   defBonus: number;
   bagFullAt?: number;
+  gateWarned?: { portalId: string; at: number };
   quests: QuestState;
   progress: CharacterProgress;
   skillCd: Map<string, number>;
@@ -316,6 +320,9 @@ export class GameRoom extends Room<WorldState> {
       where: { id: options.characterId, userId: payload.userId },
     });
     if (!character) throw new Error("Character not found");
+    // a hard gear door holds here too, so joining the room directly can't skip the portal's check
+    const score = gearScore(parseJson<Equipment>(character.equipment, {}), normalizeProgress(parseJson(character.progress, {})).enchants);
+    if (gearGateStatus(this.mapId, score)?.hard) throw new Error("Gear score too low");
     if (this.mapId === "guild_house") {
       const membership = await prisma.guildMember.findUnique({ where: { characterId: character.id } });
       if (!membership || membership.guildId !== this.housingOwnerId) throw new Error("Guild members only");
@@ -1899,6 +1906,21 @@ export class GameRoom extends Room<WorldState> {
     if (!portal) return;
     if (dist(player.x, player.y, player.z, portal.position.x, portal.position.y, portal.position.z) > portal.radius + 1.5)
       return;
+    const internal = this.internals.get(client.sessionId);
+    if (internal) {
+      const score = gearScore(internal.equipment, internal.progress.enchants);
+      const gate = gearGateStatus(portal.to, score);
+      if (gate?.hard) {
+        client.send("notice", { text: `${MAP_LABELS[portal.to]} needs gear score ${gate.score}. Yours is ${score}.` });
+        return;
+      }
+      // a soft door warns once; walking in again within a short while is the player's answer
+      if (gate && !(internal.gateWarned?.portalId === portalId && Date.now() - internal.gateWarned.at < 15_000)) {
+        internal.gateWarned = { portalId, at: Date.now() };
+        client.send("notice", { text: `${MAP_LABELS[portal.to]} recommends gear score ${gate.score}. Yours is ${score}. Enter again to go in anyway.` });
+        return;
+      }
+    }
     client.send("transfer", {
       mapId: portal.to,
       spawn: portal.spawnOnArrival,

@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CLASSES,
   ENCHANT_MATERIAL,
+  GEAR_GATES,
+  gearScore,
+  itemScore,
   ENCHANT_DUST,
   dismantleYield,
   enchantChance,
@@ -164,6 +167,7 @@ function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: It
       <strong className={`r-${item.rarity}`}>{item.name}</strong>
       <em>
         {item.rarity} {item.slot ?? item.type}
+        {item.slot ? ` · score ${itemScore(item)}` : ""}
       </em>
       {rows.map(([label, v, old]) => {
         if (!v && !(versus !== undefined && old)) return null;
@@ -899,6 +903,10 @@ export function GameView() {
                     Lv.{vitals.level} {CLASSES[vitals.classId].name}
                   </small>
                 </div>
+                <div className="gear-score" title="The score of everything you have equipped, plus what enchants add. Some dungeons ask for a minimum.">
+                  <span>Gear score</span>
+                  <b>{gearScore(equipment, progress.enchants)}</b>
+                </div>
                 <Stat label="Attack" base={sheet.base.atk} bonus={sheet.gear.atk} />
                 <Stat label="Defense" base={sheet.base.def} bonus={sheet.gear.def} />
                 <Stat label="Max HP" base={sheet.base.maxHp} bonus={sheet.gear.hp} />
@@ -906,6 +914,13 @@ export function GameView() {
                   <span>Crit</span>
                   <b>{Math.round(sheet.base.critChance * 100)}%</b>
                 </div>
+                {Object.entries(GEAR_GATES).map(([map, gate]) =>
+                  gate ? (
+                    <small key={map} className={`gear-gate ${gearScore(equipment, progress.enchants) >= gate.score ? "ok" : ""}`}>
+                      {MAP_LABELS[map as keyof typeof MAP_LABELS]}: {gate.score} {gate.hard ? "required" : "recommended"}
+                    </small>
+                  ) : null
+                )}
               </div>
             </div>
             {enchantSlot &&
