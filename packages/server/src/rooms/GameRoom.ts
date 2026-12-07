@@ -508,7 +508,7 @@ export class GameRoom extends Room<WorldState> {
     player.hairColor = appearance.hairColor;
     player.eyes = appearance.eyes;
     player.outfit = appearance.outfit;
-    player.weapon = equipment.weapon || "";
+    this.showGear(player, equipment);
     this.state.players.set(client.sessionId, player);
 
     this.internals.set(client.sessionId, {
@@ -900,10 +900,36 @@ export class GameRoom extends Room<WorldState> {
     const stats = statsFor(player.classId as ClassId, player.level);
     stats.atk = (stats.atk + internal.atkBonus) * (1 + buffTotals(internal.progress.buffs, now).atkPct);
 
+    // Where the skill lands. A live target in reach is the aim, wherever the client said it was
+    // pointing; without one the client's aim counts, pulled back to the skill's range.
     const origin = {
       x: msg.aimX ?? player.x + Math.sin(player.yaw) * 1.2,
       y: msg.aimY ?? player.y + 1,
       z: msg.aimZ ?? player.z + Math.cos(player.yaw) * 1.2,
+    };
+    const target = msg.targetId ? this.state.mobs.get(msg.targetId) : undefined;
+    if (target?.alive && dist(player.x, player.y, player.z, target.x, target.y, target.z) <= skill.range + 2) {
+      origin.x = target.x;
+      origin.y = target.y + 0.5;
+      origin.z = target.z;
+    } else {
+      const ax = origin.x - player.x;
+      const az = origin.z - player.z;
+      const reach = Math.hypot(ax, az);
+      if (!Number.isFinite(reach) || reach > skill.range) {
+        const k = Number.isFinite(reach) && reach > 0 ? skill.range / reach : 0;
+        origin.x = player.x + ax * k || player.x;
+        origin.z = player.z + az * k || player.z;
+      }
+      if (!Number.isFinite(origin.y) || Math.abs(origin.y - player.y) > 6) origin.y = player.y + 1;
+    }
+    // a ranged skill travels from the caster to that point and hits what stands in its way
+    const pathX = origin.x - player.x;
+    const pathZ = origin.z - player.z;
+    const pathLen2 = pathX * pathX + pathZ * pathZ;
+    const offPath = (mx: number, mz: number) => {
+      const t = pathLen2 > 0 ? Math.max(0, Math.min(1, ((mx - player.x) * pathX + (mz - player.z) * pathZ) / pathLen2)) : 0;
+      return Math.hypot(mx - (player.x + pathX * t), mz - (player.z + pathZ * t));
     };
 
     const cores = coreTotals(internal.progress.cores);
@@ -919,7 +945,7 @@ export class GameRoom extends Room<WorldState> {
       const inRange =
         skill.range <= 3
           ? dPlayer <= skill.range + skill.radius
-          : dAim <= skill.radius + 1.2 || (dPlayer <= skill.range && dAim <= skill.radius + 2);
+          : dAim <= skill.radius + 1.2 || (Math.abs(mob.y - player.y) <= 3 && offPath(mob.x, mob.z) <= Math.min(skill.radius, 1) + 0.6);
       if (!inRange && !(skill.dashDistance && dPlayer <= skill.radius + 2)) return;
 
       const mi = this.mobInternals.get(mobId);
@@ -1433,6 +1459,14 @@ export class GameRoom extends Room<WorldState> {
     client.send("work", { kind: "fish", nodeId });
   }
 
+  /** What everyone else sees a player wearing: the weapon in the hand and the three armour pieces. */
+  private showGear(player: PlayerState, equipment: Equipment) {
+    player.weapon = equipment.weapon || "";
+    player.head = equipment.head || "";
+    player.chest = equipment.chest || "";
+    player.legs = equipment.legs || "";
+  }
+
   private stowRod(sessionId: string) {
     const player = this.state.players.get(sessionId);
     if (player && player.anim === ANIM_FISHING) player.anim = 0;
@@ -1768,7 +1802,7 @@ export class GameRoom extends Room<WorldState> {
     internal.inventory.splice(slot, 1);
     if (prev) this.addItem(internal, prev, 1);
     this.recalcEquipment(player, internal);
-    player.weapon = internal.equipment.weapon || "";
+    this.showGear(player, internal.equipment);
     client.send("inventory", {
       inventory: internal.inventory,
       equipment: internal.equipment,
@@ -1791,7 +1825,7 @@ export class GameRoom extends Room<WorldState> {
     this.addItem(internal, itemId, 1);
     delete internal.equipment[equipSlot];
     this.recalcEquipment(player, internal);
-    player.weapon = internal.equipment.weapon || "";
+    this.showGear(player, internal.equipment);
     client.send("inventory", {
       inventory: internal.inventory,
       equipment: internal.equipment,

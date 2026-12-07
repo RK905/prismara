@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { ITEMS, type ClassId } from "@lumerus/shared";
 
@@ -40,6 +40,10 @@ export interface CharacterLook {
   title?: string;
   /** Equipped weapon item id. Empty string = unarmed; undefined = the class default. */
   weapon?: string;
+  /** Equipped armour item ids; empty or missing = nothing worn in that slot. */
+  head?: string;
+  chest?: string;
+  legs?: string;
   tagStyle?: TagStyle;
 }
 
@@ -750,6 +754,257 @@ function setArmed(w: WeaponRig, armed: boolean) {
   w.obj.scale.setScalar(armed ? w.obj.userData.handScale : w.obj.userData.backScale);
 }
 
+/* ------------------------------------------------------------------ armour */
+
+type HeadKind = "cap" | "hood" | "helm";
+type ChestKind = "vest" | "tunic" | "mail";
+type LegKind = "pants" | "greaves";
+interface GearLook {
+  kind: HeadKind | ChestKind | LegKind;
+  main: number;
+  trim: number;
+  gem?: number;
+  /** What sits on top of a helm. */
+  crest?: "fin" | "horns" | "wings";
+  metal?: boolean;
+}
+
+const LEATHER = 0x9a6238;
+const GEAR_LOOKS: Record<string, GearLook> = {
+  leather_cap: { kind: "cap", main: LEATHER, trim: 0x6a4124 },
+  meadow_hood: { kind: "hood", main: 0x5fae5a, trim: 0xe8d27a },
+  prism_helm: { kind: "helm", main: 0xa9b4d2, trim: GOLD, gem: 0x8f7bff, crest: "fin", metal: true },
+  ember_helm: { kind: "helm", main: 0x54434a, trim: 0xff8a3c, gem: 0xff5a2a, crest: "horns", metal: true },
+  frost_helm: { kind: "helm", main: 0x8fc0e2, trim: 0xffffff, gem: 0x4ab8ff, crest: "wings", metal: true },
+  cloth_vest: { kind: "vest", main: 0xb89466, trim: 0x7a5a38 },
+  meadow_tunic: { kind: "tunic", main: 0x5fae5a, trim: 0xe8d27a },
+  ember_mail: { kind: "mail", main: 0x54434a, trim: 0xff8a3c, gem: 0xff5a2a, metal: true },
+  frost_mail: { kind: "mail", main: 0x8fc0e2, trim: 0xffffff, gem: 0x4ab8ff, metal: true },
+  traveler_pants: { kind: "pants", main: 0x6b5a48, trim: 0x4a3d30 },
+  meadow_greaves: { kind: "greaves", main: 0x7a9a52, trim: 0xe8d27a },
+  prism_greaves: { kind: "greaves", main: 0xa9b4d2, trim: GOLD, metal: true },
+  ember_greaves: { kind: "greaves", main: 0x54434a, trim: 0xff8a3c, metal: true },
+  frost_greaves: { kind: "greaves", main: 0x8fc0e2, trim: 0xffffff, metal: true },
+};
+const RARITY_TINT: Record<string, number> = { common: 0xb9b3a6, uncommon: 0x6fbf6a, rare: 0x5aa0ff, epic: 0xb07bff, legendary: 0xffb84a };
+
+/** How an item is drawn when worn. Anything without its own look gets the plain piece for its slot, tinted by rarity. */
+function gearLook(id: string | undefined, slot: "head" | "chest" | "legs"): GearLook | null {
+  if (!id) return null;
+  const known = GEAR_LOOKS[id];
+  if (known) return known;
+  const item = ITEMS[id];
+  if (!item || item.slot !== slot) return null;
+  const main = RARITY_TINT[item.rarity] ?? RARITY_TINT.common;
+  return { kind: slot === "head" ? "cap" : slot === "chest" ? "vest" : "pants", main, trim: 0x4a3d30 };
+}
+
+const HAT_R = HEAD_R * 1.33;
+/** Where each kind of headgear stops, as a height on the head: the crown line, and how far down the back and sides it reaches. */
+const HAT_EDGE: Record<HeadKind, { brow: number; nape: number }> = {
+  cap: { brow: 0.42, nape: 0.42 },
+  hood: { brow: 0.5, nape: -0.95 },
+  helm: { brow: 0.45, nape: -0.35 },
+};
+
+/** True for a point (in head radii) that the headgear covers. The face stays open below the brow. */
+function underHat(kind: HeadKind, x: number, y: number, z: number) {
+  const e = HAT_EDGE[kind];
+  if (y >= e.brow) return true;
+  if (y < e.nape) return false;
+  // the back and sides: everything behind a line a little in front of the ears
+  return z < 0.35 - Math.abs(x) * 0.15;
+}
+
+const tuckedCache = new Map<string, THREE.BufferGeometry>();
+/** The hair with everything under the hat pressed flat against the head, so nothing pokes through. */
+function tuckedHair(style: number, kind: HeadKind, hair: THREE.BufferGeometry) {
+  const key = `${((style % 6) + 6) % 6}:${kind}`;
+  let geo = tuckedCache.get(key);
+  if (geo) return geo;
+  geo = hair.clone();
+  const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  const max = HAT_R * 0.93;
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    if (!underHat(kind, v.x / HEAD_R, v.y / HEAD_R, v.z / HEAD_R)) continue;
+    const len = v.length();
+    if (len > max) v.multiplyScalar(max / len);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+  tuckedCache.set(key, geo);
+  return geo;
+}
+
+const shellCache = new Map<HeadKind, THREE.BufferGeometry>();
+/** The body of a hat: a sphere around the head with the uncovered part cut away. */
+function hatShell(kind: HeadKind) {
+  let geo = shellCache.get(kind);
+  if (geo) return geo;
+  const full = new THREE.SphereGeometry(HAT_R, 48, 32).toNonIndexed();
+  const pos = full.getAttribute("position") as THREE.BufferAttribute;
+  const keep: number[] = [];
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 3) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    c.fromBufferAttribute(pos, i + 2);
+    const m = a.clone().add(b).add(c).divideScalar(3 * HEAD_R);
+    if (!underHat(kind, m.x, m.y, m.z)) continue;
+    for (const v of [a, b, c]) keep.push(v.x * HEAD_W, v.y, v.z);
+  }
+  const cut = new THREE.BufferGeometry();
+  cut.setAttribute("position", new THREE.Float32BufferAttribute(keep, 3));
+  const shell = mergeVertices(cut);
+  shell.computeVertexNormals();
+  shellCache.set(kind, shell);
+  return shell;
+}
+
+/** A ring lying flat around the head at a given height (in head radii), following the hat's curve. */
+function hatBand(y: number, tube: number, arc = Math.PI * 2, from = 0) {
+  const r = Math.sqrt(Math.max(0.01, HAT_R * HAT_R - (y * HEAD_R) ** 2));
+  const g = new THREE.TorusGeometry(r, tube, 8, 40, arc);
+  return baked(g, { r: [Math.PI / 2, 0, 0] }).rotateY(from).translate(0, y * HEAD_R, 0);
+}
+
+function addHeadGear(head: THREE.Object3D, look: GearLook) {
+  const kind = look.kind as HeadKind;
+  const main = charMat(look.main, { spec: look.metal ? 0.35 : 0.08 });
+  main.side = THREE.DoubleSide;
+  const trim = charMat(look.trim, { spec: look.metal ? 0.5 : 0.1 });
+  const R0 = HEAD_R;
+  add(head, hatShell(kind), main);
+  if (kind === "cap") {
+    add(head, hatBand(0.44, 0.03), trim);
+    // short stiff peak over the brow
+    add(head, baked(new THREE.SphereGeometry(R0, 24, 12), { p: [0, 0.44 * R0, 1.08 * R0], s: [0.86, 0.1, 0.62] }), main);
+    add(head, baked(new THREE.SphereGeometry(R0, 20, 10), { p: [0, 0.4 * R0, 1.1 * R0], s: [0.9, 0.05, 0.66] }), trim);
+    add(head, baked(new THREE.SphereGeometry(0.05, 12, 10), { p: [0, HAT_R * 0.99, 0], s: [1, 0.6, 1] }), trim);
+    // stitched panel seams
+    for (const ry of [0, Math.PI / 3, -Math.PI / 3]) {
+      add(head, baked(new THREE.TorusGeometry(HAT_R + 0.002, 0.008, 6, 28, Math.PI * 0.74), { r: [0, 0, Math.PI * 0.13] }).rotateY(ry), trim);
+    }
+  } else if (kind === "hood") {
+    // rolled rim around the face opening, and a soft point hanging off the back
+    add(head, hatBand(0.52, 0.045, Math.PI * 0.86, Math.PI * 0.07), trim);
+    for (const s of [-1, 1]) {
+      add(head, baked(new THREE.CapsuleGeometry(0.03, 0.5, 6, 12), { p: [s * HAT_R * 0.97, -0.22 * R0, 0.33 * R0], r: [0.06, 0, s * 0.04] }), trim);
+    }
+    add(head, baked(new THREE.ConeGeometry(0.2, 0.46, 18), { p: [0, 0.72 * R0, -1.2 * R0], r: [-2.05, 0, 0] }), main);
+    add(head, baked(new THREE.SphereGeometry(0.05, 12, 10), { p: [0, 0.42 * R0, -1.78 * R0] }), trim);
+    // clasp at the throat
+    add(head, baked(new THREE.SphereGeometry(0.055, 12, 10), { p: [0, -0.98 * R0, 0.62 * R0], s: [1, 1, 0.6] }), trim);
+  } else {
+    add(head, hatBand(0.47, 0.04), trim);
+    // cheek guards and a nose bar
+    for (const s of [-1, 1]) {
+      add(head, baked(new THREE.SphereGeometry(0.15, 16, 12), { p: [s * HAT_R * 0.9, -0.22 * R0, 0.42 * R0], s: [0.3, 1.25, 0.8] }), main);
+    }
+    if (look.gem) {
+      const gem = baked(new THREE.OctahedronGeometry(0.075), { p: [0, 0.62 * R0, HAT_R * 0.95], s: [0.8, 1.15, 0.5] });
+      add(head, gem, charMat(look.gem, { spec: 0.9 }));
+    }
+    if (look.crest === "horns") {
+      for (const s of [-1, 1]) {
+        add(head, baked(new THREE.ConeGeometry(0.085, 0.42, 14), { p: [s * 1.2 * R0, 1.0 * R0, 0], r: [0, 0, -s * 0.95] }), charMat(0xf3e6cf, { spec: 0.3 }));
+        add(head, baked(new THREE.TorusGeometry(0.085, 0.022, 8, 16), { p: [s * 0.98 * R0, 0.84 * R0, 0], r: [Math.PI / 2, -s * 0.95, 0] }), trim);
+      }
+      add(head, hatBand(1.05, 0.03, Math.PI * 2), trim);
+    } else if (look.crest === "wings") {
+      for (const s of [-1, 1]) {
+        for (let i = 0; i < 3; i++) {
+          const g = new THREE.ConeGeometry(0.07, 0.42 - i * 0.08, 4);
+          add(head, baked(g, { p: [s * (1.22 + i * 0.02) * R0, (0.75 - i * 0.24) * R0, (-0.25 - i * 0.2) * R0], r: [-0.9 - i * 0.25, 0, -s * 0.25], s: [0.35, 1, 1] }), trim);
+        }
+        add(head, baked(new THREE.SphereGeometry(0.07, 12, 10), { p: [s * HAT_R, 0.3 * R0, 0.05 * R0], s: [0.5, 1, 1] }), charMat(look.gem ?? look.trim, { spec: 0.9 }));
+      }
+    } else {
+      // a fin running front to back over the crown
+      const fin = new THREE.TorusGeometry(HAT_R + 0.03, 0.05, 8, 28, Math.PI * 0.8);
+      add(head, baked(fin, { r: [0, Math.PI / 2, 0], s: [0.5, 1.06, 1] }).rotateX(-Math.PI * 0.12), trim);
+    }
+  }
+}
+
+/** Armour over the shirt. Returns the pieces that cover the shirt's painted area, so a tailored design can show instead. */
+function addChestGear(torso: THREE.Object3D, arms: THREE.Object3D[], look: GearLook): THREE.Mesh[] {
+  const kind = look.kind as ChestKind;
+  const main = charMat(look.main, { spec: look.metal ? 0.55 : 0.06 });
+  const trim = charMat(look.trim, { spec: look.metal ? 0.5 : 0.1 });
+  const cover: THREE.Mesh[] = [];
+  const grow = kind === "mail" ? 1.1 : 1.07;
+  const hem = kind === "tunic" ? -0.07 : kind === "mail" ? 0.0 : 0.075;
+  const hemR = kind === "tunic" ? 0.232 : 0.203;
+  const body = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(hemR * grow, hem),
+      new THREE.Vector2(0.2 * grow, 0.08),
+      new THREE.Vector2(0.176 * grow, 0.19),
+      new THREE.Vector2(0.15 * grow, 0.3),
+      new THREE.Vector2(0.118 * grow, 0.39),
+      new THREE.Vector2(0.075, 0.432),
+    ],
+    36,
+    // a vest hangs open down the front
+    kind === "vest" ? 0.42 : 0,
+    kind === "vest" ? Math.PI * 2 - 0.84 : Math.PI * 2
+  );
+  main.side = THREE.DoubleSide; // open at the hem and down a vest's front
+  cover.push(add(torso, baked(body, { s: [1.1, 1, 0.9] }), main));
+  if (kind === "vest") {
+    // bound edges down the opening, and a pocket
+    for (const s of [-1, 1]) {
+      const a = s * 0.42;
+      cover.push(add(torso, baked(new THREE.CapsuleGeometry(0.016, 0.3, 4, 8), { p: [Math.sin(a) * 0.19 * 1.1, 0.22, Math.cos(a) * 0.19 * 0.9], r: [-0.2, 0, s * 0.1] }), trim));
+    }
+    cover.push(add(torso, baked(new THREE.TorusGeometry(0.2 * grow, 0.014, 6, 32, Math.PI * 2 - 0.84), { p: [0, 0.08, 0], r: [Math.PI / 2, 0, Math.PI / 2 + 0.42], s: [1.1, 1, 0.9] }), trim));
+  } else {
+    // belt and buckle
+    cover.push(add(torso, baked(new THREE.TorusGeometry(0.2 * grow, 0.02, 8, 36), { p: [0, 0.085, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1.5, 0.9] }), charMat(kind === "tunic" ? 0x6a4124 : 0x3d3a4a)));
+    cover.push(add(torso, baked(new THREE.BoxGeometry(0.07, 0.06, 0.03), { p: [0, 0.085, 0.2 * grow * 0.9 + 0.012] }), kind === "tunic" ? trim : charMat(look.gem ?? look.trim, { spec: 0.9 })));
+    if (kind === "tunic") cover.push(add(torso, baked(new THREE.TorusGeometry(hemR * grow, 0.016, 6, 36), { p: [0, hem, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1, 0.9] }), trim));
+  }
+  if (kind === "tunic") {
+    // laced collar
+    cover.push(add(torso, baked(new THREE.ConeGeometry(0.06, 0.13, 3), { p: [0, 0.34, 0.132], r: [Math.PI + 0.32, 0, 0], s: [1, 1, 0.3] }), trim));
+  }
+  if (kind === "mail") {
+    // breastplate ridge, an emblem, and pauldrons that ride on the arms
+    cover.push(add(torso, baked(new THREE.SphereGeometry(0.15, 20, 14), { p: [0, 0.25, 0.075], s: [1.08, 0.9, 0.72] }), main));
+    cover.push(add(torso, baked(new THREE.OctahedronGeometry(0.05), { p: [0, 0.27, 0.185], s: [0.9, 1.2, 0.4] }), charMat(look.gem ?? look.trim, { spec: 0.9 })));
+    for (const arm of arms) {
+      add(arm, baked(new THREE.SphereGeometry(0.105, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), { p: [0, 0.01, 0], s: [1.1, 0.95, 1.2] }), main);
+      add(arm, baked(new THREE.TorusGeometry(0.098, 0.016, 8, 20), { p: [0, -0.02, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1, 1.2] }), trim);
+    }
+  } else {
+    for (const arm of arms) add(arm, baked(new THREE.TorusGeometry(0.07, 0.02, 8, 18), { p: [0, 0.0, 0], r: [Math.PI / 2, 0, 0] }), kind === "vest" ? trim : main);
+  }
+  return cover;
+}
+
+function addLegGear(leg: THREE.Object3D, look: GearLook) {
+  const main = charMat(look.main, { spec: look.metal ? 0.55 : 0.06 });
+  const trim = charMat(look.trim, { spec: look.metal ? 0.5 : 0.1 });
+  if (look.kind === "pants") {
+    // full-length legs tucked into the shoe
+    add(leg, baked(new THREE.CylinderGeometry(0.104, 0.128, 0.18, 20), { p: [0, -0.055, 0] }), main);
+    add(leg, baked(new THREE.CylinderGeometry(0.09, 0.1, 0.2, 18), { p: [0, -0.2, 0] }), main);
+    add(leg, baked(new THREE.TorusGeometry(0.094, 0.016, 8, 18), { p: [0, -0.285, 0.005], r: [Math.PI / 2, 0, 0] }), trim);
+    return;
+  }
+  // greaves: padded thigh, a shin plate and a knee cap
+  add(leg, baked(new THREE.CylinderGeometry(0.104, 0.128, 0.18, 20), { p: [0, -0.055, 0] }), charMat(look.metal ? 0x3d3a4a : look.trim));
+  add(leg, baked(new THREE.CylinderGeometry(0.1, 0.108, 0.19, 18), { p: [0, -0.205, 0] }), main);
+  add(leg, baked(new THREE.SphereGeometry(0.06, 14, 10), { p: [0, -0.145, 0.08], s: [1, 0.9, 0.55] }), main);
+  add(leg, baked(new THREE.TorusGeometry(0.106, 0.018, 8, 18), { p: [0, -0.295, 0.005], r: [Math.PI / 2, 0, 0] }), trim);
+  add(leg, baked(new THREE.TorusGeometry(0.102, 0.014, 8, 18), { p: [0, -0.115, 0], r: [Math.PI / 2, 0, 0] }), trim);
+}
+
 export function createCharacterMesh(opts: CharacterLook): THREE.Group {
   const root = new THREE.Group();
   root.name = "character";
@@ -761,6 +1016,10 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
   const trim = charMat(outfit.trim);
   const bottom = charMat(outfit.bottom);
   const shoe = charMat(outfit.shoe);
+
+  const headLook = gearLook(opts.head, "head");
+  const chestLook = gearLook(opts.chest, "chest");
+  const legLook = gearLook(opts.legs, "legs");
 
   const rig = new THREE.Group();
   root.add(rig);
@@ -790,6 +1049,7 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
     add(lg, baked(sg, { p: [0, -0.345, 0.05] }), shoe);
     add(lg, baked(new THREE.CylinderGeometry(0.124, 0.124, 0.026, 24), { p: [0, -0.402, 0.05], s: [0.96, 1, 1.42] }), charMat(0xffffff));
     add(lg, baked(new THREE.TorusGeometry(0.08, 0.022, 8, 18), { p: [0, -0.285, 0.005], r: [Math.PI / 2, 0, 0] }), trim);
+    if (legLook) addLegGear(lg, legLook);
     legs.push(leg);
   }
 
@@ -844,6 +1104,8 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
     arms.push(arm);
   }
 
+  const chestCover = chestLook ? addChestGear(torso, arms, chestLook) : [];
+
   const weapon = addClassGear(torso, { L: arms[0], R: arms[1] }, opts.classId, ITEMS[opts.weapon ?? ""]?.rarity, opts.weapon === "");
 
   /* head */
@@ -856,8 +1118,10 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
     add(head, baked(new THREE.SphereGeometry(0.07, 14, 10), { p: [s * 0.375, -0.07, -0.01], s: [0.45, 1, 0.8] }), skin);
   }
   const { hair, accents } = hairGeometry(opts.hair);
-  add(head, hair, charMat(hairC, { grad: 0.3, hair: true }));
-  if (accents) add(head, accents, charMat(outfit.top, { spec: 0.3 }));
+  add(head, headLook ? tuckedHair(opts.hair, headLook.kind as HeadKind, hair) : hair, charMat(hairC, { grad: 0.3, hair: true }));
+  // hair ties sit where a hood or helm goes; a cap leaves them showing
+  if (accents && (!headLook || headLook.kind === "cap")) add(head, accents, charMat(outfit.top, { spec: 0.3 }));
+  if (headLook) addHeadGear(head, headLook);
 
   // contact shadow
   const shadow = new THREE.Mesh(
@@ -875,7 +1139,7 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
   }
 
   root.userData.parts = { rig, torso, armL: arms[0], armR: arms[1], legL: legs[0], legR: legs[1], head };
-  root.userData.shirt = { mesh: shirtMesh, sleeves, stock: top };
+  root.userData.shirt = { mesh: shirtMesh, sleeves, stock: top, cover: chestCover };
   root.userData.weapon = weapon;
   root.userData.classId = opts.classId;
   root.userData.face = { mat: faceMat, open: faceTexture(opts), closed: faceTexture(opts, true), seed: Math.random() * 4 };
@@ -889,8 +1153,10 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
  * The texture wraps once around the torso; the sleeves take a single matching colour.
  */
 export function setShirtDesign(root: THREE.Object3D, tex: THREE.Texture | null, sleeve = 0xffffff) {
-  const shirt = root.userData.shirt as { mesh: THREE.Mesh; sleeves: THREE.Mesh[]; stock: THREE.Material } | undefined;
+  const shirt = root.userData.shirt as { mesh: THREE.Mesh; sleeves: THREE.Mesh[]; stock: THREE.Material; cover?: THREE.Mesh[] } | undefined;
   if (!shirt) return;
+  // a tailored design is worn to be seen: it shows in place of the chest armour's body
+  for (const c of shirt.cover ?? []) c.visible = !tex;
   const old = shirt.mesh.material as THREE.ShaderMaterial;
   if (old !== shirt.stock) old.dispose();
   if (!tex) {

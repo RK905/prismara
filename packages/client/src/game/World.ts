@@ -678,8 +678,9 @@ export class World {
       if (!p.near) return;
       seenPlayers.add(id);
       let mesh = this.playerMeshes.get(id);
-      // a different weapon means a different model in the hand, a different guild a different tag: rebuild
-      if (mesh && (mesh.userData.weaponId !== (p.weapon ?? "") || mesh.userData.guild !== (p.guild ?? ""))) {
+      // different gear means a different model, a different guild a different tag: rebuild
+      const gear = `${p.weapon ?? ""}|${p.head ?? ""}|${p.chest ?? ""}|${p.legs ?? ""}`;
+      if (mesh && (mesh.userData.gear !== gear || mesh.userData.guild !== (p.guild ?? ""))) {
         this.entityGroup.remove(mesh);
         this.playerMeshes.delete(id);
         mesh = undefined;
@@ -687,6 +688,9 @@ export class World {
       if (!mesh) {
         mesh = createCharacterMesh({
           weapon: p.weapon ?? "",
+          head: p.head ?? "",
+          chest: p.chest ?? "",
+          legs: p.legs ?? "",
           classId: p.classId as ClassId,
           skin: p.skin,
           hair: p.hair,
@@ -697,7 +701,7 @@ export class World {
           title: p.guild || undefined,
           tagStyle: id === this.localId ? "self" : "player",
         });
-        mesh.userData.weaponId = p.weapon ?? "";
+        mesh.userData.gear = gear;
         mesh.userData.guild = p.guild ?? "";
         this.playerMeshes.set(id, mesh);
         this.entityGroup.add(mesh);
@@ -1242,9 +1246,11 @@ export class World {
       this.targetId = targetId;
       this.targetUntil = now + 6000;
     }
-    const aim = this.localPos
-      .clone()
-      .add(new THREE.Vector3(Math.sin(this.facing) * skill.range * 0.6, 1, Math.cos(this.facing) * skill.range * 0.6));
+    // aim at the target if there is one, however near or far; otherwise out along where we face
+    const tm0 = targetId ? state.mobs.get(targetId) : null;
+    const aim = tm0
+      ? new THREE.Vector3(tm0.x, tm0.y + 0.5, tm0.z)
+      : this.localPos.clone().add(new THREE.Vector3(Math.sin(this.facing) * skill.range * 0.6, 1, Math.cos(this.facing) * skill.range * 0.6));
 
     this.lastCast[slotIndex] = now;
     const self = this.playerMeshes.get(this.localId);
