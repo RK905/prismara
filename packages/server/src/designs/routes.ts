@@ -9,7 +9,7 @@ import {
   type DesignInfo,
   type DesignSlot,
 } from "@lumerus/shared";
-import { verifyToken } from "../auth/routes.js";
+import { liveSession } from "../auth/routes.js";
 import { prisma } from "../db.js";
 import { safe } from "../safe.js";
 import { deleteObject, getObject, putObject } from "../storage.js";
@@ -27,7 +27,7 @@ const lastSave = new Map<string, number>();
 /** The caller's character, or null after an error response has been sent. */
 async function ownCharacter(req: Request, res: Response, characterId: unknown) {
   const auth = req.headers.authorization;
-  const payload = auth?.startsWith("Bearer ") ? verifyToken(auth.slice(7)) : null;
+  const payload = await liveSession(auth?.startsWith("Bearer ") ? auth.slice(7) : undefined);
   if (!payload) {
     res.status(401).json({ error: "Unauthorized" });
     return null;

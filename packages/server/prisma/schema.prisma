@@ -18,6 +18,22 @@ model User {
   /// JSON list of cosmetic ids the account owns.
   cosmetics    String      @default("[]")
   purchases    Purchase[]
+  /// Set when the password changes; login tokens issued before it stop working.
+  passwordChangedAt DateTime?
+  passwordResets    PasswordReset[]
+}
+
+/// A password reset link. Only a hash of its secret is stored, so the database alone cannot be used to reset anyone.
+model PasswordReset {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }
 
 /// One Stripe Checkout Session for a gem pack. Gems are credited once, when it turns "paid".

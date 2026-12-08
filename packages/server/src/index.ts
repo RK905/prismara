@@ -5,6 +5,7 @@ import { Server, matchMaker } from "@colyseus/core";
 import { CHANNEL_COUNT, ROOM_CAPACITY, hasChannels, type ChannelInfo } from "@lumerus/shared";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { authRouter } from "./auth/routes.js";
+import { resetRouter } from "./auth/reset.js";
 import { designRouter } from "./designs/routes.js";
 import { GameRoom } from "./rooms/GameRoom.js";
 import { worldStats } from "./stats.js";
@@ -14,12 +15,15 @@ import { shopRouter } from "./shop/routes.js";
 const PORT = Number(process.env.PORT || 2567);
 
 const app = express();
+// Caddy sits in front on this machine: believe the client address it passes on, and no one else's
+app.set("trust proxy", "loopback");
 app.use(cors());
 // before the JSON parser: the payment webhook has to see its body untouched
 app.use("/api/shop", shopRouter);
 app.use(express.json());
 app.get("/health", (_req, res) => res.json({ ok: true, name: "lumerus" }));
 app.use("/api/auth", authRouter);
+app.use("/api/auth", resetRouter);
 app.use("/api/designs", designRouter);
 
 const httpServer = createServer(app);
