@@ -41,3 +41,12 @@ export const BALL_DROP_MS = 60_000;
 
 /** Last instant the Christmas shop items are sold: the end of December 30th, Eastern. */
 export const christmasSaleEnds = (ms: number) => Date.UTC(newYearOf(ms) - 1, 11, 31) - EASTERN_MS;
+
+/**
+ * The Yule window: Nan Holly, her quests and the Christmas mobs in Sunveil. It runs all of
+ * December, Eastern, one day past the Christmas town theme, and is over at 12:00am Eastern on
+ * January 1st. What players earned in it is theirs for good.
+ */
+export function yuleActive(ms: number): boolean {
+  return eastern(ms).month === 11;
+}

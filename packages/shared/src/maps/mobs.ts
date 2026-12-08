@@ -2,13 +2,18 @@
 export function mobStats(type: string, level: number): { hp: number; atk: number; def: number; xp: number; shards: number } {
   const L = level;
   switch (type) {
+    // the Yule mobs fight like the Sunveil mob of the same tier
     case "cube_slime":
+    case "jolly_slime":
       return { hp: 40 + L * 12, atk: 4 + L, def: 1, xp: 12 + L * 4, shards: 3 + L };
     case "meadow_sprout":
+    case "gingerbrute":
       return { hp: 55 + L * 14, atk: 6 + L, def: 2, xp: 18 + L * 5, shards: 5 + L };
     case "prism_mite":
+    case "tinsel_mite":
       return { hp: 70 + L * 16, atk: 8 + L * 1.2, def: 3, xp: 25 + L * 6, shards: 8 + L };
     case "sunveil_brute":
+    case "coalheart":
       return { hp: 280 + L * 20, atk: 14 + L, def: 6, xp: 120 + L * 10, shards: 40 };
     case "ember_wisp":
       return { hp: 90 + L * 18, atk: 9 + L * 1.3, def: 4, xp: 30 + L * 8, shards: 8 + L };
@@ -55,4 +60,8 @@ export const MOB_NAMES: Record<string, string> = {
   glass_acolyte: "Glass Acolyte",
   prism_sentinel: "Prism Sentinel",
   glass_seraph: "The Glass Seraph",
+  jolly_slime: "Jolly Slime",
+  gingerbrute: "Gingerbrute",
+  tinsel_mite: "Tinsel Mite",
+  coalheart: "The Coalheart",
 };
