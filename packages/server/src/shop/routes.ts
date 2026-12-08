@@ -29,6 +29,8 @@ shopRouter.post(
     if (!stripe || !paymentsReady()) return res.status(503).json({ error: "Buying gems is not switched on yet." });
     const pack = GEM_PACKS.find((p) => p.id === req.body?.packId);
     if (!pack) return res.status(400).json({ error: "No such gem pack" });
+    // EU/UK law: digital content delivered at once ends the 14-day right to cancel only if the buyer asked for it
+    if (req.body?.instantDelivery !== true) return res.status(400).json({ error: "Tick the box to have your gems delivered right away, then try again." });
     const base = process.env.PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
@@ -39,13 +41,16 @@ shopRouter.post(
         },
       ],
       client_reference_id: me.userId,
-      metadata: { userId: me.userId, packId: pack.id },
+      metadata: { userId: me.userId, packId: pack.id, instantDelivery: "agreed" },
+      custom_text: {
+        submit: { message: `Gems are delivered to your Lumerus account at once and are non-refundable once delivered. See ${base}/legal/refunds.html` },
+      },
       success_url: `${base}/api/shop/thanks`,
       cancel_url: `${base}/api/shop/cancelled`,
     });
     if (!session.url) return res.status(502).json({ error: "The payment page did not open. Try again." });
     // what gets credited is fixed here, at today's pack, not read back from the browser or metadata
-    await prisma.purchase.create({ data: { userId: me.userId, sessionId: session.id, packId: pack.id, gems: pack.gems, cents: pack.cents } });
+    await prisma.purchase.create({ data: { userId: me.userId, sessionId: session.id, packId: pack.id, gems: pack.gems, cents: pack.cents, deliveryConsentAt: new Date() } });
     res.json({ url: session.url });
   })
 );

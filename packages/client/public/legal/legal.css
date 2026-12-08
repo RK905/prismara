@@ -1,0 +1,43 @@
+/* Shared look for the legal pages. Plain HTML so they load fast and need no game code. */
+:root {
+  --ink: #2a1f45;
+  --muted: #6b6185;
+  --trim: #6a4fd8;
+  --paper: #fffaf0;
+  --edge: #e6dcc4;
+}
+* { box-sizing: border-box; }
+html { background: #1d1438; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  padding: 32px 16px 64px;
+  background: radial-gradient(120% 80% at 50% 0%, #3b2a6e 0%, #1d1438 70%);
+  font: 17px/1.6 "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--ink);
+}
+.top { max-width: 760px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.brand { font: 800 1.4rem "M PLUS Rounded 1c", system-ui, sans-serif; letter-spacing: 0.08em; color: #ffe27a; text-decoration: none; }
+.play { padding: 8px 16px; border-radius: 999px; background: #ffb23f; color: var(--ink); font-weight: 800; text-decoration: none; }
+main { max-width: 760px; margin: 0 auto; padding: 32px clamp(20px, 5vw, 48px); background: var(--paper); border: 3px solid var(--edge); border-radius: 18px; }
+h1 { margin: 0 0 4px; font: 800 2rem/1.2 "M PLUS Rounded 1c", system-ui, sans-serif; }
+.updated { margin: 0 0 24px; color: var(--muted); font-size: 0.95rem; }
+h2 { margin: 32px 0 8px; font: 800 1.25rem/1.3 "M PLUS Rounded 1c", system-ui, sans-serif; }
+h3 { margin: 20px 0 4px; font-size: 1.05rem; }
+p, li { max-width: 68ch; }
+ul { padding-left: 1.3em; }
+li { margin: 4px 0; }
+a { color: var(--trim); font-weight: 700; }
+.summary { padding: 14px 18px; border-radius: 12px; background: #f1ebff; border: 2px solid #d8ccff; }
+.summary p { margin: 0; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.95rem; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--edge); }
+th { font-weight: 800; }
+/* Details the owner still has to fill in before launch. Search the pages for "todo". */
+mark.todo { background: #ffe27a; padding: 0 4px; border-radius: 4px; font-weight: 800; }
+footer { max-width: 760px; margin: 20px auto 0; display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: center; }
+footer a { color: #d8ccff; font-weight: 700; }
+@media (max-width: 520px) {
+  body { padding: 16px 8px 40px; font-size: 16px; }
+  h1 { font-size: 1.6rem; }
+}
