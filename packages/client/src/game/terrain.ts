@@ -20,9 +20,16 @@ const EMISSIVE: Record<number, number> = { 7: 0.55, 15: 0.45, 17: 0.9, 23: 0.95,
 export type Theme = "meadow" | "cavern";
 
 /** Look of a map: which blocks ring it and how it is lit. Theme only decides the shape of the surroundings. */
-export type Biome = "meadow" | "cavern" | "ember" | "frost" | "forge" | "glass";
+export type Biome = "meadow" | "cavern" | "ember" | "frost" | "forge" | "glass" | "night";
+
+let winterTown = false;
+/** While the town is dressed for winter its surroundings are snowed in too. */
+export function setWinterTown(on: boolean) {
+  winterTown = on;
+}
 
 export function biomeFor(mapId: string): Biome {
+  if (winterTown && mapId === "solhaven") return "frost";
   switch (mapId) {
     case "hollow_prism":
       return "cavern";
@@ -34,6 +41,8 @@ export function biomeFor(mapId: string): Biome {
       return "ember";
     case "frostmere":
       return "frost";
+    case "midnight_plaza":
+      return "night";
     default:
       return "meadow";
   }
@@ -107,9 +116,9 @@ export function buildVolume(map: MapDef, theme: Theme): ExtVolume {
   };
 
   const biome = biomeFor(map.id);
-  const surface = biome === "forge" ? 22 : biome === "cavern" || biome === "glass" ? 16 : biome === "ember" ? 26 : biome === "frost" ? 20 : BORDER_GRASS;
-  const under = biome === "forge" || biome === "ember" ? 22 : biome === "cavern" || biome === "glass" ? 16 : biome === "frost" ? 3 : 2;
-  const needles = biome === "ember" ? 24 : biome === "frost" ? 25 : PINE;
+  const surface = biome === "forge" ? 22 : biome === "cavern" || biome === "glass" ? 16 : biome === "ember" ? 26 : (biome === "frost" || biome === "night") ? 20 : BORDER_GRASS;
+  const under = biome === "forge" || biome === "ember" ? 22 : biome === "cavern" || biome === "glass" ? 16 : (biome === "frost" || biome === "night") ? 3 : 2;
+  const needles = biome === "ember" ? 24 : (biome === "frost" || biome === "night") ? 25 : PINE;
   const trees: [number, number, number][] = [];
 
   for (let z = -BORDER; z < map.size.z + BORDER; z++) {

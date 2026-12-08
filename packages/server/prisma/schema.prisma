@@ -13,6 +13,27 @@ model User {
   passwordHash String
   createdAt    DateTime    @default(now())
   characters   Character[]
+  /// Cash shop currency, bought with real money. Belongs to the account, not a character.
+  gems         Int         @default(0)
+  /// JSON list of cosmetic ids the account owns.
+  cosmetics    String      @default("[]")
+  purchases    Purchase[]
+}
+
+/// One Stripe Checkout Session for a gem pack. Gems are credited once, when it turns "paid".
+model Purchase {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId String   @unique
+  packId    String
+  gems      Int
+  cents     Int
+  status    String   @default("pending") // pending | paid
+  createdAt DateTime @default(now())
+  paidAt    DateTime?
+
+  @@index([userId])
 }
 
 model Character {

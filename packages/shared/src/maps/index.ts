@@ -9,6 +9,7 @@ import { buildEmberfall } from "./emberfall.js";
 import { buildFrostmere } from "./frostmere.js";
 import { buildCinderVault } from "./cinder_vault.js";
 import { buildGlassCathedral } from "./glass_cathedral.js";
+import { buildMidnightPlaza } from "./midnight_plaza.js";
 
 const cache = new Map<MapId, MapDef>();
 
@@ -43,6 +44,9 @@ export function getMap(id: MapId): MapDef {
       case "glass_cathedral":
         map = buildGlassCathedral();
         break;
+      case "midnight_plaza":
+        map = buildMidnightPlaza();
+        break;
       default:
         throw new Error(`Unknown map: ${id}`);
     }
@@ -59,3 +63,5 @@ export function cloneMapVoxels(map: MapDef): Uint8Array {
 export * from "./builder.js";
 export * from "./housing.js";
 export * from "./guild_house.js";
+export * from "./festive.js";
+export * from "./midnight_plaza.js";

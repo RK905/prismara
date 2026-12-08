@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CoresWindow, RaidBanner, RaidRecapCard } from "./Raid";
 import { TouchControls } from "./TouchControls";
 import { FullscreenIcon, useFullscreen } from "./fullscreen";
@@ -104,6 +104,8 @@ import { playScore, type Playback } from "../game/audio";
 import { useStore } from "./store";
 import { Tailor } from "./Tailor";
 import { WorldMap } from "./WorldMap";
+import type { ClientMessage } from "@lumerus/shared";
+import { CashShop, Countdown, GemIcon } from "./CashShop";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
 const MAP_SUBTITLES: Record<string, string> = {
@@ -116,6 +118,7 @@ const MAP_SUBTITLES: Record<string, string> = {
   frostmere: "Field · Recommended Lv 14–20",
   cinder_vault: "Dungeon · Recommended Lv 12+ · Party of up to 4",
   glass_cathedral: "Raid · Exactly 10 players · Once a week",
+  midnight_plaza: "New Year's Eve · The ball drops at midnight Eastern",
 };
 
 const CHANNELS = [
@@ -195,7 +198,7 @@ function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: It
   );
 }
 
-const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor", "map"] as const;
+const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor", "map", "cash"] as const;
 type Panel = (typeof PANELS)[number];
 
 function closeNpcWindows() {
@@ -231,6 +234,8 @@ export function GameView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const minimapRef = useRef<HTMLCanvasElement>(null);
   const worldRef = useRef<World | null>(null);
+  const cashGems = useStore((st) => st.cash.gems);
+  const sendToWorld = useCallback((msg: ClientMessage) => worldRef.current?.send(msg), []);
   const token = useStore((s) => s.token)!;
   const characterId = useStore((s) => s.selectedCharacterId)!;
   const inventory = useStore((s) => s.inventory);
@@ -266,8 +271,8 @@ export function GameView() {
       if (open) closeNpcWindows();
       return open ? name : cur === name ? null : cur;
     });
-  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap] = PANELS.map((name) => panel === name);
-  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap] = useMemo(() => PANELS.map(toggler), []);
+  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap, showCash] = PANELS.map((name) => panel === name);
+  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap, setShowCash] = useMemo(() => PANELS.map(toggler), []);
   /** The menu and the chat fold away on small screens; these open them. */
   const [menuOpen, setMenuOpen] = useState(false);
   // a click anywhere else, or Escape, puts the menu away
@@ -591,6 +596,9 @@ export function GameView() {
             </div>
             <div className="pf-shards">
               <i className="shard-gem" /> {shards.toLocaleString()}
+              <button className="pf-gems" onClick={() => setShowCash((v) => !v)} title="Cash shop">
+                <GemIcon size={13} /> {cashGems.toLocaleString()} <b>+</b>
+              </button>
             </div>
             <div className="pf-bars">
               <span className="hp">
@@ -733,6 +741,9 @@ export function GameView() {
             </svg>
             <Hint k="N" />
           </button>
+          <button className={`menu-btn cash-btn ${showCash ? "on" : ""}`} onClick={() => setShowCash((v) => !v)} title="Cash shop" data-label="Shop">
+            <GemIcon size={22} />
+          </button>
           <button className={`menu-btn controls-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)" data-label="Controls">
             <span className="q">?</span>
             <Hint k="H" />
@@ -740,7 +751,9 @@ export function GameView() {
         </div>
 
         {/* ── top centre: things going on around you ───── */}
+        {mapId === "midnight_plaza" && <Countdown mapId={mapId} />}
         <div className="hud-stack top">
+          {mapId !== "midnight_plaza" && <Countdown mapId={mapId} />}
           <RaidBanner />
           {partyInvite && (
             <div className="invite-card">
@@ -1895,6 +1908,7 @@ export function GameView() {
           })()}
 
         {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
+        {showCash && <CashShop send={sendToWorld} onClose={() => setShowCash(false)} />}
         {showMap && <WorldMap here={mapId} subtitles={MAP_SUBTITLES} gearScore={gearScore(equipment, progress.enchants)} onClose={() => setShowMap(false)} />}
 
         {/* ── what F will place ────────────────────────── */}

@@ -62,6 +62,9 @@ export type ClientMessage =
   | { type: "core_equip"; slot: number; coreId: string | null }
   | { type: "channel"; channel: number }
   | { type: "mount"; mountId: string | null }
+  | { type: "cash_sync" }
+  | { type: "cash_buy"; id: string }
+  | { type: "cash_wear"; kind: "outfit" | "mount" | "aura"; id: string | null }
   | { type: "lfg_post"; activity: string; note: string }
   | { type: "lfg_remove" }
   | { type: "lfg_list" }

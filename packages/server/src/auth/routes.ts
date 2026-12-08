@@ -48,7 +48,7 @@ export const authRouter = Router();
  * (the account was removed, or the token was issued against another database), so a valid
  * signature is not enough: the account has to exist.
  */
-async function account(req: Request, res: Response): Promise<TokenPayload | null> {
+export async function account(req: Request, res: Response): Promise<TokenPayload | null> {
   const auth = req.headers.authorization;
   const payload = auth?.startsWith("Bearer ") ? verifyToken(auth.slice(7)) : null;
   const user = payload ? await prisma.user.findUnique({ where: { id: payload.userId }, select: { id: true } }) : null;

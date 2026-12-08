@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { normalizeProgress } from "@lumerus/shared";
+import { NOTHING_WORN, normalizeProgress, type CashShopState, type SeasonTheme } from "@lumerus/shared";
 import { coarsePointer, type InputMode } from "../game/input";
 import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, RaidRecap, RaidStatus } from "@lumerus/shared";
 
@@ -53,6 +53,12 @@ interface AppState {
   quests: QuestState;
   setQuests: (q: QuestState) => void;
   /** Skill ranks, slot enchants and learned mounts. */
+  /** Cash shop: gems, owned cosmetics and what this character wears. */
+  cash: CashShopState;
+  setCash: (c: CashShopState) => void;
+  /** The season the current map is dressed for, and when the ball drops (server clock = Date.now() + offset). */
+  season: { theme: SeasonTheme; dropAt: number; offset: number };
+  setSeason: (s: { theme: SeasonTheme; dropAt: number; offset: number }) => void;
   progress: CharacterProgress;
   setProgress: (p: CharacterProgress) => void;
   lfg: LfgListing[];
@@ -139,6 +145,10 @@ export const useStore = create<AppState>((set) => ({
   setShop: (shop) => set({ shop }),
   quests: {},
   setQuests: (quests) => set({ quests }),
+  cash: { gems: 0, owned: [], worn: { ...NOTHING_WORN }, payments: false },
+  setCash: (cash) => set({ cash }),
+  season: { theme: "", dropAt: 0, offset: 0 },
+  setSeason: (season) => set({ season }),
   progress: normalizeProgress(null),
   setProgress: (progress) => set({ progress }),
   lfg: [],

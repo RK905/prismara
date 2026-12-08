@@ -133,3 +133,15 @@ export async function fetchChannels(mapId: string) {
   if (!res.ok) throw new Error("Could not load channels");
   return ((await res.json()) as { channels: ChannelInfo[] }).channels;
 }
+
+/** Open a Stripe Checkout page for a gem pack. Returns the page's address. */
+export async function startGemCheckout(token: string, packId: string): Promise<string> {
+  const res = await fetch(`${API}/api/shop/checkout`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ packId }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.url) throw new Error(data.error || "The payment page did not open. Try again.");
+  return data.url as string;
+}
