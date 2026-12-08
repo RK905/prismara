@@ -52,7 +52,7 @@
       "runtimeArgs": [
         "PORT=2577",
         "DATABASE_URL=file:./dev.db",
-        "LUMERUS_NOW=2026-12-31T23:54:30-05:00",
+        "LUMERUS_NOW=2026-12-31T23:57:40-05:00",
         "pnpm",
         "--filter",
         "@lumerus/server",

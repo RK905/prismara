@@ -7,8 +7,13 @@ import { dirname, join } from "node:path";
 
 const RAW = join(dirname(fileURLToPath(import.meta.url)), "raw");
 
+// the dev client on any local port (5173, or 5183 for the promo-client capture build); nothing else may write here
+const LOCAL = /^http:\/\/localhost:\d+$/;
+
 createServer((req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", req.headers.origin || "*"); // local only: bound to 127.0.0.1
+  const origin = req.headers.origin;
+  if (origin && !LOCAL.test(origin)) return res.writeHead(403).end();
+  if (origin) res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Access-Control-Allow-Headers", "content-type");
   if (req.method === "OPTIONS") return res.end();
   const url = new URL(req.url, "http://localhost");

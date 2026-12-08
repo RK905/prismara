@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Cut the promo videos from promo/raw clips, promo/audio voice lines and the music bed.
 
-    python3 promo/build.py [trailer|reel1|reel2|reel3 ...]     (no names: all of them)
+    python3 promo/build.py [trailer|reel1|reel2|reel3|xmas-trailer|xmas-short1|xmas-short2|xmas-short3|xmas-trailer-thumb ...]
+                                                                (no names: every video and thumbnail)
 
 Each video is a list of shots (clip, start, length, caption) and a list of voice lines with the
-second they start at. Output goes to promo/out.
+second they start at. Output goes to promo/out. Every end card carries the URL and the QR code.
 """
 import os
 import subprocess
@@ -15,10 +16,13 @@ RAW, AUDIO, OUT, TMP = (os.path.join(HERE, d) for d in ("raw", "audio", "out", "
 FONT = "/System/Library/Fonts/Supplemental/Arial Rounded Bold.ttf"
 FPS = 30
 URL = "play.lumerus.app"
-QR = os.path.join(HERE, "assets", "qr-play-lumerus.png")  # shown on wide end cards only: a reel is watched on the phone you would scan with
+QR = os.path.join(HERE, "assets", "qr-play-lumerus.png")  # on every end card, so a Short seen on a TV or laptop can be scanned too
+# a Short's own buttons and title sit over the right edge and the bottom of the frame, and the characters fill the middle:
+# tall captions go near the top, under the small search and menu icons
+TALL_CAPTION_Y = 0.09
 
-# (clip, start in the clip, seconds, caption or None, zoom[, focus]): focus is where across the shot
-# (0 left .. 1 right) a tall frame is cut from; the middle unless given.
+# (clip, start in the clip, seconds, caption or None, zoom[, focus[, caption height]]): focus is where across the
+# shot (0 left .. 1 right) a tall frame is cut from; the middle unless given. See cut() for zoom and caption height.
 TRAILER = {
     "size": (1920, 1080),
     "shots": [
@@ -82,7 +86,106 @@ REEL3 = {
     "voice": [("r3", 0.3)],
     "music_from": 44,
 }
-VIDEOS = {"trailer": TRAILER, "reel1": REEL1, "reel2": REEL2, "reel3": REEL3}
+# Christmas 2026. Clips: xmas_* (Solhaven dressed for Christmas), yule_* (The Stolen Yule quest line in
+# Sunveil, Mage in the Yulekeeper set), ny_* (Midnight Plaza on a rehearsal clock: in ny_drop the ball
+# lands at 35.0s). No prices anywhere: they are placeholders.
+XMAS_TAG = "Free Christmas event"
+XMAS_TRAILER = {
+    "size": (1920, 1080),
+    "shots": [
+        ("xmas_aerial", 0.3, 3.2, None, 1),
+        ("xmas_tree", 0.5, 3.6, "Free. In your browser. No download.", 1),
+        ("xmas_walk", 0.5, 3.4, "Christmas in Solhaven", 1),
+        ("yule_nan", 0.3, 3.0, "The Stolen Yule", 1),
+        ("yule_slime", 0.2, 2.4, "Jolly Slimes", 1),
+        ("yule_ginger", 0.2, 1.6, "Gingerbrutes", 1),
+        ("yule_coal", 0.3, 3.0, "The Coalheart", 1),
+        ("yule_gear", 0.4, 3.2, "Earn the Yulekeeper set", 1),
+        ("xmas_santa", 0.5, 3.4, "Santa Suit", 1),
+        ("xmas_reindeer", 0.3, 3.2, "Reindeer mount", 1),
+        ("xmas_santa", 3.6, 3.0, "Personal Snowfall", 1),
+        ("ny_drop", 28.0, 3.0, "New Year's Eve", 1),
+        ("ny_drop", 34.6, 2.4, "Midnight Eastern", 1),
+    ],
+    "end": ("xmas_aerial", 0.5, 6.8),
+    "tagline": XMAS_TAG,
+    "voice": [("x1", 0.6), ("x2", 3.4), ("x3", 7.4), ("x4", 13.4), ("x5", 20.2), ("x6", 23.6), ("x7", 33.1), ("x8", 38.8)],
+    # cosmetic only, and the date the shop stops selling them, under the cosmetics shots
+    "overlays": [("Cosmetic only. In the shop through December 30th.", 23.6, 9.6, 40, 0.90)],
+    "title_at": (0.5, 2.9),
+    "music": "bed_xmas.mp3",
+    "music_gain": 0.3,
+    "music_from": 0,
+}
+XMAS_SHORT1 = {
+    "size": (1080, 1920),
+    "shots": [
+        # cut to the phrases of s1: each mob comes up as it is named
+        ("yule_nan", 0.3, 4.6, "Free Christmas\nevent", 1, 0.42),
+        ("yule_slime", 0.2, 2.2, "Jolly Slimes", 1, 0.6),
+        ("yule_ginger", 0.2, 1.6, "Gingerbrutes", 1, 0.64),
+        ("yule_coal", 0.3, 1.6, "The Coalheart", 1, 0.68),
+        ("yule_gear", 0.4, 3.2, "Earn the\nYulekeeper set", 1),
+        ("xmas_aerial", 0.4, 2.4, "Free, in your\nbrowser", 1, 0.6),
+    ],
+    "end": ("xmas_tree", 0.5, 8.0),
+    "tagline": XMAS_TAG,
+    "voice": [("s1", 1.6)],
+    "music": "bed_xmas.mp3",
+    "music_gain": 0.3,
+    "music_from": 8,
+}
+XMAS_SHORT2 = {
+    "size": (1080, 1920),
+    "shots": [
+        # cut to the phrases of s2
+        ("xmas_santa", 0.5, 3.4, "Santa Suit", 1),
+        # the camera closes in and the name tag rises to where captions go, so this caption sits low, over the snow
+        ("xmas_reindeer", 0.3, 2.2, "Reindeer mount", 1, 0.5, 0.70),
+        ("xmas_santa", 3.1, 3.8, "Personal Snowfall", 1),
+        ("xmas_walk", 0.5, 4.2, "Cosmetic only.\nYours to keep.", 1),
+    ],
+    "end": ("xmas_reindeer", 1.0, 6.6),
+    "tagline": "Through December 30th",
+    "voice": [("s2", 0.5)],
+    "music": "bed_xmas.mp3",
+    "music_gain": 0.3,
+    "music_from": 20,
+}
+# ny_drop from 26.8s: the ball lands at the cut to the second ny_drop shot, 11.6s into the video
+XMAS_SHORT3 = {
+    "size": (1080, 1920),
+    "shots": [
+        ("ny_crane", 0.3, 3.4, "Ring in 2027\ntogether", 1),
+        # the countdown zoomed in on the ball; from midnight the year lights up over the stage, wider than a tall
+        # frame, so the shots after it show the whole width
+        ("ny_drop", 26.8, 8.2, None, 1.3),
+        ("ny_drop", 35.0, 2.0, None, "fit:1.25"),
+        ("ny_fireworks", 2.6, 4.0, "Midnight Eastern", "fit:1.25"),
+    ],
+    "end": ("ny_crane", 0.5, 5.0),
+    "tagline": "New Year's Eve, Midnight Plaza",
+    "voice": [("s3a", 0.2), ("s3b", 14.8)],
+    "overlays": [
+        *[(str(5 - i), 6.6 + i, 0.9, 260, 0.20) for i in range(5)],
+        ("HAPPY NEW YEAR!", 11.7, 1.9, 96, 0.16),
+    ],
+    "music": "bed_xmas.mp3",
+    "music_gain": 0.3,
+    "music_from": 36,
+}
+VIDEOS = {
+    "trailer": TRAILER,
+    "reel1": REEL1,
+    "reel2": REEL2,
+    "reel3": REEL3,
+    "xmas-trailer": XMAS_TRAILER,
+    "xmas-short1": XMAS_SHORT1,
+    "xmas-short2": XMAS_SHORT2,
+    "xmas-short3": XMAS_SHORT3,
+}
+# the trailer's YouTube thumbnail: (clip, second, headline, badge)
+THUMBS = {"xmas-trailer-thumb": ("xmas_aerial", 4.5, "Christmas\nin Lumerus", "FREE EVENT")}
 
 
 def run(args):
@@ -118,15 +221,35 @@ def frame(w, h, zoom, focus=0.5, start=0.0, secs=None):
     return [*trim, f"fps={FPS}", f"scale={cover_w}:{cover_h}:flags=lanczos", f"crop={w}:{h}:(in_w-{w})*{focus}:(in_h-{h})/2"]
 
 
+def fit(w, h, scale, start, secs):
+    """A tall frame that shows (nearly) the whole 16:9 shot: the shot across the middle, `scale` times the
+    frame's width and cropped back to it, over a blurred, darkened cover of itself."""
+    fw = int(w * scale) // 2 * 2
+    fh = int(fw * 9 / 16) // 2 * 2
+    bg = ",".join(frame(w, h, 1)[1:] + ["gblur=sigma=24", "eq=brightness=-0.22"])
+    return [f"trim=start={start}:duration={secs}", "setpts=PTS-STARTPTS", f"fps={FPS}",
+            f"split[a][b];[a]{bg}[bg];[b]scale={fw}:{fh}:flags=lanczos,crop={min(w, fw)}:{fh}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2"]
+
+
 def cut(name, i, shot, w, h):
+    """One shot. zoom is a number (cover the frame, zoomed in by that much) or "fit:<scale>" (see fit()).
+    After focus, an optional height for the caption as a share of the frame, for a shot whose own words
+    would sit under the usual place."""
     clip, start, secs, caption, zoom, *rest = shot
     out = os.path.join(TMP, f"{name}_{i:02d}.mp4")
-    vf = frame(w, h, zoom, rest[0] if rest else 0.5, start, secs)
+    # a shot that runs off the end of its clip comes out short and pulls every later shot off its voice line
+    if start + secs > length(clip) + 0.05:
+        sys.exit(f"{name}: shot {i} wants {clip} to {start + secs:.2f}s, but it ends at {length(clip):.2f}s")
+    if isinstance(zoom, str):
+        vf = fit(w, h, float(zoom.split(":")[1]), start, secs)
+    else:
+        vf = frame(w, h, zoom, rest[0] if rest else 0.5, start, secs)
     if caption:
         tall = h > w
         size = 84 if tall else 64
         fade = f"if(lt(t,0.25),t/0.25,if(gt(t,{secs - 0.2}),({secs}-t)/0.2,1))"
-        vf += text(caption, size, int(h * (0.70 if tall else 0.80)), fade)
+        y = rest[1] if len(rest) > 1 else TALL_CAPTION_Y if tall else 0.80
+        vf += text(caption, size, int(h * y), fade)
     run(["-i", os.path.join(RAW, clip + ".webm"), "-vf", ",".join(vf), "-an",
          "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-r", str(FPS), out])
     return out
@@ -139,30 +262,33 @@ def length(clip):
     return max(float(t.strip(",")) for t in out.split() if t.strip(","))
 
 
-def end_card(name, spec, w, h):
+def end_card(name, spec, w, h, tagline="Beta opening soon"):
+    """The title, a tagline, the URL and the QR code over a blurred shot: beside the words on a wide card,
+    under them on a tall one, where it stays clear of a Short's buttons and title."""
     clip, start, secs = spec
     out = os.path.join(TMP, f"{name}_end.mp4")
     tall = h > w
     big = 150 if tall else 170
-    top = int(h * (0.34 if tall else 0.29))
+    top = int(h * (0.15 if tall else 0.29))
     cx = 0.5 if tall else 0.37  # a wide card keeps the right side for the QR code
     # blurred backdrop, slowed if the clip is shorter than the card so it never runs out
     slow = max(1.0, secs / (length(clip) - start - 0.1))
     vf = [f"trim=start={start}", f"setpts=(PTS-STARTPTS)*{slow:.4f}", f"trim=duration={secs}"]
     vf += frame(w, h, 1) + ["gblur=sigma=14", "eq=brightness=-0.18:saturation=1.15"]
     vf += text("LUMERUS", big, top, "min(1,t/0.4)", cx)
-    vf += text("Beta opening soon", 70 if tall else 62, top + int(big * 1.3), "min(1,max(0,(t-0.4)/0.4))", cx)
-    vf += text(URL, 92 if tall else 78, top + int(big * 1.3) + (130 if tall else 110), "min(1,max(0,(t-0.8)/0.4))", cx, "0xffd76a")
-    ins = ["-i", os.path.join(RAW, clip + ".webm")]
+    vf += text(tagline, 64 if tall else 62, top + int(big * 1.3), "min(1,max(0,(t-0.4)/0.4))", cx)
+    url_y = top + int(big * 1.3) + (120 if tall else 110)
+    vf += text(URL, 92 if tall else 78, url_y, "min(1,max(0,(t-0.8)/0.4))", cx, "0xffd76a")
+    ins = ["-i", os.path.join(RAW, clip + ".webm"), "-loop", "1", "-t", str(secs), "-i", QR]
     if tall:
-        graph = f"[0:v]{','.join(vf)},fade=t=out:st={secs - 0.5}:d=0.5[v]"
+        side = 460
+        x, y = (w - side) // 2, url_y + 160
     else:
         side = 400
         x, y = int(w * 0.70), (h - side) // 2 - 30
-        ins += ["-loop", "1", "-t", str(secs), "-i", QR]
-        vf += text("Scan to play", 44, y + side + 24, "min(1,max(0,(t-0.8)/0.4))", (x + side / 2) / w)
-        graph = (f"[0:v]{','.join(vf)}[bg];[1:v]scale={side}:{side}:flags=neighbor,format=rgba,fade=t=in:st=0.8:d=0.4:alpha=1[qr];"
-                 f"[bg][qr]overlay={x}:{y}:shortest=1,fade=t=out:st={secs - 0.5}:d=0.5[v]")
+    vf += text("Scan to play", 44, y + side + 24, "min(1,max(0,(t-0.8)/0.4))", (x + side / 2) / w)
+    graph = (f"[0:v]{','.join(vf)}[bg];[1:v]scale={side}:{side}:flags=neighbor,format=rgba,fade=t=in:st=0.8:d=0.4:alpha=1[qr];"
+             f"[bg][qr]overlay={x}:{y}:shortest=1,fade=t=out:st={secs - 0.5}:d=0.5[v]")
     run([*ins, "-filter_complex", graph, "-map", "[v]", "-an",
          "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-r", str(FPS), "-t", str(secs), out])
     return out
@@ -174,27 +300,30 @@ def build(name):
     os.makedirs(TMP, exist_ok=True)
     os.makedirs(OUT, exist_ok=True)
     parts = [cut(name, i, s, w, h) for i, s in enumerate(v["shots"])]
-    parts.append(end_card(name, v["end"], w, h))
+    parts.append(end_card(name, v["end"], w, h, v.get("tagline", "Beta opening soon")))
     total = sum(s[2] for s in v["shots"]) + v["end"][2]
     listing = os.path.join(TMP, f"{name}.txt")
     with open(listing, "w") as f:
         f.writelines(f"file '{p}'\n" for p in parts)
     silent = os.path.join(TMP, f"{name}_silent.mp4")
-    vf = ["null"]
+    vf = []
     if "title_at" in v:
         a, b = v["title_at"]
-        vf = text("LUMERUS", 150, int(h * 0.36), f"if(lt(t,{a}),0,if(lt(t,{a}+0.3),(t-{a})/0.3,if(gt(t,{b}),max(0,1-(t-{b})/0.3),1)))")
-    run(["-f", "concat", "-safe", "0", "-i", listing, "-vf", ",".join(vf), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", silent])
+        vf += text("LUMERUS", 150, int(h * 0.36), window(a, b - a + 0.3))
+    # timed words over the whole cut: (text, from, seconds, size, height as a share of the frame)
+    for words, at, secs, size, y in v.get("overlays", []):
+        vf += text(words, size, int(h * y), window(at, secs))
+    run(["-f", "concat", "-safe", "0", "-i", listing, "-vf", ",".join(vf or ["null"]), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", silent])
 
     # voice lines at their marks, music underneath and ducked while the voice is speaking
-    ins = ["-i", silent, "-ss", str(v["music_from"]), "-i", os.path.join(AUDIO, "bed.mp3")]
+    ins = ["-i", silent, "-ss", str(v["music_from"]), "-i", os.path.join(AUDIO, v.get("music", "bed.mp3"))]
     graph = []
     for i, (line, at) in enumerate(v["voice"]):
         ins += ["-i", os.path.join(AUDIO, line + ".mp3")]
         graph.append(f"[{i + 2}:a]adelay={int(at * 1000)}:all=1,volume=1.6[v{i}]")
     mixed = "".join(f"[v{i}]" for i in range(len(v["voice"])))
     graph.append(f"{mixed}amix=inputs={len(v['voice'])}:normalize=0,apad=whole_dur={total},asplit[vo][key]")
-    graph.append(f"[1:a]atrim=0:{total},volume=0.55,afade=t=in:d=0.4,afade=t=out:st={total - 1.2}:d=1.2[bed]")
+    graph.append(f"[1:a]atrim=0:{total},volume={v.get('music_gain', 0.55)},afade=t=in:d=0.4,afade=t=out:st={total - 1.2}:d=1.2[bed]")
     graph.append("[bed][key]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=450[duck]")
     graph.append(f"[duck][vo]amix=inputs=2:normalize=0,alimiter=limit=0.95,atrim=0:{total}[a]")
     out = os.path.join(OUT, f"lumerus-{name}.mp4")
@@ -202,5 +331,25 @@ def build(name):
     print(name, f"{total:.1f}s", out)
 
 
-for n in sys.argv[1:] or VIDEOS:
-    build(n)
+def window(at, secs, fade=0.25):
+    """Alpha for words shown from `at` for `secs`, fading in and out."""
+    b = at + secs
+    return f"if(lt(t,{at}),0,if(lt(t,{at}+{fade}),(t-{at})/{fade},if(gt(t,{b}-{fade}),max(0,({b}-t)/{fade}),1)))"
+
+
+def thumb(name):
+    """A 1280x720 still for YouTube: a frame of footage, a two-line headline and a badge."""
+    clip, at, headline, badge = THUMBS[name]
+    os.makedirs(OUT, exist_ok=True)
+    vf = [f"scale=1280:720:flags=lanczos", "eq=saturation=1.2:contrast=1.05"]
+    vf += [f"drawtext=fontfile='{FONT}':text='{esc(line)}':fontsize=118:fontcolor=white:borderw=11:bordercolor=0x1d1438"
+           f":x=60:y={70 + i * 132}" for i, line in enumerate(headline.split("\n"))]
+    vf += [f"drawbox=x=60:y=372:w=420:h=96:color=0xd6283b@1:t=fill",
+           f"drawtext=fontfile='{FONT}':text='{esc(badge)}':fontsize=64:fontcolor=white:x=60+(420-text_w)/2:y=372+(96-text_h)/2"]
+    out = os.path.join(OUT, f"lumerus-{name}.jpg")
+    run(["-ss", str(at), "-i", os.path.join(RAW, clip + ".webm"), "-frames:v", "1", "-vf", ",".join(vf), "-q:v", "2", out])
+    print(name, out)
+
+
+for n in sys.argv[1:] or [*VIDEOS, *THUMBS]:
+    thumb(n) if n in THUMBS else build(n)
