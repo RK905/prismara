@@ -144,7 +144,7 @@ import {
 import { prisma } from "../db.js";
 import { RAID_TEST_SIZE, RaidDirector, raidLockedOut } from "./raid.js";
 import { PositionSync, inEarshot } from "./interest.js";
-import { verifyToken } from "../auth/routes.js";
+import { liveSession } from "../auth/routes.js";
 import { claimCharacter, type Claim } from "../sessions.js";
 import type { Prisma } from "@prisma/client";
 import { NodeState,
@@ -485,7 +485,7 @@ export class GameRoom extends Room<WorldState> {
     if (!options?.token || !options?.characterId) throw new Error("Missing auth");
     // a channel that is out of range, or sent for a private instance, would open a stray copy of the map
     if (options.channel !== undefined && options.channel !== this.channel) throw new Error("No such channel");
-    const payload = verifyToken(options.token);
+    const payload = await liveSession(options.token);
     if (!payload) throw new Error("Invalid token");
     const owned = await prisma.character.findFirst({ where: { id: options.characterId, userId: payload.userId }, select: { id: true } });
     if (!owned) throw new Error("Character not found");

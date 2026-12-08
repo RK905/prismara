@@ -145,3 +145,30 @@ export async function startGemCheckout(token: string, packId: string): Promise<s
   if (!res.ok || !data.url) throw new Error(data.error || "The payment page did not open. Try again.");
   return data.url as string;
 }
+
+/** Ask for a password reset email. Always answers the same way, account or not. */
+export async function requestPasswordReset(email: string): Promise<string> {
+  const res = await fetch(`${API}/api/auth/forgot`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "That didn't go through. Try again.");
+  return data.message as string;
+}
+
+/** The secret from a reset link was refused: too old, or used already. */
+export class ResetLinkExpired extends Error {}
+
+/** Set a new password with the secret from the email. Signs in on success. */
+export async function resetPassword(token: string, password: string) {
+  const res = await fetch(`${API}/api/auth/reset`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw data.expired ? new ResetLinkExpired(data.error) : new Error(data.error || "That didn't go through. Try again.");
+  return data as { token: string; user: { id: string; email: string } };
+}
