@@ -2137,3 +2137,16 @@ kbd.pad { border-radius: 999px; }
 .link-btn:hover { color: var(--trim); }
 .auth-note { margin: 0 0 12px; font-size: 0.85rem; line-height: 1.4; color: var(--muted); }
 .auth-note.big { font-size: 0.95rem; color: var(--text); }
+
+/* ── legal links and consent ────────────────────────── */
+.agree { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 0; font-size: 0.82rem; line-height: 1.4; color: var(--muted); cursor: pointer; text-align: left; }
+.agree input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--trim); cursor: pointer; }
+.agree a { color: var(--trim); font-weight: 800; }
+.cash-agree { margin: 12px 2px 0; font-size: 0.74rem; color: rgba(255, 255, 255, 0.9); }
+.cash-agree a { color: #ffe27a; }
+.legal-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin: 16px auto 8px; font: 700 0.8rem Nunito, sans-serif; }
+.legal-links a { color: rgba(255, 255, 255, 0.75); text-decoration: none; }
+.legal-links a:hover { color: #fff; text-decoration: underline; }
+.lobby-legal { margin: 0 16px 12px; }
+.lobby-legal a { color: #7b83a8; }
+.lobby-legal a:hover { color: #2a2350; }

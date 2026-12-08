@@ -85,13 +85,17 @@ authRouter.post("/register", safe(async (req, res) => {
     res.status(400).json({ error: "Invalid email or password (min 4 chars)" });
     return;
   }
+  if (req.body.agreed !== true) {
+    res.status(400).json({ error: "Confirm you're 13 or older and agree to the Terms and Privacy Policy to create an account." });
+    return;
+  }
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     res.status(409).json({ error: "Email already registered" });
     return;
   }
   const passwordHash = await bcrypt.hash(password, 10);
-  const user = await prisma.user.create({ data: { email, passwordHash } });
+  const user = await prisma.user.create({ data: { email, passwordHash, termsAcceptedAt: new Date() } });
   const token = signToken({ userId: user.id, email: user.email });
   res.json({ token, user: { id: user.id, email: user.email } });
 }));

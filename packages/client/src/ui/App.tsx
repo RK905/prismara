@@ -7,6 +7,7 @@ import { GameView } from "./GameView";
 import { CharacterPreview } from "./CharacterPreview";
 import { Gallery } from "./Gallery";
 import { FullscreenIcon, useFullscreen } from "./fullscreen";
+import { LegalLink, LegalLinks } from "./legal";
 
 export function App() {
   const screen = useStore((s) => s.screen);
@@ -45,12 +46,15 @@ function AuthScreen() {
   const [password, setPassword] = useState(import.meta.env.DEV && !resetSecret() ? "lumerus" : "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Needed to create an account, not to log in. */
+  const [agreed, setAgreed] = useState(false);
 
   async function submit(mode: "login" | "register") {
+    if (mode === "register" && !agreed) return setError("Tick the box below to create an account.");
     setBusy(true);
     setError("");
     try {
-      const data = mode === "login" ? await login(email, password) : await register(email, password);
+      const data = mode === "login" ? await login(email, password) : await register(email, password, agreed);
       setAuth(data.token, data.user.email);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed");
@@ -191,11 +195,19 @@ function AuthScreen() {
           <button className="btn secondary" disabled={busy} onClick={() => void submit("register")}>
             Create account
           </button>
+          <label className="agree">
+            <input type="checkbox" checked={agreed} onChange={(e) => (setAgreed(e.target.checked), setError(""))} />
+            <span>
+              New here? I'm 13 or older and agree to the <LegalLink to="terms">Terms of Service</LegalLink> and{" "}
+              <LegalLink to="privacy">Privacy Policy</LegalLink>.
+            </span>
+          </label>
           <button className="link-btn" onClick={() => (setView("forgot"), setError(""), setSent(""))}>
             Forgot password?
           </button>
         </div>
         <WorldStatsStrip />
+        <LegalLinks />
       </div>
     </div>
   );
@@ -208,6 +220,7 @@ function AuthFrame({ children }: { children: ReactNode }) {
         <h1 className="brand">LUMERUS</h1>
         <p className="tagline">Cube worlds. Corebound hearts. Adventure in your browser.</p>
         <div className="panel">{children}</div>
+        <LegalLinks />
       </div>
     </div>
   );
@@ -324,6 +337,7 @@ function CharsScreen() {
             Start
           </button>
         </footer>
+        <LegalLinks className="lobby-legal" />
       </aside>
     </div>
   );

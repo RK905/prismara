@@ -9,11 +9,12 @@ export class SessionExpired extends Error {
   }
 }
 
-export async function register(email: string, password: string) {
+/** `agreed`: the player is 13 or older and accepts the Terms and Privacy Policy. */
+export async function register(email: string, password: string, agreed: boolean) {
   const res = await fetch(`${API}/api/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, agreed }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Register failed");
@@ -134,12 +135,15 @@ export async function fetchChannels(mapId: string) {
   return ((await res.json()) as { channels: ChannelInfo[] }).channels;
 }
 
-/** Open a Stripe Checkout page for a gem pack. Returns the page's address. */
+/**
+ * Open a Stripe Checkout page for a gem pack. Returns the page's address. The player must have asked
+ * for the gems at once, which ends the EU/UK right to cancel once they arrive.
+ */
 export async function startGemCheckout(token: string, packId: string): Promise<string> {
   const res = await fetch(`${API}/api/shop/checkout`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ packId }),
+    body: JSON.stringify({ packId, instantDelivery: true }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.url) throw new Error(data.error || "The payment page did not open. Try again.");
