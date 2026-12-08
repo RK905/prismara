@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { ITEMS, type ClassId } from "@lumerus/shared";
+import { ITEMS, mobScale, type ClassId } from "@lumerus/shared";
 
 /**
  * Chibi character builder. Two-heads-tall proportions, a sculpted head with the
@@ -79,6 +79,8 @@ const charFrag = /* glsl */ `
   uniform float uSpec;
   uniform float uGrad;
   uniform float uWrap;
+  // a hit washes the body toward this colour; alpha is how far (unset: no flash)
+  uniform vec4 uFlash;
   #ifdef FACE
   uniform sampler2D uFace;
   uniform float uR;
@@ -127,6 +129,7 @@ const charFrag = /* glsl */ `
     float spec = smoothstep(0.55, 0.95, pow(clamp(dot(n, normalize(normalize(uLight) + v + vec3(0.0, 1e-4, 0.0))), 0.0, 1.0), 18.0));
     col += vec3(1.0) * spec * uSpec * 0.6;
     #endif
+    col = mix(col, uFlash.rgb, clamp(uFlash.a, 0.0, 1.0));
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -2249,37 +2252,33 @@ function dressYuleMob(type: string, body: THREE.Object3D) {
 export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): THREE.Group {
   const root = new THREE.Group();
   let color = 0x7fe0a4;
-  let scale = 1;
   let eye = "#33203a";
-  if (type === "meadow_sprout") color = 0x4cc47c;
-  if (type === "prism_mite") color = 0x7ea6ff;
-  if (type === "sunveil_brute") {
-    color = 0xffa64e;
-    scale = 1.55;
-  }
-  const looks: Record<string, [number, number]> = {
-    ember_wisp: [0xff8a3d, 0.9],
-    ash_crawler: [0x8a7f84, 1.1],
-    magma_golem: [0xc8442a, 1.45],
-    cinder_drake: [0xff5a2a, 1.7],
-    frost_hare: [0xf2f8ff, 0.95],
-    ice_shardling: [0x8fd4ff, 1.15],
-    snow_stalker: [0xc9d8f0, 1.4],
-    frost_colossus: [0x6fb4ff, 1.8],
-    glass_acolyte: [0xbfe6ff, 1.25],
-    prism_sentinel: [0xd6b8ff, 1.5],
-    jolly_slime: [0xe2343f, 1],
-    gingerbrute: [0xc47a3e, 1.15],
-    tinsel_mite: [0x93b6ff, 1.05],
-    coalheart: [0x2a2430, 1.55],
+  // the size comes from shared: the server's collision follows the model
+  const scale = mobScale(type, isBoss, isElite);
+  const looks: Record<string, number> = {
+    meadow_sprout: 0x4cc47c,
+    prism_mite: 0x7ea6ff,
+    sunveil_brute: 0xffa64e,
+    ember_wisp: 0xff8a3d,
+    ash_crawler: 0x8a7f84,
+    magma_golem: 0xc8442a,
+    cinder_drake: 0xff5a2a,
+    frost_hare: 0xf2f8ff,
+    ice_shardling: 0x8fd4ff,
+    snow_stalker: 0xc9d8f0,
+    frost_colossus: 0x6fb4ff,
+    glass_acolyte: 0xbfe6ff,
+    prism_sentinel: 0xd6b8ff,
+    jolly_slime: 0xe2343f,
+    gingerbrute: 0xc47a3e,
+    tinsel_mite: 0x93b6ff,
+    coalheart: 0x2a2430,
   };
-  if (looks[type]) [color, scale] = looks[type];
+  if (looks[type] !== undefined) color = looks[type];
   if (type === "hollow_warden" || isBoss) {
     color = type === "forge_tyrant" ? 0xff6a2a : type === "glass_seraph" ? 0xeef6ff : 0x9d6dff;
-    scale = type === "glass_seraph" ? 2.6 : 2.2;
     eye = "#ffd56a";
   }
-  if (isElite) scale *= 1.25;
 
   // the Gingerbrute is a cookie, not a cube: it stands a unit tall and stomps on its own legs
   const ginger = type === "gingerbrute";
@@ -2335,4 +2334,41 @@ export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): 
     body.add(crown);
   }
   return root;
+}
+
+/**
+ * Wash a mob's body toward a colour (alpha 0 clears it). Body materials are shared between every
+ * mob of a colour, so the first flash gives this mob its own copies; the shader program is shared still.
+ */
+export function setMobFlash(root: THREE.Object3D, r: number, g: number, b: number, a: number) {
+  let mats = root.userData.flashMats as THREE.ShaderMaterial[] | undefined;
+  if (!mats) {
+    if (a <= 0) return;
+    const list: THREE.ShaderMaterial[] = [];
+    mats = list;
+    const own = new Map<THREE.Material, THREE.ShaderMaterial>();
+    (root.userData.body as THREE.Object3D | undefined)?.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const m = mesh.material as THREE.ShaderMaterial | undefined;
+      if (!mesh.isMesh || !m || !(m as THREE.ShaderMaterial).isShaderMaterial || !m.uniforms?.uColor) return;
+      let mine = own.get(m);
+      if (!mine) {
+        mine = m.clone();
+        // shared values stay shared: the light direction is one object every material points at
+        mine.uniforms.uLight = m.uniforms.uLight;
+        mine.uniforms.uFlash = { value: new THREE.Vector4() };
+        own.set(m, mine);
+        list.push(mine);
+      }
+      mesh.material = mine;
+    });
+    root.userData.flashMats = mats;
+  }
+  for (const m of mats) (m.uniforms.uFlash.value as THREE.Vector4).set(r, g, b, a);
+}
+
+/** Free the materials setMobFlash made for this mob. */
+export function disposeMobFlash(root: THREE.Object3D) {
+  for (const m of (root.userData.flashMats as THREE.ShaderMaterial[] | undefined) ?? []) m.dispose();
+  root.userData.flashMats = undefined;
 }

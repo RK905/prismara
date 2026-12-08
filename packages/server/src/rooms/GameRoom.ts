@@ -140,6 +140,20 @@ import {
   coreBuyBlocker,
   coreTotals,
   isRaidMap,
+  mobRadius,
+  pushOutOf,
+  PLAYER_BODY_RADIUS,
+  BODY_BLOCK_HEIGHT,
+  CONTACT_REACH,
+  CONTACT_DAMAGE_MUL,
+  CONTACT_ELITE_MUL,
+  CONTACT_BOSS_MUL,
+  CONTACT_INVULN_MS,
+  KNOCKBACK_DISTANCE,
+  KNOCKBACK_MS,
+  MOB_HIT_PUSH,
+  MOB_CRIT_PUSH,
+  MOB_STAGGER_MS,
 } from "@lumerus/shared";
 import { prisma } from "../db.js";
 import { RAID_TEST_SIZE, RaidDirector, raidLockedOut } from "./raid.js";
@@ -184,6 +198,10 @@ interface InternalPlayer {
   /** The tail of this character's queue of saves. */
   saveChain: Promise<void>;
   guardUntil: number;
+  /** A bump from a mob cannot land again before this. */
+  contactUntil?: number;
+  /** While a knockback plays out the client moves faster than it could walk. */
+  knockUntil?: number;
   /** share of damage the active guard soaks, from the ranked skill */
   guardBlock?: number;
   partyId: string;
@@ -222,6 +240,10 @@ interface InternalMob {
   aiTimer: number;
   /** False while no player is anywhere near: the mob does nothing and nobody is told about it. */
   awake?: boolean;
+  /** Body radius on the ground, for blocking and contact. */
+  radius: number;
+  /** Reeling from a hit: no chasing and no swinging until then. */
+  staggerUntil?: number;
 }
 
 /** Party finder listings, shared by every map room in this server process. */
@@ -720,6 +742,7 @@ export class GameRoom extends Room<WorldState> {
       deadAt: 0,
       targetId: null,
       aiTimer: 0,
+      radius: mobRadius(spawn.type, !!spawn.isBoss, !!spawn.isElite),
     });
   }
 
@@ -917,7 +940,8 @@ export class GameRoom extends Room<WorldState> {
     const dx = msg.x - player.x;
     const dz = msg.z - player.z;
     const distXZ = Math.sqrt(dx * dx + dz * dz);
-    const maxStep = PLAYER_SPEED * (MOUNTS[player.mount]?.speedMul ?? 1) * (TICK_MS / 1000) * 3.5;
+    const knocked = (internal.knockUntil ?? 0) > Date.now();
+    const maxStep = PLAYER_SPEED * (MOUNTS[player.mount]?.speedMul ?? 1) * (TICK_MS / 1000) * 3.5 * (knocked ? 1.8 : 1);
     let nx = msg.x;
     let nz = msg.z;
     if (distXZ > maxStep) {
@@ -934,6 +958,19 @@ export class GameRoom extends Room<WorldState> {
     if (isSolidAt(this.map, nx, feetY + 0.5, nz) || isSolidAt(this.map, nx, feetY + 1.2, nz)) {
       nx = player.x;
       nz = player.z;
+    }
+
+    // Mobs are solid: walking into one slides round it instead of through it
+    const blocked = this.pushOutOfMobs(player.x, player.y, player.z, nx, nz, msg.y);
+    if (blocked.x !== nx || blocked.z !== nz) {
+      const fy = Math.floor(player.y);
+      if (!isSolidAt(this.map, blocked.x, fy + 0.5, blocked.z) && !isSolidAt(this.map, blocked.x, fy + 1.2, blocked.z)) {
+        nx = blocked.x;
+        nz = blocked.z;
+      } else {
+        nx = player.x;
+        nz = player.z;
+      }
     }
 
     // Ground snap
@@ -1040,7 +1077,7 @@ export class GameRoom extends Room<WorldState> {
     const coreMul = 1 + (cores.skillPct[skillIndex] ?? 0) + cores.allPct;
 
     // Hit mobs in range/radius
-    const events: { sourceId: string; targetId: string; damage: number; crit: boolean; skillId: string }[] = [];
+    const events: { sourceId: string; targetId: string; damage: number; crit: boolean; skillId: string; kill?: boolean }[] = [];
     this.state.mobs.forEach((mob, mobId) => {
       if (!mob.alive) return;
       const dPlayer = dist(player.x, player.y, player.z, mob.x, mob.y, mob.z);
@@ -1060,9 +1097,19 @@ export class GameRoom extends Room<WorldState> {
       if (crit && cores.epOnCrit) player.ep = Math.min(MAX_EP, player.ep + cores.epOnCrit);
       this.raid?.noteDamage(sessionId, Math.min(damage, mob.hp));
       mob.hp = Math.max(0, mob.hp - damage);
-      events.push({ sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id });
+      const kill = mob.hp <= 0;
+      events.push(kill ? { sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id, kill } : { sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id });
       mi.targetId = sessionId;
-      if (mob.hp <= 0) this.killMob(mobId, sessionId);
+      if (kill) this.killMob(mobId, sessionId);
+      else if (!mob.isBoss) {
+        // the hit lands: the mob reels back from whoever struck it
+        const ax = mob.x - player.x;
+        const az = mob.z - player.z;
+        const al = Math.hypot(ax, az) || 1;
+        const push = crit ? MOB_CRIT_PUSH : MOB_HIT_PUSH;
+        this.moveMob(mob, (ax / al) * push, (az / al) * push);
+        mi.staggerUntil = Date.now() + MOB_STAGGER_MS * (crit ? 1.6 : 1);
+      }
     });
 
     this.broadcastNear(player.x, player.z, "combat", { events, casterId: sessionId, skillId: skill.id, x: origin.x, y: origin.y, z: origin.z });
@@ -1100,8 +1147,37 @@ export class GameRoom extends Room<WorldState> {
     return true;
   }
 
+  /** Where a player stepping from (fromX, fromZ) to (nx, nz) ends up once no living mob is overlapped. */
+  private pushOutOfMobs(fromX: number, fromY: number, fromZ: number, nx: number, nz: number, y: number): { x: number; z: number } {
+    let x = nx;
+    let z = nz;
+    this.state.mobs.forEach((mob, mobId) => {
+      if (!mob.alive || Math.abs(mob.y - y) > BODY_BLOCK_HEIGHT) return;
+      const mi = this.mobInternals.get(mobId);
+      if (!mi) return;
+      const minD = mi.radius + PLAYER_BODY_RADIUS;
+      if (Math.abs(x - mob.x) > minD + 2 || Math.abs(z - mob.z) > minD + 2) return;
+      const out = pushOutOf(x, z, mob.x, mob.z, minD, fromX, fromZ);
+      x = out.x;
+      z = out.z;
+    });
+    return { x, z };
+  }
+
+  /** True when a mob of this radius standing at (x, z) would be inside a living player it was not already inside. */
+  private mobBlockedByPlayer(radius: number, fromX: number, fromZ: number, x: number, y: number, z: number): boolean {
+    const minD = radius + PLAYER_BODY_RADIUS - 0.05;
+    let blocked = false;
+    this.state.players.forEach((p) => {
+      if (blocked || p.dead || Math.abs(p.y - y) > BODY_BLOCK_HEIGHT) return;
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < minD && d < Math.hypot(p.x - fromX, p.z - fromZ)) blocked = true;
+    });
+    return blocked;
+  }
+
   /** Move a mob by (dx, dz) unless a wall is in the way; slides along it when one axis is free. */
-  private moveMob(mob: { x: number; y: number; z: number }, dx: number, dz: number) {
+  private moveMob(mob: { x: number; y: number; z: number }, dx: number, dz: number, radius = 0) {
     for (const [sx, sz] of [
       [dx, dz],
       [dx, 0],
@@ -1113,6 +1189,8 @@ export class GameRoom extends Room<WorldState> {
       const ny = this.groundY(nx, nz, mob.y);
       // walls and ledges taller than one block stop it; so does a low ceiling
       if (ny - mob.y > 1.01 || isSolidAt(this.map, nx, ny + 0.5, nz)) continue;
+      // players are solid too
+      if (radius > 0 && this.mobBlockedByPlayer(radius, mob.x, mob.z, nx, ny, nz)) continue;
       mob.x = nx;
       mob.y = ny;
       mob.z = nz;
@@ -2608,16 +2686,18 @@ export class GameRoom extends Room<WorldState> {
         }
       });
 
+      const staggered = (mi.staggerUntil ?? 0) > now;
       if (nearestSid && nearestD < aggro) {
         mi.targetId = nearestSid;
+        this.checkContact(mob, mi, mobId, eachNear, now);
         // Move toward
         // the Seraph plants its feet while it winds up
-        if (nearestD > 1.6 && !(this.raid && mob.telegraph)) {
+        if (nearestD > 1.6 && !staggered && !(this.raid && mob.telegraph)) {
           const dx = nearestX - mob.x;
           const dz = nearestZ - mob.z;
           const len = Math.sqrt(dx * dx + dz * dz) || 1;
           const speed = mob.isBoss ? 3.2 : 2.6;
-          this.moveMob(mob, (dx / len) * speed * dt, (dz / len) * speed * dt);
+          this.moveMob(mob, (dx / len) * speed * dt, (dz / len) * speed * dt, mi.radius);
         }
 
         // Boss telegraphs. The raid boss is scripted by the raid, not by this roll.
@@ -2658,7 +2738,7 @@ export class GameRoom extends Room<WorldState> {
 
         // Basic attack, never through a wall
         const canReach = nearestD < 2.2 && this.lineOfSight(mob.x, mob.y, mob.z, nearestX, nearestY, nearestZ);
-        if (!canReach) {
+        if (!canReach || staggered) {
           // out of reach or blocked: keep the swing ready
         } else if (!mob.isBoss && nearestD < 1.8 && mi.attackCd <= 0) {
           this.damagePlayer(nearestSid, mi.atk, mobId);
@@ -2677,11 +2757,49 @@ export class GameRoom extends Room<WorldState> {
           const ang = Math.random() * Math.PI * 2;
           const tx = mi.home.x + Math.cos(ang) * mi.wander * Math.random();
           const tz = mi.home.z + Math.sin(ang) * mi.wander * Math.random();
-          this.moveMob(mob, (tx - mob.x) * 0.15, (tz - mob.z) * 0.15);
+          this.moveMob(mob, (tx - mob.x) * 0.15, (tz - mob.z) * 0.15, mi.radius);
         }
       }
 
       mi.attackCd = Math.max(0, mi.attackCd - dt);
+    });
+  }
+
+  /**
+   * Bumping into a hostile mob hurts: a share of its attack, more from elites and bosses, then a
+   * shove away from it and a moment in which no other bump can land. Towns never hurt, and the
+   * raid boss never does (every point of its damage is one a player could have dodged).
+   */
+  private checkContact(
+    mob: MobState,
+    mi: InternalMob,
+    mobId: string,
+    eachNear: (x: number, z: number, r: number, cb: (p: { sid: string; x: number; y: number; z: number }) => void) => void,
+    now: number,
+  ) {
+    if (this.map.safeZone || (mob.isBoss && this.raid)) return;
+    const reach = mi.radius + PLAYER_BODY_RADIUS + CONTACT_REACH;
+    eachNear(mob.x, mob.z, reach, (p) => {
+      if (Math.abs(p.y - mob.y) > BODY_BLOCK_HEIGHT) return;
+      const dx = p.x - mob.x;
+      const dz = p.z - mob.z;
+      const d = Math.hypot(dx, dz);
+      if (d > reach) return;
+      const player = this.state.players.get(p.sid);
+      const internal = this.internals.get(p.sid);
+      if (!player || !internal || player.dead || (internal.contactUntil ?? 0) > now) return;
+      internal.contactUntil = now + CONTACT_INVULN_MS;
+      internal.knockUntil = now + KNOCKBACK_MS + 400;
+      const mul = CONTACT_DAMAGE_MUL * (mob.isElite ? CONTACT_ELITE_MUL : 1) * (mob.isBoss ? CONTACT_BOSS_MUL : 1);
+      this.damagePlayer(p.sid, mi.atk * mul, mobId);
+      // the swing is spent on the bump: no second hit straight after
+      mi.attackCd = Math.max(mi.attackCd, 0.8);
+      const len = d || 1;
+      const kx = d ? dx / len : Math.sin(player.yaw + Math.PI);
+      const kz = d ? dz / len : Math.cos(player.yaw + Math.PI);
+      this.clients
+        .find((c) => c.sessionId === p.sid)
+        ?.send("knockback", { x: kx * KNOCKBACK_DISTANCE * (mob.isBoss || mob.isElite ? 1.3 : 1), z: kz * KNOCKBACK_DISTANCE * (mob.isBoss || mob.isElite ? 1.3 : 1), ms: KNOCKBACK_MS, mobId });
     });
   }
 

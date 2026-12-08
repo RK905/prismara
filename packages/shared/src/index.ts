@@ -2,6 +2,7 @@ export * from "./constants.js";
 export * from "./net.js";
 export * from "./classes/defs.js";
 export * from "./combat/formulas.js";
+export * from "./combat/contact.js";
 export * from "./items/defs.js";
 export * from "./quests/defs.js";
 export * from "./shops/defs.js";
