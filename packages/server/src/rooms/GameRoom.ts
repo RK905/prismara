@@ -1,5 +1,22 @@
 import { Room, type Client } from "@colyseus/core";
-import { BUNDLES, COSMETICS, ballDropAt, clampChannel, decorateSolhaven, hasHerald, newYearOf, seasonPhase, seasonTheme, type SeasonPhase, type Worn } from "@lumerus/shared";
+import {
+  BUNDLES,
+  COSMETICS,
+  YULE_NPC_ID,
+  addNanHolly,
+  addYuleMobs,
+  ballDropAt,
+  clampChannel,
+  decorateSolhaven,
+  hasHerald,
+  newYearOf,
+  questInSeason,
+  seasonPhase,
+  seasonTheme,
+  yuleActive,
+  type SeasonPhase,
+  type Worn,
+} from "@lumerus/shared";
 import { tally } from "../stats.js";
 import { accountShop, buyListing, shopState } from "../shop/store.js";
 import { worldNow } from "../clock.js";
@@ -286,6 +303,8 @@ export class GameRoom extends Room<WorldState> {
 
   /** The season this room was dressed for. */
   private phase: SeasonPhase = "";
+  /** Whether this room was built inside the Yule window (Nan Holly in town, Christmas mobs in Sunveil). */
+  private yule = false;
 
   /**
    * The calendar moved on while this room was open: close it to newcomers and walk everyone
@@ -293,9 +312,31 @@ export class GameRoom extends Room<WorldState> {
    * simply sends its guests home when the event is over.
    */
   private checkSeason() {
-    const phase = seasonPhase(worldNow());
-    if (phase === this.phase) return;
+    const now = worldNow();
+    const phase = seasonPhase(now);
+    const yule = yuleActive(now);
+    if (this.mapId === "sunveil") {
+      // the Christmas mobs come and go with the Yule window: hand everyone over to a fresh meadow,
+      // standing where they stood
+      if (yule === this.yule) return;
+      this.yule = yule;
+      void this.lock();
+      for (const client of this.clients) {
+        client.send("notice", { text: yule ? "Something festive is stirring in the meadow..." : "The Yule mischief-makers have gone home until next December." });
+        client.send("transfer", { mapId: "sunveil", channel: this.channel ?? 1, fromMapId: "sunveil" });
+      }
+      return;
+    }
+    const yuleMoved = this.mapId === "solhaven" && yule !== this.yule;
+    if (yuleMoved && !yule && phase === this.phase) {
+      // midnight on New Year's Day: the town keeps its party and its fireworks, Nan Holly simply goes home
+      this.yule = false;
+      this.removeNpc(YULE_NPC_ID);
+      return;
+    }
+    if (phase === this.phase && !yuleMoved) return;
     this.phase = phase;
+    this.yule = yule;
     void this.lock();
     const over = this.mapId === "midnight_plaza" && !hasHerald(phase);
     for (const client of this.clients) {
@@ -341,8 +382,11 @@ export class GameRoom extends Room<WorldState> {
 
     // seasonal dressing goes on this room's own copy of the town
     this.phase = seasonPhase(worldNow());
+    this.yule = yuleActive(worldNow());
     if (this.mapId === "solhaven") decorateSolhaven(map, this.phase, newYearOf(worldNow()));
-    if (this.mapId === "solhaven" || this.mapId === "midnight_plaza") this.clock.setInterval(() => this.checkSeason(), 20_000);
+    if (this.mapId === "solhaven" && this.yule) addNanHolly(map);
+    if (this.mapId === "sunveil" && this.yule) addYuleMobs(map);
+    if (this.mapId === "solhaven" || this.mapId === "midnight_plaza" || this.mapId === "sunveil") this.clock.setInterval(() => this.checkSeason(), 20_000);
 
     this.map = map;
     this.state.mapId = this.mapId;
@@ -1136,9 +1180,10 @@ export class GameRoom extends Room<WorldState> {
     const internal = this.internals.get(client.sessionId);
     if (!internal) return;
     let changed = false;
+    const now = worldNow();
     for (const [id, entry] of Object.entries(internal.quests)) {
       const q = QUESTS[id];
-      if (!q || entry.status !== "active") continue;
+      if (!q || entry.status !== "active" || !questInSeason(q, now)) continue;
       q.objectives.forEach((o, i) => {
         const match = (o.type === "kill" && type === "kill" && o.mob === key) || (o.type === "visit" && type === "visit" && o.mapId === key);
         const target = o.type === "kill" ? o.count : 1;
@@ -1150,6 +1195,13 @@ export class GameRoom extends Room<WorldState> {
     if (changed) client.send("quests", { state: internal.quests });
   }
 
+  /** Take a seasonal NPC out of a live room, from the map and from every client's view. */
+  private removeNpc(npcId: string) {
+    const i = this.state.npcs.findIndex((n) => n.id === npcId);
+    if (i >= 0) this.state.npcs.splice(i, 1);
+    this.map.npcs = this.map.npcs.filter((n) => n.id !== npcId);
+  }
+
   private nearNpc(player: PlayerState, npcId: string): boolean {
     const npc = this.state.npcs.find((n) => n.id === npcId);
     return !!npc && dist(player.x, player.y, player.z, npc.x, npc.y, npc.z) <= 4.5;
@@ -1158,7 +1210,7 @@ export class GameRoom extends Room<WorldState> {
   private handleQuestAccept(client: Client, player: PlayerState, internal: InternalPlayer, questId: string) {
     const q = QUESTS[questId];
     if (!q || !this.nearNpc(player, q.giver)) return;
-    const blocker = questBlocker(q, internal.quests, player.level);
+    const blocker = questBlocker(q, internal.quests, player.level, worldNow());
     if (blocker) {
       client.send("notice", { text: `${q.name}: ${blocker}` });
       return;
@@ -1169,7 +1221,7 @@ export class GameRoom extends Room<WorldState> {
 
   private handleQuestTurnIn(client: Client, player: PlayerState, internal: InternalPlayer, questId: string) {
     const q = QUESTS[questId];
-    if (!q || !this.nearNpc(player, turnInNpc(q))) return;
+    if (!q || !questInSeason(q, worldNow()) || !this.nearNpc(player, turnInNpc(q))) return;
     if (!questReady(q, internal.quests[q.id], internal.inventory)) return;
 
     // hand over collected items
@@ -1790,7 +1842,7 @@ export class GameRoom extends Room<WorldState> {
       client.send("transfer", { mapId: "midnight_plaza" });
       return;
     }
-    const nq = internal ? npcQuest(npc.id, internal.quests, player.level, internal.inventory) : { status: null, quest: null };
+    const nq = internal ? npcQuest(npc.id, internal.quests, player.level, internal.inventory, worldNow()) : { status: null, quest: null };
     const q = nq.quest;
     const lines =
       q && nq.status === "turnin" ? q.complete : q && nq.status === "offer" ? q.offer : q && nq.status === "waiting" ? [q.waiting] : def?.dialogue || ["..."];

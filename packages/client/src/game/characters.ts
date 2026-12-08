@@ -639,6 +639,145 @@ const STEEL = 0xd4dcea;
 const GOLD = 0xffcf4d;
 const WOOD = 0x8a5a34;
 
+/* ----------------------------------------------------------- Yule pieces */
+
+const CANDY_RED = 0xe2343f;
+const CANDY_WHITE = 0xfff7f0;
+const HOLLY = 0x2c8a46;
+const HOLLY_DARK = 0x1f6b37;
+const BERRY = 0xd8202e;
+
+/** A circular arc in the XY plane, for crooks and bow limbs. */
+class ArcXY extends THREE.Curve<THREE.Vector3> {
+  constructor(
+    private cx: number,
+    private cy: number,
+    private r: number,
+    private a0: number,
+    private a1: number
+  ) {
+    super();
+  }
+  getPoint(t: number, target = new THREE.Vector3()) {
+    const a = this.a0 + (this.a1 - this.a0) * t;
+    return target.set(this.cx + Math.cos(a) * this.r, this.cy + Math.sin(a) * this.r, 0);
+  }
+}
+
+/** A white tube along `path` with two red stripes wound round it: a stick of candy cane. */
+function candyTube(path: THREE.Curve<THREE.Vector3>, radius: number, turns: number, segs = 72) {
+  const core = new THREE.TubeGeometry(path, segs, radius, 14, false);
+  const frames = path.computeFrenetFrames(segs, false);
+  const stripes: THREE.BufferGeometry[] = [];
+  for (const phase of [0, Math.PI]) {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const a = phase + u * turns * Math.PI * 2;
+      pts.push(
+        path
+          .getPointAt(u)
+          .addScaledVector(frames.normals[i], Math.cos(a) * radius * 0.84)
+          .addScaledVector(frames.binormals[i], Math.sin(a) * radius * 0.84)
+      );
+    }
+    stripes.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), segs * 2, radius * 0.3, 6, false));
+  }
+  return { core, stripe: mergeGeometries(stripes)! };
+}
+
+function addCandy(into: THREE.Object3D, path: THREE.Curve<THREE.Vector3>, radius: number, turns: number) {
+  const { core, stripe } = candyTube(path, radius, turns);
+  add(into, core, charMat(CANDY_WHITE, { spec: 0.55 }));
+  add(into, stripe, charMat(CANDY_RED, { spec: 0.55 }));
+}
+
+/** A straight stick with a crook on top, the hook bending toward +X. Origin at the bottom. */
+function canePath(length: number, hook: number, curl = 0.25) {
+  const path = new THREE.CurvePath<THREE.Vector3>();
+  path.add(new THREE.LineCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, length, 0)));
+  path.add(new ArcXY(hook, length, hook, Math.PI, -curl));
+  return path;
+}
+
+/** A smooth tube along `path` whose radius follows `radius(u)`, closed at the far end. */
+function taperedTube(path: THREE.Curve<THREE.Vector3>, radius: (u: number) => number, segs: number, radial: number) {
+  const frames = path.computeFrenetFrames(segs, false);
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const p = path.getPointAt(u);
+    const r = radius(u);
+    for (let j = 0; j < radial; j++) {
+      const a = (j / radial) * Math.PI * 2;
+      const n = frames.normals[i].clone().multiplyScalar(Math.cos(a) * r).addScaledVector(frames.binormals[i], Math.sin(a) * r);
+      pos.push(p.x + n.x, p.y + n.y, p.z + n.z);
+    }
+  }
+  for (let i = 0; i < segs; i++)
+    for (let j = 0; j < radial; j++) {
+      const a = i * radial + j;
+      const b = i * radial + ((j + 1) % radial);
+      idx.push(a, a + radial, b, b, a + radial, b + radial);
+    }
+  // cap the tip
+  const end = path.getPointAt(1);
+  const tipI = pos.length / 3;
+  pos.push(end.x, end.y, end.z);
+  for (let j = 0; j < radial; j++) idx.push(segs * radial + j, tipI, segs * radial + ((j + 1) % radial));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A small round bell, mouth down, with a clapper. Origin at the loop on top. */
+function addBell(into: THREE.Object3D, pos: [number, number, number], size = 1) {
+  const g = new THREE.Group();
+  g.position.set(...pos);
+  g.scale.setScalar(size);
+  into.add(g);
+  const prof = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.034, -0.006),
+    new THREE.Vector2(0.038, -0.018),
+    new THREE.Vector2(0.03, -0.03),
+    new THREE.Vector2(0.023, -0.044),
+    new THREE.Vector2(0.0, -0.05),
+  ].map((v) => new THREE.Vector2(v.x * 1.4, v.y * 1.4 - 0.008));
+  prof.reverse();
+  add(g, new THREE.LatheGeometry(prof, 18), charMat(GOLD, { spec: 0.9 }));
+  add(g, baked(new THREE.TorusGeometry(0.03 * 1.4, 0.007, 6, 18), { p: [0, -0.074, 0], r: [Math.PI / 2, 0, 0] }), charMat(0xd99a1e, { spec: 0.6 }));
+  add(g, baked(new THREE.TorusGeometry(0.011, 0.005, 6, 12), { p: [0, 0.004, 0] }), charMat(0xd99a1e, { spec: 0.6 }));
+  add(g, baked(new THREE.SphereGeometry(0.012, 8, 6), { p: [0, -0.08, 0] }), charMat(0x6a4a1a));
+  return g;
+}
+
+/** Two holly leaves and three berries, lying in the XY plane facing +Z. */
+function addHolly(into: THREE.Object3D, pos: [number, number, number], size = 1, rotZ = 0) {
+  const g = new THREE.Group();
+  g.position.set(...pos);
+  g.rotation.z = rotZ;
+  g.scale.setScalar(size);
+  into.add(g);
+  const leaf = charMat(HOLLY_DARK, { spec: 0.5 });
+  for (const s of [-1, 1]) {
+    // a pointed leaf with a scalloped edge: an ellipse with three little bumps along each side
+    add(g, baked(new THREE.SphereGeometry(0.05, 12, 8), { p: [s * 0.055, 0.006, 0], r: [0, 0, s * 0.35], s: [1.25, 0.5, 0.22] }), leaf);
+    for (const k of [0.3, 0.7]) add(g, baked(new THREE.SphereGeometry(0.018, 8, 6), { p: [s * (0.02 + k * 0.08), 0.006 + (k - 0.5) * s * 0.05 + 0.022, 0], s: [1, 1, 0.5] }), leaf);
+  }
+  const berry = charMat(BERRY, { spec: 0.8 });
+  for (const [x, y] of [
+    [-0.014, 0.018],
+    [0.016, 0.02],
+    [0.0, -0.006],
+  ])
+    add(g, baked(new THREE.SphereGeometry(0.02, 10, 8), { p: [x, y, 0.016] }), berry);
+  return g;
+}
+
 interface WeaponRig {
   obj: THREE.Group;
   back: THREE.Group;
@@ -663,7 +802,9 @@ function addClassGear(
   arms: { L: THREE.Object3D; R: THREE.Object3D },
   classId: ClassId,
   tierName = "common",
-  unarmed = false
+  unarmed = false,
+  /** The Yulekeeper weapons: the class's weapon done in candy cane. */
+  candy = false
 ): WeaponRig {
   const tier = WEAPON_TIER[tierName] ?? WEAPON_TIER.common;
   const back = new THREE.Group();
@@ -686,10 +827,34 @@ function addClassGear(
     blade.lineTo(-0.045, 0.5);
     blade.closePath();
     const bladeGeo = new THREE.ExtrudeGeometry(blade, { depth: 0.02, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.008, bevelSegments: 1 });
-    add(obj, baked(bladeGeo, { p: [0, 0, -0.01] }), charMat(tier.metal, { spec: 0.7 }));
-    add(obj, baked(new RoundedBoxGeometry(0.22, 0.05, 0.055, 2, 0.018), { p: [0, 0.045, 0] }), charMat(GOLD, { spec: 0.4 }));
-    add(obj, baked(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 10), { p: [0, -0.03, 0] }), charMat(WOOD));
-    add(obj, baked(new THREE.SphereGeometry(0.036, 12, 10), { p: [0, -0.1, 0] }), charMat(GOLD, { spec: 0.4 }));
+    if (candy) {
+      // peppermint steel: a white blade with red bands slanting across both faces, a holly guard,
+      // and a little striped crook for a grip
+      add(obj, baked(bladeGeo, { p: [0, 0, -0.01] }), charMat(CANDY_WHITE, { spec: 0.75 }));
+      for (const y of [0.09, 0.19, 0.29, 0.39]) {
+        const band = new THREE.Shape();
+        band.moveTo(-0.05, y);
+        band.lineTo(0.05, y + 0.045);
+        band.lineTo(0.05, y + 0.08);
+        band.lineTo(-0.05, y + 0.035);
+        band.closePath();
+        add(obj, baked(new THREE.ExtrudeGeometry(band, { depth: 0.04, bevelEnabled: false }), { p: [0, 0, -0.02] }), charMat(CANDY_RED, { spec: 0.6 }));
+      }
+      add(obj, baked(new RoundedBoxGeometry(0.22, 0.05, 0.055, 2, 0.018), { p: [0, 0.045, 0] }), charMat(HOLLY, { spec: 0.3 }));
+      addHolly(obj, [0, 0.05, 0.03], 0.9);
+      addBell(obj, [0.1, 0.03, 0.0], 0.7);
+      const grip = canePath(0.12, 0.04, 0.1);
+      const g = new THREE.Group();
+      g.position.set(0, 0.03, 0);
+      g.rotation.z = Math.PI; // the crook hangs below the fist
+      obj.add(g);
+      addCandy(g, grip, 0.022, 3);
+    } else {
+      add(obj, baked(bladeGeo, { p: [0, 0, -0.01] }), charMat(tier.metal, { spec: 0.7 }));
+      add(obj, baked(new RoundedBoxGeometry(0.22, 0.05, 0.055, 2, 0.018), { p: [0, 0.045, 0] }), charMat(GOLD, { spec: 0.4 }));
+      add(obj, baked(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 10), { p: [0, -0.03, 0] }), charMat(WOOD));
+      add(obj, baked(new THREE.SphereGeometry(0.036, 12, 10), { p: [0, -0.1, 0] }), charMat(GOLD, { spec: 0.4 }));
+    }
     back.rotation.z = Math.PI - 0.5; // slung blade-down across the back
     back.position.y = 0.44;
     back.position.x = -0.14;
@@ -704,11 +869,29 @@ function addClassGear(
     );
     add(torso, baked(cape, { s: [1, 1, 0.86] }), charMat(0xc8402f));
     // staff: origin at the grip, head along +Y
-    add(obj, baked(new THREE.CylinderGeometry(0.02, 0.024, 0.8, 10), { p: [0, 0.1, 0] }), charMat(WOOD));
-    add(obj, baked(new THREE.TorusGeometry(0.065, 0.02, 8, 18, Math.PI * 1.5), { p: [0, 0.55, 0], r: [0, 0, -Math.PI * 0.25] }), charMat(GOLD, { spec: 0.4 }));
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), new THREE.MeshBasicMaterial({ color: tier.glow }));
-    orb.position.set(0, 0.55, 0);
-    obj.add(orb);
+    if (candy) {
+      // a great candy cane; a warm bauble hangs from the crook on a gold thread, with a bow at the neck
+      const cane = new THREE.Group();
+      cane.position.y = -0.3;
+      obj.add(cane);
+      addCandy(cane, canePath(0.78, 0.085, 0.35), 0.026, 7);
+      add(obj, baked(new THREE.CylinderGeometry(0.0035, 0.0035, 0.1, 4), { p: [0.17, 0.5, 0] }), charMat(GOLD, { spec: 0.6 }));
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 12), new THREE.MeshBasicMaterial({ color: 0xffd36b }));
+      orb.position.set(0.17, 0.42, 0);
+      obj.add(orb);
+      add(obj, baked(new THREE.CylinderGeometry(0.014, 0.018, 0.02, 10), { p: [0.17, 0.475, 0] }), charMat(GOLD, { spec: 0.8 }));
+      // ribbon bow tied below the crook
+      const ribbon = charMat(HOLLY, { spec: 0.3 });
+      for (const sx of [-1, 1]) add(obj, baked(new THREE.SphereGeometry(0.04, 12, 8), { p: [sx * 0.045, 0.43, 0], s: [1.2, 0.7, 0.45] }), ribbon);
+      for (const sx of [-1, 1]) add(obj, baked(new THREE.CapsuleGeometry(0.012, 0.07, 4, 8), { p: [sx * 0.02, 0.37, 0], r: [0, 0, sx * 0.35], s: [1.4, 1, 0.5] }), ribbon);
+      add(obj, baked(new THREE.SphereGeometry(0.022, 10, 8), { p: [0, 0.43, 0] }), charMat(BERRY, { spec: 0.5 }));
+    } else {
+      add(obj, baked(new THREE.CylinderGeometry(0.02, 0.024, 0.8, 10), { p: [0, 0.1, 0] }), charMat(WOOD));
+      add(obj, baked(new THREE.TorusGeometry(0.065, 0.02, 8, 18, Math.PI * 1.5), { p: [0, 0.55, 0], r: [0, 0, -Math.PI * 0.25] }), charMat(GOLD, { spec: 0.4 }));
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), new THREE.MeshBasicMaterial({ color: tier.glow }));
+      orb.position.set(0, 0.55, 0);
+      obj.add(orb);
+    }
     back.rotation.z = -0.5;
     back.position.y = 0.14;
     arms.R.add(hand);
@@ -728,10 +911,35 @@ function addClassGear(
       blade.quadraticCurveTo(0.05, 0.2, 0, 0.36);
       blade.quadraticCurveTo(-0.03, 0.2, -0.032, 0.04);
       const geo = new THREE.ExtrudeGeometry(blade, { depth: 0.016, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 1 });
-      add(into, baked(geo, { p: [0, 0, -0.008] }), charMat(tier.metal, { spec: 0.75 }));
-      add(into, baked(new RoundedBoxGeometry(0.13, 0.035, 0.045, 2, 0.012), { p: [0, 0.035, 0] }), charMat(tier.glow, { spec: 0.5 }));
-      add(into, baked(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 10), { p: [0, -0.03, 0] }), charMat(0x2c2350));
-      add(into, baked(new THREE.SphereGeometry(0.028, 10, 8), { p: [0, -0.085, 0] }), charMat(tier.glow, { spec: 0.5 }));
+      if (candy) {
+        // peppermint leaf: white with red bands, a holly guard and a striped grip curling into a crook
+        add(into, baked(geo, { p: [0, 0, -0.008] }), charMat(CANDY_WHITE, { spec: 0.75 }));
+        for (const [y, w] of [
+          [0.08, 0.038],
+          [0.16, 0.036],
+          [0.24, 0.026],
+        ]) {
+          const band = new THREE.Shape();
+          band.moveTo(-w, y);
+          band.lineTo(w, y + 0.03);
+          band.lineTo(w, y + 0.055);
+          band.lineTo(-w, y + 0.025);
+          band.closePath();
+          add(into, baked(new THREE.ExtrudeGeometry(band, { depth: 0.032, bevelEnabled: false }), { p: [0, 0, -0.016] }), charMat(CANDY_RED, { spec: 0.6 }));
+        }
+        add(into, baked(new RoundedBoxGeometry(0.13, 0.035, 0.045, 2, 0.012), { p: [0, 0.035, 0] }), charMat(HOLLY, { spec: 0.3 }));
+        addHolly(into, [0, 0.04, 0.025], 0.65);
+        const g = new THREE.Group();
+        g.position.set(0, 0.02, 0);
+        g.rotation.z = Math.PI;
+        into.add(g);
+        addCandy(g, canePath(0.09, 0.03, 0.1), 0.019, 2.5);
+      } else {
+        add(into, baked(geo, { p: [0, 0, -0.008] }), charMat(tier.metal, { spec: 0.75 }));
+        add(into, baked(new RoundedBoxGeometry(0.13, 0.035, 0.045, 2, 0.012), { p: [0, 0.035, 0] }), charMat(tier.glow, { spec: 0.5 }));
+        add(into, baked(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 10), { p: [0, -0.03, 0] }), charMat(0x2c2350));
+        add(into, baked(new THREE.SphereGeometry(0.028, 10, 8), { p: [0, -0.085, 0] }), charMat(tier.glow, { spec: 0.5 }));
+      }
     };
     dagger(obj);
     // its twin stays sheathed across the small of the back
@@ -760,12 +968,32 @@ function addClassGear(
       add(quiver, baked(new THREE.ConeGeometry(0.018, 0.06, 6), { p: [dx, 0.18, 0] }), charMat(0xf4f1e8));
     }
     // bow: grip at the origin, limbs along Z, belly toward -Y (forward when the arm is raised)
-    const arc = new THREE.TorusGeometry(0.3, 0.018, 8, 24, Math.PI * 0.8);
-    arc.rotateZ(Math.PI * 0.1);
-    arc.rotateY(Math.PI / 2);
-    arc.rotateX(Math.PI);
-    arc.translate(0, 0.24, 0);
-    add(obj, baked(arc, {}), charMat(tier.wood));
+    const bend = (g: THREE.BufferGeometry) => g.rotateZ(Math.PI * 0.1).rotateY(Math.PI / 2).rotateX(Math.PI).translate(0, 0.24, 0);
+    if (candy) {
+      // two candy limbs, each ending in a little crook, bound at a holly grip with a bell
+      const limb = candyTube(new ArcXY(0, 0, 0.3, 0, Math.PI * 0.8), 0.021, 6);
+      add(obj, bend(limb.core), charMat(CANDY_WHITE, { spec: 0.55 }));
+      add(obj, bend(limb.stripe), charMat(CANDY_RED, { spec: 0.55 }));
+      for (const [a, dir] of [
+        [0, 1],
+        [Math.PI * 0.8, -1],
+      ] as const) {
+        // a small curl at each tip, turning outward
+        const tip = new THREE.Vector2(Math.cos(a) * 0.3, Math.sin(a) * 0.3);
+        const out = new THREE.Vector2(Math.cos(a), Math.sin(a));
+        const c = tip.clone().addScaledVector(out, 0.035);
+        const start = Math.atan2(tip.y - c.y, tip.x - c.x);
+        const curl = candyTube(new ArcXY(c.x, c.y, 0.035, start, start + dir * Math.PI * 1.1), 0.017, 1, 24);
+        add(obj, bend(curl.core), charMat(CANDY_WHITE, { spec: 0.55 }));
+        add(obj, bend(curl.stripe), charMat(CANDY_RED, { spec: 0.55 }));
+      }
+      add(obj, baked(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 12), { p: [0, -0.06, 0], r: [Math.PI / 2, 0, 0] }), charMat(HOLLY, { spec: 0.2 }));
+      addHolly(obj, [0, -0.09, 0], 0.75, 0).rotation.x = Math.PI / 2;
+      addBell(obj, [0, -0.08, 0.05], 0.7);
+    } else {
+      const arc = new THREE.TorusGeometry(0.3, 0.018, 8, 24, Math.PI * 0.8);
+      add(obj, baked(bend(arc), {}), charMat(tier.wood));
+    }
     add(obj, baked(new THREE.CylinderGeometry(0.004, 0.004, 0.56, 4), { r: [Math.PI / 2, 0, 0], p: [0, 0.062, 0] }), charMat(0xf4f1e8));
     back.rotation.set(0, Math.PI / 2, -0.5);
     back.position.set(-0.04, 0.3, -0.19);
@@ -804,6 +1032,8 @@ interface GearLook {
   metal?: boolean;
   /** The Santa suit: fur trim, a black belt, and a floppy hat with a bobble. */
   santa?: boolean;
+  /** The Yulekeeper set: pine green and holly red, with gold bells. */
+  yule?: boolean;
 }
 
 const LEATHER = 0x9a6238;
@@ -826,6 +1056,10 @@ const GEAR_LOOKS: Record<string, GearLook> = {
   santa_hat: { kind: "cap", main: 0xd62f3a, trim: 0xfffaf2, santa: true },
   santa_coat: { kind: "tunic", main: 0xd62f3a, trim: 0xfffaf2, santa: true },
   santa_pants: { kind: "pants", main: 0xd62f3a, trim: 0xfffaf2, santa: true },
+  // the Yulekeeper set, earned from Nan Holly: green first, red second, gold bells, and no white fur
+  yule_cap: { kind: "cap", main: HOLLY, trim: 0xc92c3a, yule: true },
+  yule_tunic: { kind: "tunic", main: HOLLY, trim: 0xc92c3a, yule: true },
+  yule_leggings: { kind: "pants", main: HOLLY, trim: 0xc92c3a, yule: true },
 };
 const RARITY_TINT: Record<string, number> = { common: 0xb9b3a6, uncommon: 0x6fbf6a, rare: 0x5aa0ff, epic: 0xb07bff, legendary: 0xffb84a };
 
@@ -926,6 +1160,26 @@ function addHeadGear(head: THREE.Object3D, look: GearLook) {
     add(head, baked(new THREE.ConeGeometry(HAT_R * 0.78, 0.5, 20), { p: [0.1, HAT_R * 1.0, -0.02], r: [0, 0, -0.5] }), main);
     add(head, baked(new THREE.ConeGeometry(0.15, 0.36, 16), { p: [0.36, HAT_R * 1.05, -0.03], r: [0, 0, -1.85] }), main);
     add(head, baked(new THREE.SphereGeometry(0.095, 16, 12), { p: [0.55, HAT_R * 0.88, -0.03] }), trim);
+  } else if (look.yule) {
+    // a knitted red band, a green point that sweeps back off the crown with a bell on the end,
+    // and a sprig of holly tucked in at the side
+    add(head, hatBand(0.44, 0.045), trim);
+    for (let i = 0; i < 18; i++) {
+      // ribbing on the band
+      const a = (i / 18) * Math.PI * 2;
+      const r = Math.sqrt(HAT_R * HAT_R - (0.44 * HEAD_R) ** 2) + 0.037;
+      add(head, baked(new THREE.CapsuleGeometry(0.01, 0.04, 3, 6), { p: [Math.sin(a) * r, 0.44 * HEAD_R, Math.cos(a) * r] }), trim);
+    }
+    const tip = new THREE.CubicBezierCurve3(
+      new THREE.Vector3(0, HAT_R * 0.75, -0.02),
+      new THREE.Vector3(0, HAT_R * 1.3, -0.05),
+      new THREE.Vector3(0, HAT_R * 1.35, -0.26),
+      new THREE.Vector3(0, HAT_R * 1.02, -0.42)
+    );
+    add(head, taperedTube(tip, (u) => 0.03 + 0.19 * Math.pow(1 - u, 1.15), 24, 20), main);
+    const end = tip.getPoint(1);
+    addBell(head, [end.x, end.y - 0.02, end.z], 1.25);
+    addHolly(head, [HAT_R * 0.55, 0.47 * HEAD_R, HAT_R * 0.78], 1.15, 0.25).rotation.y = 0.6;
   } else if (kind === "cap") {
     add(head, hatBand(0.44, 0.03), trim);
     // short stiff peak over the brow
@@ -1002,7 +1256,9 @@ function addChestGear(torso: THREE.Object3D, arms: THREE.Object3D[], look: GearL
     kind === "vest" ? Math.PI * 2 - 0.84 : Math.PI * 2
   );
   main.side = THREE.DoubleSide; // open at the hem and down a vest's front
-  cover.push(add(torso, baked(body, { s: [1.1, 1, 0.9] }), main));
+  // the Yulekeeper tunic is a touch deeper, so the shirt's waist band can't show through at the front
+  const depth = look.yule ? 0.97 : 0.9;
+  cover.push(add(torso, baked(body, { s: [1.1, 1, depth] }), main));
   if (kind === "vest") {
     // bound edges down the opening, and a pocket
     for (const s of [-1, 1]) {
@@ -1012,8 +1268,8 @@ function addChestGear(torso: THREE.Object3D, arms: THREE.Object3D[], look: GearL
     cover.push(add(torso, baked(new THREE.TorusGeometry(0.2 * grow, 0.014, 6, 32, Math.PI * 2 - 0.84), { p: [0, 0.08, 0], r: [Math.PI / 2, 0, Math.PI / 2 + 0.42], s: [1.1, 1, 0.9] }), trim));
   } else {
     // belt and buckle
-    cover.push(add(torso, baked(new THREE.TorusGeometry(0.2 * grow, 0.02, 8, 36), { p: [0, 0.085, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1.5, 0.9] }), charMat(look.santa ? 0x1d1a22 : kind === "tunic" ? 0x6a4124 : 0x3d3a4a)));
-    cover.push(add(torso, baked(new THREE.BoxGeometry(0.07, 0.06, 0.03), { p: [0, 0.085, 0.2 * grow * 0.9 + 0.012] }), look.santa ? charMat(GOLD, { spec: 0.9 }) : kind === "tunic" ? trim : charMat(look.gem ?? look.trim, { spec: 0.9 })));
+    cover.push(add(torso, baked(new THREE.TorusGeometry(0.2 * grow, 0.02, 8, 36), { p: [0, 0.085, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1.5, 0.9] }), charMat(look.santa ? 0x1d1a22 : look.yule ? look.trim : kind === "tunic" ? 0x6a4124 : 0x3d3a4a)));
+    cover.push(add(torso, baked(new THREE.BoxGeometry(0.07, 0.06, 0.03), { p: [0, 0.085, 0.2 * grow * 0.9 + 0.012] }), look.santa || look.yule ? charMat(GOLD, { spec: 0.9 }) : kind === "tunic" ? trim : charMat(look.gem ?? look.trim, { spec: 0.9 })));
     if (look.santa) {
       // fur down the front, and a fat fur hem and collar
       cover.push(add(torso, baked(new THREE.CapsuleGeometry(0.028, 0.3, 6, 10), { p: [0, 0.2, 0.172], r: [-0.26, 0, 0] }), trim));
@@ -1021,7 +1277,18 @@ function addChestGear(torso: THREE.Object3D, arms: THREE.Object3D[], look: GearL
       cover.push(add(torso, baked(new THREE.TorusGeometry(0.085, 0.034, 8, 24), { p: [0, 0.41, 0], r: [Math.PI / 2, 0, 0] }), trim));
     } else if (kind === "tunic") cover.push(add(torso, baked(new THREE.TorusGeometry(hemR * grow, 0.016, 6, 36), { p: [0, hem, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1, 0.9] }), trim));
   }
-  if (kind === "tunic" && !look.santa) {
+  if (look.yule) {
+    // a red collar, three gold bells down the front, and the sash's tails hanging at the hip
+    cover.push(add(torso, baked(new THREE.TorusGeometry(0.085, 0.026, 8, 24), { p: [0, 0.41, 0], r: [Math.PI / 2, 0, 0] }), trim));
+    for (const [y, r] of [
+      [0.33, 0.14],
+      [0.25, 0.162],
+      [0.17, 0.18],
+    ])
+      addBell(torso, [0, y + 0.03, r * grow * depth + 0.014], 0.62).rotation.x = -0.2;
+    for (const s of [-1, 1])
+      cover.push(add(torso, baked(new THREE.CapsuleGeometry(0.022, 0.09, 4, 8), { p: [0.11 + s * 0.022, 0.02, 0.17], r: [0.2, 0, s * 0.18], s: [1.3, 1, 0.5] }), trim));
+  } else if (kind === "tunic" && !look.santa) {
     // laced collar
     cover.push(add(torso, baked(new THREE.ConeGeometry(0.06, 0.13, 3), { p: [0, 0.34, 0.132], r: [Math.PI + 0.32, 0, 0], s: [1, 1, 0.3] }), trim));
   }
@@ -1035,11 +1302,12 @@ function addChestGear(torso: THREE.Object3D, arms: THREE.Object3D[], look: GearL
     }
   } else {
     for (const arm of arms) {
-      if (look.santa) {
-        // red sleeves to the wrist with fur cuffs
-        add(arm, baked(new THREE.SphereGeometry(0.074, 16, 12), {}), main);
-        add(arm, baked(new THREE.CylinderGeometry(0.07, 0.09, 0.2, 18), { p: [0, -0.09, 0] }), main);
-        add(arm, baked(new THREE.TorusGeometry(0.084, 0.03, 8, 18), { p: [0, -0.195, 0], r: [Math.PI / 2, 0, 0] }), trim);
+      if (look.santa || look.yule) {
+        // sleeves to the wrist: fur cuffs on the Santa coat, a slim red cuff on the Yulekeeper tunic
+        // (the Yulekeeper sleeve is a little fuller, so the shirt's own sleeve band stays hidden under it)
+        add(arm, baked(new THREE.SphereGeometry(look.yule ? 0.088 : 0.074, 16, 12), {}), main);
+        add(arm, baked(look.yule ? new THREE.CylinderGeometry(0.088, 0.104, 0.2, 18) : new THREE.CylinderGeometry(0.07, 0.09, 0.2, 18), { p: [0, -0.09, 0] }), main);
+        add(arm, baked(new THREE.TorusGeometry(look.yule ? 0.1 : 0.084, look.santa ? 0.03 : 0.018, 8, 18), { p: [0, -0.195, 0], r: [Math.PI / 2, 0, 0] }), trim);
       } else add(arm, baked(new THREE.TorusGeometry(0.07, 0.02, 8, 18), { p: [0, 0.0, 0], r: [Math.PI / 2, 0, 0] }), kind === "vest" ? trim : main);
     }
   }
@@ -1053,7 +1321,15 @@ function addLegGear(leg: THREE.Object3D, look: GearLook) {
     // full-length legs tucked into the shoe
     add(leg, baked(new THREE.CylinderGeometry(0.104, 0.128, 0.18, 20), { p: [0, -0.055, 0] }), main);
     add(leg, baked(new THREE.CylinderGeometry(0.09, 0.1, 0.2, 18), { p: [0, -0.2, 0] }), main);
-    add(leg, baked(new THREE.TorusGeometry(0.094, look.santa ? 0.03 : 0.016, 8, 18), { p: [0, -0.285, 0.005], r: [Math.PI / 2, 0, 0] }), trim);
+    add(leg, baked(new THREE.TorusGeometry(0.094, look.santa ? 0.03 : 0.016, 8, 18), { p: [0, -0.285, 0.005], r: [Math.PI / 2, 0, 0] }), look.yule ? charMat(GOLD, { spec: 0.8 }) : trim);
+    if (look.yule) {
+      // red stripes up to the knee, and a bell at each ankle
+      for (const y of [-0.13, -0.185, -0.24]) {
+        const r = 0.096 + (-0.1 - y) * 0.05; // just proud of the shin, which widens toward the ankle
+        add(leg, baked(new THREE.CylinderGeometry(r - 0.0006, r + 0.0006, 0.026, 18), { p: [0, y, 0] }), trim);
+      }
+      addBell(leg, [0, -0.27, 0.1], 0.75);
+    }
     return;
   }
   // greaves: padded thigh, a shin plate and a knee cap
@@ -1165,7 +1441,7 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
 
   const chestCover = chestLook ? addChestGear(torso, arms, chestLook) : [];
 
-  const weapon = addClassGear(torso, { L: arms[0], R: arms[1] }, opts.classId, ITEMS[opts.weapon ?? ""]?.rarity, opts.weapon === "");
+  const weapon = addClassGear(torso, { L: arms[0], R: arms[1] }, opts.classId, ITEMS[opts.weapon ?? ""]?.rarity, opts.weapon === "", !!opts.weapon?.startsWith("yule_"));
 
   /* head */
   const head = new THREE.Group();
@@ -1679,6 +1955,297 @@ export function animateMount(root: THREE.Group, moving: number, t: number) {
   (root.userData.head as THREE.Mesh).rotation.x = Math.sin(t * 13) * 0.06 * moving;
 }
 
+type MobFace = "default" | "jolly" | "icing" | "ember";
+
+/** A mob's painted face, on a plane facing +Z. */
+function mobFace(style: MobFace, eye: string, size = 0.52) {
+  const faceCanvas = document.createElement("canvas");
+  faceCanvas.width = faceCanvas.height = 128;
+  const ctx = faceCanvas.getContext("2d")!;
+  ctx.lineCap = "round";
+  if (style === "ember") {
+    // glowing coals for eyes under a heavy scowl, and a crack of fire for a mouth
+    for (const [x, s] of [
+      [38, 1],
+      [90, -1],
+    ]) {
+      const g = ctx.createRadialGradient(x, 62, 2, x, 62, 18);
+      g.addColorStop(0, "#fff3b0");
+      g.addColorStop(0.45, "#ffb03a");
+      g.addColorStop(1, "rgba(255,80,20,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(x, 62, 18, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffe48a";
+      ctx.beginPath();
+      ctx.ellipse(x, 63, 8, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#120e14";
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(x - 16 * s, 40);
+      ctx.lineTo(x + 14 * s, 50);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "#ff8a3c";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(44, 96);
+    for (let i = 1; i <= 6; i++) ctx.lineTo(44 + i * 7, i % 2 ? 90 : 97);
+    ctx.stroke();
+  } else if (style === "icing") {
+    // piped icing: round eyes, cross little brows, and a wobbly frown
+    for (const [x, s] of [
+      [40, 1],
+      [88, -1],
+    ]) {
+      ctx.fillStyle = "#fffaf2";
+      ctx.beginPath();
+      ctx.arc(x, 62, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#3a2218";
+      ctx.beginPath();
+      ctx.arc(x + 2 * s, 64, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#fffaf2";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(x - 14 * s, 38);
+      ctx.lineTo(x + 10 * s, 46);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "#fffaf2";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(46, 98);
+    ctx.quadraticCurveTo(64, 84, 82, 98);
+    ctx.stroke();
+  } else {
+    for (const x of [38, 90]) {
+      ctx.fillStyle = eye;
+      ctx.beginPath();
+      ctx.ellipse(x, 60, 11, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(x - 3, 54, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = style === "jolly" ? "rgba(255,190,200,0.8)" : "rgba(255,120,140,0.55)";
+    ctx.beginPath();
+    ctx.ellipse(20, 82, 10, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(108, 82, 10, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (style === "jolly") {
+      // a big open grin
+      ctx.fillStyle = "#33203a";
+      ctx.beginPath();
+      ctx.moveTo(48, 76);
+      ctx.quadraticCurveTo(64, 104, 80, 76);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#ff8aa0";
+      ctx.beginPath();
+      ctx.ellipse(64, 89, 7, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = "#33203a";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(64, 78, 9, 0.15, Math.PI - 0.15);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(faceCanvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+}
+
+/** A wavy line of piped icing from `a` to `b`, lying on a surface that faces +Z. */
+function icingLine(a: THREE.Vector3, b: THREE.Vector3, waves: number, amp = 0.018) {
+  const dir = b.clone().sub(a);
+  const side = new THREE.Vector3(-dir.y, dir.x, 0).normalize();
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= waves * 6; i++) {
+    const u = i / (waves * 6);
+    pts.push(a.clone().addScaledVector(dir, u).addScaledVector(side, Math.sin(u * waves * Math.PI * 2) * amp));
+  }
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), waves * 12, 0.014, 6, false);
+}
+
+/** The Gingerbrute: a stomping gingerbread man, centred on its middle, about one unit tall. */
+function gingerbreadBody(): THREE.Group {
+  const body = new THREE.Group();
+  const dough = charMat(0xc47a3e, { spec: 0.15 });
+  const icing = charMat(0xfffaf2, { spec: 0.3 });
+  const c = body;
+  // pillowy cookie: flat front to back
+  add(c, baked(new THREE.SphereGeometry(0.24, 24, 16), { p: [0, 0.31, 0], s: [1, 0.95, 0.45] }), dough);
+  add(c, baked(new RoundedBoxGeometry(0.46, 0.44, 0.2, 4, 0.09), { p: [0, -0.04, 0] }), dough);
+  const limbs: [number, number, number, number, "arm" | "leg"][] = [
+    // x, y, z-rotation, length: arms swinging out low like a brawler's, legs planted wide
+    [-0.3, 0.06, -1.05, 0.2, "arm"],
+    [0.3, 0.06, 1.05, 0.2, "arm"],
+    [-0.14, -0.33, -0.2, 0.16, "leg"],
+    [0.14, -0.33, 0.2, 0.16, "leg"],
+  ];
+  // icing zigzags across each wrist and ankle, piped on the front face
+  const icingZ = 0.088;
+  for (const [x, y, rz, len, kind] of limbs) {
+    add(c, baked(new THREE.CapsuleGeometry(0.095, len, 6, 14), { p: [x, y, 0], r: [0, 0, rz], s: [1, 1, 0.9] }), dough);
+    const axis = new THREE.Vector3(-Math.sin(rz), Math.cos(rz), 0);
+    // point the axis toward the hand or foot
+    if (kind === "arm" ? axis.x * x < 0 : axis.y > 0) axis.negate();
+    const w = new THREE.Vector3(x, y, icingZ).addScaledVector(axis, len / 2 + 0.01);
+    const across = new THREE.Vector3(-axis.y, axis.x, 0).multiplyScalar(0.085);
+    add(c, icingLine(w.clone().sub(across), w.clone().add(across), 3), icing);
+  }
+  add(c, baked(new THREE.TorusGeometry(0.205, 0.013, 6, 40), { p: [0, 0.31, 0.06], s: [1, 0.95, 1] }), icing);
+  [0xe0404a, 0x3fae6a, 0xe0404a].forEach((col, i) => {
+    add(c, baked(new THREE.SphereGeometry(0.042, 12, 10), { p: [0, 0.1 - i * 0.12, 0.105], s: [1, 0.9, 0.7] }), charMat(col, { spec: 0.7 }));
+  });
+  const face = mobFace("icing", "", 0.36);
+  face.position.set(0, 0.3, 0.11);
+  c.add(face);
+  return body;
+}
+
+/** A loop of gold tinsel, ragged with little foil spikes, for wrapping round a body. */
+function tinselLoop(radius: number, tube: number, y: number, tilt: THREE.Euler, color: number) {
+  const g = new THREE.Group();
+  g.position.y = y;
+  g.rotation.copy(tilt);
+  add(g, baked(new THREE.TorusGeometry(radius, tube, 8, 48), { r: [Math.PI / 2, 0, 0] }), charMat(color, { spec: 0.9 }));
+  const spikes: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 90; i++) {
+    const a = (i / 90) * Math.PI * 2;
+    const k = (i * 2654435761) % 1000 / 1000;
+    const out = new THREE.Vector3(Math.cos(a), (k - 0.5) * 1.4, Math.sin(a)).normalize();
+    const p = new THREE.Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius).addScaledVector(out, tube * 0.9);
+    const sp = new THREE.OctahedronGeometry(tube * 0.75, 0);
+    sp.scale(0.45, 1.6, 0.45);
+    sp.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), out));
+    sp.translate(p.x, p.y, p.z);
+    spikes.push(sp);
+  }
+  add(g, mergeGeometries(spikes)!, charMat(color, { spec: 1 }));
+  return g;
+}
+
+/** A string of fairy lights that twinkle on their own. */
+function fairyLights(radius: number, y: number, tilt: THREE.Euler) {
+  const g = new THREE.Group();
+  g.position.y = y;
+  g.rotation.copy(tilt);
+  add(g, baked(new THREE.TorusGeometry(radius, 0.008, 6, 48), { r: [Math.PI / 2, 0, 0] }), charMat(0x1f5a32));
+  const colors = [0xff4a5a, 0xffd23f, 0x4ad0ff, 0x6dff8a];
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + 0.2;
+    const mat = new THREE.MeshBasicMaterial({ color: colors[i % 4] });
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), mat);
+    bulb.scale.set(0.85, 1.2, 0.85);
+    bulb.position.set(Math.cos(a) * radius, -0.025, Math.sin(a) * radius);
+    const base = new THREE.Color(colors[i % 4]);
+    const dim = base.clone().multiplyScalar(0.35);
+    bulb.onBeforeRender = () => {
+      const on = Math.sin(performance.now() / 260 + i * 2.1) > -0.2;
+      mat.color.copy(on ? base : dim);
+    };
+    g.add(bulb);
+  }
+  return g;
+}
+
+/** The Christmas mobs' extras, added to the standard cube body. */
+function dressYuleMob(type: string, body: THREE.Object3D) {
+  if (type === "jolly_slime") {
+    // a cap of snow dripping over the edges, and a tiny green hat with a white bobble
+    const snow = charMat(0xf6fbff, { spec: 0.35 });
+    add(body, new RoundedBoxGeometry(0.8, 0.11, 0.8, 3, 0.05).translate(0, 0.31, 0), snow);
+    // x, z, length of each drip, round the four sides
+    const drips: [number, number, number][] = [
+      [-0.24, 0.39, 0.06],
+      [0.06, 0.4, 0.1],
+      [0.28, 0.39, 0.05],
+      [0.39, -0.12, 0.08],
+      [0.39, 0.2, 0.05],
+      [-0.39, 0.0, 0.07],
+      [-0.1, -0.39, 0.09],
+    ];
+    for (const [x, z, len] of drips) add(body, baked(new THREE.CapsuleGeometry(0.035, len, 4, 8), { p: [x, 0.27 - len / 2, z] }), snow);
+    const hat = new THREE.Group();
+    hat.position.set(0.12, 0.38, -0.04);
+    hat.rotation.z = -0.35;
+    hat.scale.setScalar(1.3);
+    body.add(hat);
+    add(hat, baked(new THREE.ConeGeometry(0.13, 0.3, 18), { p: [0, 0.15, 0] }), charMat(HOLLY, { spec: 0.15 }));
+    add(hat, baked(new THREE.TorusGeometry(0.125, 0.035, 8, 20), { p: [0, 0.01, 0], r: [Math.PI / 2, 0, 0] }), snow);
+    add(hat, baked(new THREE.SphereGeometry(0.05, 12, 10), { p: [0, 0.31, 0] }), snow);
+  } else if (type === "tinsel_mite") {
+    // a prism mite done up for the season: a crystal on top, tinsel and fairy lights round its middle
+    add(body, baked(new THREE.OctahedronGeometry(0.13, 0), { p: [0, 0.42, 0], s: [0.8, 1.3, 0.8] }), charMat(0xc9b8ff, { spec: 0.9 }));
+    for (const s of [-1, 1]) add(body, baked(new THREE.OctahedronGeometry(0.07, 0), { p: [s * 0.16, 0.37, -0.05], r: [0, 0, s * 0.5], s: [0.8, 1.3, 0.8] }), charMat(0xa8d8ff, { spec: 0.9 }));
+    // the face stays clear: gold tinsel round the brow, red round the hem, the lights strung below
+    body.add(tinselLoop(0.44, 0.045, 0.24, new THREE.Euler(0, 0, 0.12), 0xffcf4d));
+    body.add(tinselLoop(0.44, 0.038, -0.2, new THREE.Euler(0, 0, -0.1), 0xff5a66));
+    body.add(fairyLights(0.47, -0.28, new THREE.Euler(0, 0, 0.06)));
+  } else if (type === "coalheart") {
+    // soot-black and lumpy, with embers glowing in the cracks, fists like coal scuttles,
+    // and a sack of stolen presents slung over its shoulder
+    const soot = charMat(0x1f1a22, { spec: 0.25 });
+    const lumps: [number, number, number, number][] = [
+      [0.3, 0.3, 0.2, 0.12],
+      [-0.33, 0.25, 0.1, 0.1],
+      [0.36, -0.15, -0.2, 0.11],
+      [-0.2, 0.33, -0.25, 0.1],
+    ];
+    for (const [x, y, z, r] of lumps) add(body, baked(new THREE.DodecahedronGeometry(r, 0), { p: [x, y, z] }), soot);
+    const ember = new THREE.MeshBasicMaterial({ color: 0xff7a2a });
+    const cracks: [number, number, number, number, number][] = [
+      [-0.2, -0.16, 0.38, 0.5, 0.16],
+      [0.22, 0.2, 0.38, -0.7, 0.12],
+      [0.25, -0.2, 0.38, 0.3, 0.1],
+      [0.38, 0.05, 0.1, 1.1, 0.18],
+      [-0.38, -0.1, -0.05, -0.9, 0.15],
+    ];
+    for (const [x, y, z, rot, len] of cracks) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.018, 0.018), ember);
+      m.position.set(x, y, z);
+      if (Math.abs(x) > 0.37) m.rotation.set(rot, Math.PI / 2, 0);
+      else m.rotation.z = rot;
+      body.add(m);
+    }
+    // one arm hangs at its side, the other is raised over the shoulder holding the sack
+    const fist = charMat(0x2c2530, { spec: 0.3 });
+    add(body, baked(new THREE.CapsuleGeometry(0.1, 0.14, 6, 12), { p: [-0.44, -0.08, 0.04], r: [0, 0, -0.25] }), soot);
+    add(body, baked(new THREE.SphereGeometry(0.12, 14, 10), { p: [-0.48, -0.24, 0.06] }), fist);
+    add(body, baked(new THREE.CapsuleGeometry(0.1, 0.14, 6, 12), { p: [0.42, 0.24, -0.1], r: [-0.7, 0, -0.35] }), soot);
+    add(body, baked(new THREE.SphereGeometry(0.12, 14, 10), { p: [0.36, 0.4, -0.28] }), fist);
+    const sack = new THREE.Group();
+    sack.position.set(0.18, 0.28, -0.46);
+    sack.rotation.z = -0.35;
+    body.add(sack);
+    add(sack, baked(new THREE.SphereGeometry(0.3, 20, 16), { s: [1, 1.05, 0.85] }), charMat(0xb3895a, { spec: 0.05 }));
+    add(sack, baked(new THREE.TorusGeometry(0.11, 0.035, 8, 18), { p: [0, 0.27, 0], r: [Math.PI / 2, 0, 0] }), charMat(0x7a5634));
+    const gifts: [number, number, number, number, number][] = [
+      [-0.08, 0.36, 0.02, 0xe0404a, 0.3],
+      [0.09, 0.38, -0.03, 0x3fae6a, -0.4],
+      [0.0, 0.44, 0.05, 0xffcf4d, 0.1],
+    ];
+    for (const [x, y, z, col, rot] of gifts) {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      g.rotation.set(0.2, rot, rot * 0.5);
+      sack.add(g);
+      add(g, new RoundedBoxGeometry(0.13, 0.13, 0.13, 2, 0.02), charMat(col, { spec: 0.3 }));
+      const ribbon = charMat(col === 0xffcf4d ? 0xe0404a : 0xffcf4d, { spec: 0.6 });
+      add(g, new THREE.BoxGeometry(0.135, 0.135, 0.03), ribbon);
+      add(g, new THREE.BoxGeometry(0.03, 0.135, 0.135), ribbon);
+    }
+  }
+}
+
 export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): THREE.Group {
   const root = new THREE.Group();
   let color = 0x7fe0a4;
@@ -1701,6 +2268,10 @@ export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): 
     frost_colossus: [0x6fb4ff, 1.8],
     glass_acolyte: [0xbfe6ff, 1.25],
     prism_sentinel: [0xd6b8ff, 1.5],
+    jolly_slime: [0xe2343f, 1],
+    gingerbrute: [0xc47a3e, 1.15],
+    tinsel_mite: [0x93b6ff, 1.05],
+    coalheart: [0x2a2430, 1.55],
   };
   if (looks[type]) [color, scale] = looks[type];
   if (type === "hollow_warden" || isBoss) {
@@ -1710,14 +2281,21 @@ export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): 
   }
   if (isElite) scale *= 1.25;
 
-  const body = new THREE.Mesh(new RoundedBoxGeometry(0.74, 0.66, 0.74, 5, 0.16), charMat(color, { spec: 0.35 }));
+  // the Gingerbrute is a cookie, not a cube: it stands a unit tall and stomps on its own legs
+  const ginger = type === "gingerbrute";
+  const body: THREE.Object3D = ginger ? gingerbreadBody() : new THREE.Mesh(new RoundedBoxGeometry(0.74, 0.66, 0.74, 5, 0.16), charMat(color, { spec: type === "coalheart" ? 0.15 : 0.35 }));
   body.castShadow = true;
-  body.position.y = 0.33 * scale;
+  const half = ginger ? 0.49 : 0.33;
+  body.position.y = half * scale;
   body.scale.setScalar(scale);
   root.add(body);
   root.userData.body = body;
-  root.userData.bodyY = 0.33 * scale;
+  root.userData.bodyY = half * scale;
   root.userData.bodyScale = scale;
+  // where the name tag floats, for models that are not the usual cube
+  if (ginger) root.userData.tagY = 1.55;
+  if (type === "coalheart") root.userData.tagY = 1.9 * (isElite ? 1.25 : 1);
+  dressYuleMob(type, body);
 
   if (type === "glass_seraph") {
     // a gold halo and six panes of glass fanned out behind it, three a side
@@ -1737,38 +2315,11 @@ export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): 
       }
   }
 
-  const faceCanvas = document.createElement("canvas");
-  faceCanvas.width = faceCanvas.height = 128;
-  const ctx = faceCanvas.getContext("2d")!;
-  for (const x of [38, 90]) {
-    ctx.fillStyle = eye;
-    ctx.beginPath();
-    ctx.ellipse(x, 60, 11, 15, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#fff";
-    ctx.beginPath();
-    ctx.arc(x - 3, 54, 4.5, 0, Math.PI * 2);
-    ctx.fill();
+  if (!ginger) {
+    const face = mobFace(type === "coalheart" ? "ember" : type === "jolly_slime" ? "jolly" : "default", eye);
+    face.position.set(0, 0.02, 0.375);
+    body.add(face);
   }
-  ctx.fillStyle = "rgba(255,120,140,0.55)";
-  ctx.beginPath();
-  ctx.ellipse(20, 82, 10, 6, 0, 0, Math.PI * 2);
-  ctx.ellipse(108, 82, 10, 6, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#33203a";
-  ctx.lineWidth = 4;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.arc(64, 78, 9, 0.15, Math.PI - 0.15);
-  ctx.stroke();
-  const tex = new THREE.CanvasTexture(faceCanvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const face = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.52, 0.52),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
-  );
-  face.position.set(0, 0.02, 0.375);
-  body.add(face);
 
   const shadow = new THREE.Mesh(
     new THREE.CircleGeometry(0.42 * scale, 20),

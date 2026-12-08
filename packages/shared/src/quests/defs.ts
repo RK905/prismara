@@ -1,5 +1,6 @@
 import type { ClassId } from "../constants.js";
 import { ITEMS } from "../items/defs.js";
+import { yuleActive } from "../season.js";
 
 export type QuestObjective =
   | { type: "kill"; mob: string; count: number; label: string }
@@ -23,6 +24,8 @@ export interface QuestDef {
   level: number;
   /** Quest that must be finished first. */
   requires?: string;
+  /** Only offered, tracked and progressed while this season is on (see `questInSeason`). */
+  seasonal?: "yule";
   summary: string;
   offer: string[];
   waiting: string;
@@ -168,6 +171,94 @@ export const QUESTS: Record<string, QuestDef> = {
     objectives: [{ type: "kill", mob: "hollow_warden", count: 1, label: "Defeat the Hollow Warden" }],
     rewards: { xp: 650, shards: 300, items: [{ itemId: "prism_mail", qty: 1 }] },
   },
+
+  // ── The Stolen Yule: Nan Holly, beside the Christmas tree, all December (Eastern)
+  yule_presents: {
+    id: "yule_presents",
+    name: "Presents Gone Missing",
+    giver: "nan_holly",
+    level: 1,
+    seasonal: "yule",
+    summary: "Jolly Slimes have run off with the town's presents. Catch eight of them in Sunveil Meadows.",
+    offer: [
+      "Oh, thank goodness, a young pair of legs! Every present under this tree has gone walking.",
+      "Red slimes in little hats, bouncing off down the south road with them. Catch eight of the rascals for me, dear?",
+    ],
+    waiting: "Eight Jolly Slimes, dear. Red as holly berries, you can't miss them in the snow.",
+    complete: [
+      "Eight! And not a ribbon crushed. Well, hardly.",
+      "I knitted this cap for my grandson, but he's off adventuring. It'll keep your ears warm.",
+    ],
+    objectives: [{ type: "kill", mob: "jolly_slime", count: 8, label: "Defeat Jolly Slimes" }],
+    rewards: { xp: 180, shards: 60, items: [{ itemId: "yule_cap", qty: 1 }] },
+  },
+  yule_gingerbread: {
+    id: "yule_gingerbread",
+    name: "Gingerbread Uprising",
+    giver: "nan_holly",
+    level: 4,
+    seasonal: "yule",
+    requires: "yule_presents",
+    summary: "Nan Holly's gingerbread men have marched off into the meadow. Bring back six crumbs.",
+    offer: [
+      "I may have overdone the spice this year. The whole tray got up and stomped out the door.",
+      "They're out in the meadow now, picking fights. Bring me six crumbs and I'll know they've been dealt with.",
+    ],
+    waiting: "Six Gingerbread Crumbs. They crumble easy, for all their stomping.",
+    complete: [
+      "Six crumbs, and they still smell lovely. Shame, really.",
+      "Here, I finished this tunic last night. Green as the tree, and the bells are real gold.",
+    ],
+    objectives: [{ type: "collect", itemId: "gingerbread_crumb", count: 6 }],
+    rewards: { xp: 320, shards: 90, items: [{ itemId: "yule_tunic", qty: 1 }] },
+  },
+  yule_tinsel: {
+    id: "yule_tinsel",
+    name: "Tinsel Trouble",
+    giver: "nan_holly",
+    level: 6,
+    seasonal: "yule",
+    requires: "yule_gingerbread",
+    summary: "Prism Mites have wrapped themselves in the town's tinsel. Defeat eight and bring back five Lost Presents.",
+    offer: [
+      "Now the mites have got into the decorations. They've wound the tinsel round themselves like scarves.",
+      "Knock eight of them down by the crystal outcrop, and bring home five of the presents still out there.",
+    ],
+    waiting: "Eight Tinsel Mites and five Lost Presents. Follow the twinkling, dear.",
+    complete: [
+      "Five more presents for under the tree. You're a treasure.",
+      "These leggings will keep the snow off. Striped, of course. It's Christmas.",
+    ],
+    objectives: [
+      { type: "kill", mob: "tinsel_mite", count: 8, label: "Defeat Tinsel Mites" },
+      { type: "collect", itemId: "lost_present", count: 5 },
+    ],
+    rewards: { xp: 520, shards: 140, items: [{ itemId: "yule_leggings", qty: 1 }] },
+  },
+  yule_coalheart: {
+    id: "yule_coalheart",
+    name: "The Coalheart",
+    giver: "nan_holly",
+    level: 7,
+    seasonal: "yule",
+    requires: "yule_tinsel",
+    summary: "The Coalheart is behind all of it. Find it in the north-west of Sunveil Meadows and defeat it.",
+    offer: [
+      "I've worked it out. Every bit of mischief leads back to one sooty great brute with a sack over its shoulder.",
+      "The Coalheart, they call it. It's in the far corner of the meadow, past the trees. Take friends, and a warm drink.",
+    ],
+    waiting: "The Coalheart hides in the north-west of Sunveil. Look for the glowing eyes.",
+    complete: [
+      "You did it! And all the presents come home for Christmas.",
+      "I had this made for whoever saved Yule. I rather hoped it would be you.",
+    ],
+    objectives: [{ type: "kill", mob: "coalheart", count: 1, label: "Defeat the Coalheart" }],
+    rewards: {
+      xp: 900,
+      shards: 300,
+      classItem: { bladewarden: "yule_blade", embermage: "yule_staff", pathfinder: "yule_bow", duskblade: "yule_dagger" },
+    },
+  },
 };
 
 export const turnInNpc = (q: QuestDef) => q.turnIn ?? q.giver;
@@ -197,9 +288,16 @@ export function questReady(q: QuestDef, entry: QuestEntry | undefined, inventory
   return q.objectives.every((o, i) => p[i] >= objectiveTarget(o));
 }
 
-/** Why a quest can't be accepted yet, or null if it can. */
-export function questBlocker(q: QuestDef, state: QuestState, level: number): string | null {
+/** False for a seasonal quest while its season is off: it is not offered, tracked or advanced. */
+export function questInSeason(q: QuestDef, now: number): boolean {
+  if (q.seasonal === "yule") return yuleActive(now);
+  return true;
+}
+
+/** Why a quest can't be accepted yet, or null if it can. `now` is the server's clock. */
+export function questBlocker(q: QuestDef, state: QuestState, level: number, now: number): string | null {
   if (state[q.id]) return "Already taken";
+  if (!questInSeason(q, now)) return "Out of season";
   if (q.requires && state[q.requires]?.status !== "done") return "Locked";
   if (level < q.level) return `Requires level ${q.level}`;
   return null;
@@ -212,12 +310,13 @@ export function npcQuest(
   npcId: string,
   state: QuestState,
   level: number,
-  inventory: { itemId: string; qty: number }[]
+  inventory: { itemId: string; qty: number }[],
+  now: number
 ): { status: NpcQuestStatus; quest: QuestDef | null } {
-  const all = Object.values(QUESTS);
+  const all = Object.values(QUESTS).filter((q) => questInSeason(q, now));
   const ready = all.find((q) => turnInNpc(q) === npcId && questReady(q, state[q.id], inventory));
   if (ready) return { status: "turnin", quest: ready };
-  const offer = all.find((q) => q.giver === npcId && !questBlocker(q, state, level));
+  const offer = all.find((q) => q.giver === npcId && !questBlocker(q, state, level, now));
   if (offer) return { status: "offer", quest: offer };
   const waiting = all.find((q) => turnInNpc(q) === npcId && state[q.id]?.status === "active");
   if (waiting) return { status: "waiting", quest: waiting };

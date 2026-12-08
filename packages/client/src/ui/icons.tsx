@@ -101,6 +101,34 @@ const GLYPHS: Record<string, ReactElement> = {
       <path d="M9.500 4.500c4-1 8.500 1.500 10.500 6.500-2.500-2.500-6-3.800-8.500-3.500z" fill="#cdd6e8" stroke="#24183a" strokeWidth="1.400" strokeLinejoin="round" />
     </>
   ),
+  gift: (
+    <>
+      <path d="M4 9h16v12H4z" fill="#e0404a" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M3 6.5h18V10H3z" fill="#e0404a" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M12 6.5V21" stroke="#ffd23f" strokeWidth="2.4" />
+      <path d="M12 6.5C10 3 6.5 3.5 7.5 6.2M12 6.5c2-3.500 5.500-3 4.500-.3" fill="none" stroke="#24183a" strokeWidth="1.4" strokeLinecap="round" />
+    </>
+  ),
+  cookie: (
+    <>
+      <path d="M12 3a3 3 0 0 1 2.400 4.800L19 10.500l-1 2.500-3.500-1 1.500 8.500h-3L12 16l-1 4.500H8l1.500-8.500-3.500 1-1-2.500 4.600-2.700A3 3 0 0 1 12 3z" fill="#c8844a" stroke="#24183a" strokeWidth="1.3" strokeLinejoin="round" />
+      <path d="M9 11.500h6M9.500 14h5" stroke="#fff6ea" strokeWidth="1.2" strokeLinecap="round" />
+    </>
+  ),
+  tinsel: (
+    <>
+      <path d="M3 8c3 4 6 4 9 0s6-4 9 0M3 15c3 4 6 4 9 0s6-4 9 0" fill="none" stroke="#24183a" strokeWidth="3.200" strokeLinecap="round" />
+      <path d="M3 8c3 4 6 4 9 0s6-4 9 0M3 15c3 4 6 4 9 0s6-4 9 0" fill="none" stroke="#ffd23f" strokeWidth="1.600" strokeLinecap="round" />
+      <circle cx="7.500" cy="11" r="1.300" fill="#ff5a66" />
+      <circle cx="16.500" cy="18" r="1.300" fill="#6fd0ff" />
+    </>
+  ),
+  coal: (
+    <>
+      <path d="m6 7 6-3.500L19 7l2 6-4 6.500H8L3 13z" fill="#3a3340" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M9 10.500 12 13l3.500-2" fill="none" stroke="#ff8a3c" strokeWidth="1.400" strokeLinecap="round" />
+    </>
+  ),
   gem: (
     <path d="M6 4h12l3.5 5L12 21 2.5 9z" fill="#8fe3ff" stroke="#24183a" strokeWidth="1.4" strokeLinejoin="round" />
   ),
