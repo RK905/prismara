@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Cut the promo videos from promo/raw clips, promo/audio voice lines and the music bed.
 
-    python3 promo/build.py [trailer|reel1|reel2|reel3|xmas-trailer|xmas-short1|xmas-short2|xmas-short3|community|xmas-trailer-thumb ...]
+    python3 promo/build.py [trailer|reel1|reel2|reel3|xmas-trailer|xmas-short1|xmas-short2|xmas-short3|community|xmas-trailer-thumb
+                            |class-<bladewarden|embermage|pathfinder|duskblade>[-short] ...]
                                                                 (no names: every video and thumbnail)
+
+Name the videos you want: with no names every video is cut again, and the ones already posted change.
 
 Each video is a list of shots (clip, start, length, caption) and a list of voice lines with the
 second they start at. Output goes to promo/out. Every end card carries the URL and the QR code.
@@ -202,6 +205,73 @@ COMMUNITY = {
     "music_gain": 0.4,
     "music_from": 10,
 }
+# Class spotlights: one trailer and one Short per class. Clips: <key>_intro (the character runs up to the camera
+# in Emberfall) and <key>_show (one take against the Cinder Drake, every skill used). casts are the seconds in
+# <key>_show where skills 1-5 land, from the in-game cast log; each skill's line and name come in on its cast,
+# or just after the line before it ends.
+CLASSES = {
+    "bladewarden": ("bw", "Bladewarden", "Melee Tank / DPS",
+                    [("Core Slash", 0.51), ("Prism Cleave", 2.31), ("Shatter Smash", 4.61), ("Aegis Guard", 6.41), ("Ward Dash", 10.81)]),
+    "embermage": ("em", "Embermage", "Ranged Magic",
+                  [("Ember Bolt", 0.40), ("Solar Nova", 1.99), ("Prism Beam", 4.50), ("Flame Ward", 6.60), ("Ash Blink", 9.21)]),
+    "pathfinder": ("pf", "Pathfinder", "Ranged Physical",
+                   [("Quick Shot", 0.41), ("Rain Volley", 1.95), ("Piercing Mark", 4.58), ("Snare Trap", 6.62), ("Trail Roll", 9.23)]),
+    "duskblade": ("db", "Duskblade", "Melee Rogue",
+                  [("Twin Fang", 0.51), ("Dusk Flurry", 2.01), ("Shadow Fang", 5.00), ("Smoke Veil", 7.23), ("Shade Step", 10.62)]),
+}
+INTRO = (0.1, 5.25)  # the run in, and the skill at the end of it
+SHOW = (0.1, 13.8)   # the whole fight, uncut
+# how much of the fight's width a Short shows (see fit()): the ranged classes kite, so they show more
+TALL_FIT = {"embermage": 1.7, "pathfinder": 1.7}
+
+
+def class_video(cls, tall):
+    """A class spotlight, built when it is asked for: it needs the voice lines' lengths."""
+    key, name, role, skills = CLASSES[cls]
+    w, h = (1080, 1920) if tall else (1920, 1080)
+    shots = [(f"{key}_intro", INTRO[0], INTRO[1], None, 1),
+             (f"{key}_show", SHOW[0], SHOW[1], None, f"fit:{TALL_FIT.get(cls, 2.0)}" if tall else 1)]
+    first = f"{key}_h" if tall else f"{key}_t"
+    voice = [(first, 0.2)]
+    size, y = (84, TALL_CAPTION_Y) if tall else (64, 0.80)
+    # the class name and role over the run in: at the top of a Short, low on a trailer
+    overlays = [(name.upper(), 0.4, INTRO[1] - 0.6, 120 if tall else 110, 0.09 if tall else 0.66),
+                (role, 0.8, INTRO[1] - 1.0, 60 if tall else 56, 0.155 if tall else 0.79)]
+    free = 0.2 + speech(first) + 0.12
+    for i, (skill, cast) in enumerate(skills):
+        at = max(INTRO[1] + cast - SHOW[0] - 0.15, free)
+        said = speech(f"{key}_k{i + 1}")
+        voice.append((f"{key}_k{i + 1}", round(at, 2)))
+        overlays.append((skill, round(at, 2), round(said + 0.35, 2), size, y))
+        free = at + said + 0.12
+    t = INTRO[1] + SHOW[1]
+    assert free < t + 0.3, f"{cls}: the skill lines run {free - t:.2f}s past the fight"
+    if not tall:
+        # what comes after the first fights, for everyone
+        shots += [("raid_enter", 1.2, 2.5, "Dungeons", 1), ("boss_a", 8.2, 2.6, "Raids", 1)]
+        voice.append(("g1", t + 0.3))
+        t += 5.1
+    voice += [(f"{key}_e", t + 0.3), ("cta", t + 0.3 + speech(f"{key}_e") + 0.4)]
+    return {
+        "size": (w, h),
+        "shots": shots,
+        "end": (f"{key}_show", 0.5, 9.0),
+        "tagline": f"{name}  •  {role}",
+        "voice": voice,
+        "cta": True,
+        "overlays": overlays,
+        "music_gain": 0.45,
+        "music_from": 4 if tall else 0,
+    }
+
+
+def speech(line):
+    """Seconds of speech in a voice line: the file less the quiet at its end."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                          os.path.join(AUDIO, line + ".mp3")], check=True, capture_output=True, text=True).stdout
+    return float(out) - 0.2
+
+
 VIDEOS = {
     "trailer": TRAILER,
     "reel1": REEL1,
@@ -212,6 +282,8 @@ VIDEOS = {
     "xmas-short2": XMAS_SHORT2,
     "xmas-short3": XMAS_SHORT3,
     "community": COMMUNITY,
+    **{f"class-{c}": (lambda c=c: class_video(c, False)) for c in CLASSES},
+    **{f"class-{c}-short": (lambda c=c: class_video(c, True)) for c in CLASSES},
 }
 # the trailer's YouTube thumbnail: (clip, second, headline, badge)
 THUMBS = {"xmas-trailer-thumb": ("xmas_aerial", 4.5, "Christmas\nin Lumerus", "FREE EVENT")}
@@ -329,6 +401,7 @@ def end_card(name, spec, w, h, tagline="Beta opening soon", cta=False):
 
 def build(name):
     v = VIDEOS[name]
+    v = v() if callable(v) else v
     w, h = v["size"]
     os.makedirs(TMP, exist_ok=True)
     os.makedirs(OUT, exist_ok=True)

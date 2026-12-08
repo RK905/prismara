@@ -174,6 +174,51 @@ lumerus, browser mmo, free mmo, mmorpg, indie game, game dev, community, feedbac
 
 ---
 
+## Class spotlights (evergreen)
+
+Not Christmas videos: one trailer (1920×1080, about 33 s) and one Short (1080×1920, about 28 s) per class. Each opens on the character running up to the camera with the class name and role. Then one uncut fight against the Cinder Drake in Emberfall, where the voice names each skill as it lands and the name comes up on screen. The trailers add a few seconds of dungeons and the raid. They end on the usual card: play.lumerus.app, the QR code and "Like • Comment • Subscribe".
+
+| Class | Role | Trailer | Short |
+|-------|------|---------|-------|
+| Bladewarden | Melee Tank / DPS | `lumerus-class-bladewarden.mp4` | `lumerus-class-bladewarden-short.mp4` |
+| Embermage | Ranged Magic | `lumerus-class-embermage.mp4` | `lumerus-class-embermage-short.mp4` |
+| Pathfinder | Ranged Physical | `lumerus-class-pathfinder.mp4` | `lumerus-class-pathfinder-short.mp4` |
+| Duskblade | Melee Rogue | `lumerus-class-duskblade.mp4` | `lumerus-class-duskblade-short.mp4` |
+
+Render them by name: `python3 promo/build.py class-bladewarden class-bladewarden-short ...`. Running `build.py` with no names cuts every video again, the ones already posted included.
+
+**When to post.** One class a week, starting in a quiet week between the Christmas posts (first: around December 15th): the trailer and the Short on the same day. Then post them again into January, when the Christmas videos stop. Post the Short on its own day if the week is busy.
+
+**Titles**
+- Trailer: `The <Class> | Lumerus class spotlight (free browser MMO)`
+- Short: `Meet the <Class>: every skill in 25 seconds #Shorts`
+
+**Description** (swap the class, role and skills)
+```
+Meet the Bladewarden, the melee tank / DPS of Lumerus: a free MMO you play right in your browser. No download.
+
+Skills: Core Slash, Prism Cleave, Shatter Smash, Aegis Guard, Ward Dash.
+
+Play free: https://play.lumerus.app
+
+Which class are you playing first? Tell us in the comments, and subscribe for the other classes!
+```
+
+Skills per class, for the description:
+- Embermage: Ember Bolt, Solar Nova, Prism Beam, Flame Ward, Ash Blink
+- Pathfinder: Quick Shot, Rain Volley, Piercing Mark, Snare Trap, Trail Roll
+- Duskblade: Twin Fang, Dusk Flurry, Shadow Fang, Smoke Veil, Shade Step
+
+**Tags**
+lumerus, browser mmo, free mmo, mmorpg, browser game, no download, class guide, <class name>, skills, voxel game, free to play (add `shorts` for the Shorts)
+
+**Pinned comment**
+"Bladewarden, Embermage, Pathfinder or Duskblade: which one are you? 👇"
+
+The fights were filmed at level 20 in the Prism gear, on a copy of the dev database. The Pathfinder ("Wren") was made there for the video.
+
+---
+
 ## How the footage was made
 
 All footage was recorded from a local build off the game canvas, with no HUD, no login screen and no shop or payment pages. The fights were filmed with the Bladewarden in the Yulekeeper set, on a copy of the dev database. The game ran in headless Chrome on the GPU at a steady 60 fps and was recorded at 30 fps. A hidden browser tab throttles the game to a few frames a second, which made the first Mage footage stutter. The ball drop was filmed on a rehearsal clock.
