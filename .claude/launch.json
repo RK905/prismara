@@ -4,14 +4,34 @@
     {
       "name": "server",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@lumerus/server", "dev"],
+      "runtimeArgs": [
+        "--filter",
+        "@lumerus/server",
+        "dev"
+      ],
       "port": 2567
     },
     {
       "name": "client",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@lumerus/client", "dev"],
+      "runtimeArgs": [
+        "--filter",
+        "@lumerus/client",
+        "dev"
+      ],
       "port": 5173
+    },
+    {
+      "name": "server-newyear",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "LUMERUS_NOW=2026-12-31T23:57:20-05:00",
+        "pnpm",
+        "--filter",
+        "@lumerus/server",
+        "dev"
+      ],
+      "port": 2567
     }
   ]
 }

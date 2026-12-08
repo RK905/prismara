@@ -3,6 +3,7 @@ import { CLASSES, type SkillDef } from "../classes/defs.js";
 import { ITEMS, type EquipSlot, type ItemDef } from "../items/defs.js";
 import type { AssistantState } from "../professions/assistant.js";
 import { normalizeCores, type CoreState } from "../raid/defs.js";
+import type { Worn } from "../cashshop/defs.js";
 
 /** Long-term character growth beyond level and gear. Stored as one JSON blob per character. */
 export interface CharacterProgress {
@@ -34,6 +35,8 @@ export interface CharacterProgress {
   cores: CoreState;
   /** Raid currency. Only core shards cost it. */
   sigils: number;
+  /** Cash shop cosmetics this character has switched on. */
+  worn: Worn;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -56,6 +59,7 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
         }
       : null,
     design: typeof raw?.design === "string" ? raw.design : null,
+    worn: { outfit: raw?.worn?.outfit ?? null, mount: raw?.worn?.mount ?? null, aura: raw?.worn?.aura ?? null },
     enchantCharges: Math.max(0, Math.min(30, Math.floor(raw?.enchantCharges ?? 0))),
     cores: normalizeCores(raw?.cores),
     sigils: Math.max(0, Math.floor(raw?.sigils ?? 0)),
@@ -255,8 +259,10 @@ export interface MountDef {
   /** Body and accent colours for the simple mount model. */
   color: number;
   accent: number;
-  /** Item that teaches it. */
+  /** Item that teaches it. Empty for a cash shop mount, which the account owns instead. */
   itemId: string;
+  /** Which model to draw; the plain four-legged one when missing. */
+  model?: "reindeer";
   description: string;
 }
 
@@ -269,6 +275,16 @@ export const MOUNTS: Record<string, MountDef> = {
     accent: 0xfff3e0,
     itemId: "fox_whistle",
     description: "A quick-footed fox that answers a silver whistle.",
+  },
+  reindeer: {
+    id: "reindeer",
+    name: "Reindeer",
+    speedMul: 1.6,
+    color: 0x9a6a44,
+    accent: 0xf3e2c8,
+    itemId: "",
+    model: "reindeer",
+    description: "A red-nosed reindeer from the cash shop.",
   },
 };
 

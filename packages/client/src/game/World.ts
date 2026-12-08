@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { Festive } from "./festive";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -51,13 +52,16 @@ import {
   type ClientMessage,
   type MapDef,
   type MapId,
+  COSMETICS,
+  type CashShopState,
+  type SeasonTheme,
 } from "@lumerus/shared";
 import { gameServerUrl, loadDesignImage } from "../net/api";
 import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
 import { coarsePointer, Input, type PadAction } from "./input";
 import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, makeNameTag, setShirtDesign, triggerAttack, type AttackStyle } from "./characters";
-import { BORDER, buildTerrain, disposeGroup, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
+import { BORDER, buildTerrain, disposeGroup, setWinterTown, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
 import { spriteTexture } from "./textures";
 
 type DamageFloater = {
@@ -100,12 +104,15 @@ const SKY: Record<Biome, Look> = {
   cavern: { top: "#1a1240", horizon: "#6a4fa8", bottom: "#2a1f4a", fog: [22, 70], hemi: [0xb7a4ff, 0x2a1f4a, 1.2], sun: [0xd8c8ff, 1.4], motes: 0xb89cff, bloom: 0.55, clouds: false },
   ember: { top: "#5a2a3a", horizon: "#ffb27a", bottom: "#ffd9b0", fog: [34, 88], hemi: [0xffd9c0, 0x5a3a34, 1.45], sun: [0xffc48a, 2.2], motes: 0xff9a4a, bloom: 0.5, clouds: false },
   frost: { top: "#6fa8e8", horizon: "#e6f4ff", bottom: "#f6fbff", fog: [30, 82], hemi: [0xe6f3ff, 0x9fb4c8, 1.7], sun: [0xf2f8ff, 2.0], motes: 0xffffff, bloom: 0.38, clouds: true },
+  night: { top: "#050818", horizon: "#2b2f72", bottom: "#0b1030", fog: [34, 110], hemi: [0xb4c0ff, 0x1c1c40, 1.25], sun: [0xcdd8ff, 1.3], motes: 0xffffff, bloom: 0.42, clouds: false },
   glass: { top: "#0c1638", horizon: "#86b8ff", bottom: "#182448", fog: [26, 78], hemi: [0xdcecff, 0x2a3558, 1.5], sun: [0xf0f6ff, 1.7], motes: 0xeaf4ff, bloom: 0.6, clouds: false },
   forge: { top: "#1c0c10", horizon: "#a8442a", bottom: "#2c1414", fog: [20, 66], hemi: [0xffb08a, 0x3a1a16, 1.15], sun: [0xffc8a0, 1.4], motes: 0xff8a3a, bloom: 0.62, clouds: false },
 };
 
 /** How far a rider sits above the ground. */
 const RIDE_HEIGHT = 0.5;
+/** Riders sit a little higher on the taller cash shop mounts. */
+const rideHeight = (mountId: string) => (MOUNTS[mountId]?.model === "reindeer" ? 0.62 : RIDE_HEIGHT);
 
 /** Half-width of the player for wall collision. Must stay above the camera's side probes. */
 const BODY_RADIUS = 0.3;
@@ -177,6 +184,9 @@ export class World {
 
   playerMeshes = new Map<string, THREE.Group>();
   mountMeshes = new Map<string, THREE.Group>();
+  festive = new Festive();
+  /** Server calendar time minus this machine's clock, so countdowns agree for everyone. */
+  private clockOffset = 0;
   mobMeshes = new Map<string, THREE.Group>();
   dropMeshes = new Map<string, THREE.Group>();
   /** Drops near us, as the server last described them. They are not part of the synced state. */
@@ -239,7 +249,7 @@ export class World {
     this.motes = this.makeMotes();
     this.scene.add(this.motes, this.clouds);
 
-    this.scene.add(this.terrainGroup, this.entityGroup, this.fxGroup, this.portalGroup);
+    this.scene.add(this.terrainGroup, this.entityGroup, this.fxGroup, this.portalGroup, this.festive.group);
 
     // Post: subtle bloom so glow blocks, drops and skill FX pop.
     this.composer = new EffectComposer(this.renderer);
@@ -429,7 +439,11 @@ export class World {
     this.localId = room.sessionId;
     useStore.getState().setMapId(mapId);
 
-    room.onMessage("map_meta", (msg: { mapId: MapId; channel?: number; size: MapDef["size"]; safeZone: boolean; voxels: string }) => {
+    room.onMessage("map_meta", (msg: { mapId: MapId; channel?: number; size: MapDef["size"]; safeZone: boolean; voxels: string; season?: SeasonTheme; now?: number; dropAt?: number }) => {
+      this.clockOffset = (msg.now ?? Date.now()) - Date.now();
+      setWinterTown(!!msg.season);
+      this.festive.setScene(msg.mapId, msg.season ?? "", msg.dropAt ?? 0, Date.now() + this.clockOffset);
+      useStore.getState().setSeason({ theme: msg.season ?? "", dropAt: msg.dropAt ?? 0, offset: this.clockOffset });
       if (msg.channel) {
         this.channel = msg.channel;
         localStorage.setItem("lumerus_channel", String(msg.channel));
@@ -455,6 +469,7 @@ export class World {
       useStore.getState().showBanner(msg.mapId);
     });
 
+    room.onMessage("cashshop", (msg: CashShopState) => useStore.getState().setCash(msg));
     room.onMessage("inventory", (msg) => useStore.getState().setInventory(msg.inventory, msg.equipment, msg.shards));
     // 4010: this character was opened in another window, which now holds it
     room.onLeave((code) => {
@@ -732,12 +747,14 @@ export class World {
         useStore.getState().setDead(!!p.dead);
       }
       mesh.userData.mountId = p.mount || "";
-      mesh.userData.target = new THREE.Vector3(p.x, p.y + (p.mount ? RIDE_HEIGHT : 0), p.z);
+      mesh.userData.aura = p.aura || "";
+      mesh.userData.target = new THREE.Vector3(p.x, p.y + (p.mount ? rideHeight(p.mount) : 0), p.z);
       mesh.userData.yaw = p.yaw;
       mesh.userData.anim = p.anim;
     });
     for (const [id, mesh] of this.playerMeshes) {
       if (!id.startsWith("npc_") && !seenPlayers.has(id)) {
+        this.festive.syncAura(id, "", null);
         this.entityGroup.remove(mesh);
         this.playerMeshes.delete(id);
         const mount = this.mountMeshes.get(id);
@@ -865,6 +882,7 @@ export class World {
     this.updateCamera(dt);
     this.updateFloaters(dt);
     this.updateAmbient(t);
+    this.festive.update(dt, t, this.localPos, Date.now() + this.clockOffset);
     if (this.frame % 2 === 0) this.drawMinimap();
     this.composer.render();
   };
@@ -881,7 +899,7 @@ export class World {
     const def = MOUNTS[want];
     if (!def) return;
     if (!mount) {
-      mount = createMountMesh(def.color, def.accent);
+      mount = createMountMesh(def.color, def.accent, def.model);
       mount.userData.mountId = want;
       mount.userData.last = rider.position.clone();
       this.mountMeshes.set(id, mount);
@@ -891,7 +909,7 @@ export class World {
     const speed = Math.hypot(rider.position.x - last.x, rider.position.z - last.z);
     last.copy(rider.position);
     mount.userData.moving = THREE.MathUtils.lerp(mount.userData.moving ?? 0, speed > 0.01 ? 1 : 0, 0.2);
-    mount.position.set(rider.position.x, rider.position.y - RIDE_HEIGHT, rider.position.z);
+    mount.position.set(rider.position.x, rider.position.y - rideHeight(want), rider.position.z);
     mount.rotation.y = rider.rotation.y;
     mount.visible = rider.visible;
     animateMount(mount, mount.userData.moving, t);
@@ -909,9 +927,12 @@ export class World {
     if (!me || me.dead) return;
     const store = useStore.getState();
     if (me.mount) return this.send({ type: "mount", mountId: null });
-    const mountId = store.progress.mounts[0];
+    // the cash shop mount this character has picked, or else the first one it has learned
+    const picked = store.cash.worn.mount && store.cash.owned.includes(store.cash.worn.mount) ? COSMETICS[store.cash.worn.mount]?.mountId : undefined;
+    const mountId = picked ?? store.progress.mounts[0];
     if (!mountId) return store.showToast("You don't have a mount yet");
-    if (me.level < MOUNT_LEVEL) return store.showToast(`Riding requires level ${MOUNT_LEVEL}`);
+    // a bought mount can be ridden from level 1
+    if (!picked && me.level < MOUNT_LEVEL) return store.showToast(`Riding requires level ${MOUNT_LEVEL}`);
     this.send({ type: "mount", mountId });
   }
 
@@ -920,9 +941,10 @@ export class World {
     for (const [id, mesh] of this.playerMeshes) {
       const riding = !mesh.userData.npc && !!mesh.userData.mountId;
       if (!mesh.userData.npc) this.syncMount(id, mesh, t);
+      if (!mesh.userData.npc) this.festive.syncAura(id, mesh.userData.aura ?? "", mesh);
       if (id === this.localId) {
         mesh.position.copy(this.localPos);
-        if (riding) mesh.position.y += RIDE_HEIGHT;
+        if (riding) mesh.position.y += rideHeight(mesh.userData.mountId);
         mesh.rotation.y = lerpAngle(mesh.rotation.y, this.facing, 1 - Math.pow(0.0001, dt));
         const moving = Math.hypot(this.velocity.x, this.velocity.z) > 0.1;
         // the mount does the running; the rider sits still
@@ -1223,6 +1245,8 @@ export class World {
       this.camera.position.x += (Math.random() - 0.5) * k2;
       this.camera.position.y += (Math.random() - 0.5) * k2;
     }
+    // on Midnight Plaza the camera tips up, so the ball on its pole is in view without craning
+    if (this.map?.id === "midnight_plaza") target.y += 3.5;
     this.camera.lookAt(target);
   }
 
@@ -1482,7 +1506,10 @@ export class World {
   private dressLocal() {
     const mesh = this.playerMeshes.get(this.localId);
     if (!mesh) return;
-    const d = this.previewDesign ?? this.wornDesign;
+    // a cash shop outfit covers the shirt, painted design and all; trying a design on in the tailor still shows it
+    const chest = (this.room?.state as any)?.players?.get(this.localId)?.chest;
+    const covered = Object.values(COSMETICS).some((c) => c.outfit?.chest === chest);
+    const d = this.previewDesign ?? (covered ? null : this.wornDesign);
     setShirtDesign(mesh, d?.tex ?? null, d?.sleeve);
   }
 
@@ -1945,6 +1972,7 @@ export class World {
   /* --------------------------------------------------------------- inputs */
 
   private clearEntities() {
+    this.festive.clearAuras();
     for (const m of this.playerMeshes.values()) this.entityGroup.remove(m);
     for (const m of this.mobMeshes.values()) this.entityGroup.remove(m);
     for (const m of this.dropMeshes.values()) this.entityGroup.remove(m);

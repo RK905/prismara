@@ -9,11 +9,14 @@ import { designRouter } from "./designs/routes.js";
 import { GameRoom } from "./rooms/GameRoom.js";
 import { worldStats } from "./stats.js";
 import { safe } from "./safe.js";
+import { shopRouter } from "./shop/routes.js";
 
 const PORT = Number(process.env.PORT || 2567);
 
 const app = express();
 app.use(cors());
+// before the JSON parser: the payment webhook has to see its body untouched
+app.use("/api/shop", shopRouter);
 app.use(express.json());
 app.get("/health", (_req, res) => res.json({ ok: true, name: "lumerus" }));
 app.use("/api/auth", authRouter);

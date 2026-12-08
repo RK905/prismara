@@ -45,7 +45,7 @@ export interface ChannelInfo {
 export const VOXEL_SIZE = 1;
 
 export type ClassId = "bladewarden" | "embermage" | "pathfinder" | "duskblade";
-export type MapId = "solhaven" | "sunveil" | "housing" | "guild_house" | "hollow_prism" | "emberfall" | "frostmere" | "cinder_vault" | "glass_cathedral";
+export type MapId = "solhaven" | "sunveil" | "housing" | "guild_house" | "hollow_prism" | "emberfall" | "frostmere" | "cinder_vault" | "glass_cathedral" | "midnight_plaza";
 
 export const CLASS_LABELS: Record<ClassId, string> = {
   bladewarden: "Bladewarden",
@@ -64,4 +64,5 @@ export const MAP_LABELS: Record<MapId, string> = {
   frostmere: "Frostmere Reach",
   cinder_vault: "Cinder Vault",
   glass_cathedral: "Glass Cathedral",
+  midnight_plaza: "Midnight Plaza",
 };

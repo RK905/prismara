@@ -15,13 +15,14 @@
     "@colyseus/core": "^0.15.57",
     "@colyseus/schema": "^2.0.36",
     "@colyseus/ws-transport": "^0.15.3",
-    "@prisma/client": "^6.1.0",
     "@lumerus/shared": "workspace:*",
+    "@prisma/client": "^6.1.0",
     "bcryptjs": "^2.4.3",
+    "colyseus": "^0.15.57",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
-    "colyseus": "^0.15.57"
+    "stripe": "^23.2.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import type { ClassId } from "@lumerus/shared";
 import { CLASSES } from "@lumerus/shared";
-import { animateCharacter, createCharacterMesh, triggerAttack } from "../game/characters";
+import { animateCharacter, createCharacterMesh, createMountMesh, triggerAttack } from "../game/characters";
 
 /** Dev-only contact sheet (open /#gallery): every hair style, three angles. */
 /** #gallery?gear=1 puts a different armour set on each character. */
@@ -50,11 +50,20 @@ export function Gallery() {
           eyes: i + 6 * (i % 3),
           outfit: i,
           ...(params.has("gear") ? GEAR_SETS[i] : {}),
+          ...(params.has("santa") ? { head: "santa_hat", chest: "santa_coat", legs: "santa_pants" } : {}),
           ...(params.has("rogue") ? { weapon: ["thorn_dagger", "meadow_dagger", "prism_dagger", "frost_dagger", "", "ember_dagger"][i] } : {}),
         });
         c.position.set((i - 2.5) * 1.5, 1.7 - row * 2.1, 0);
         c.rotation.y = angle;
         scene.add(c);
+        if (params.has("santa") && i % 2 === 1) {
+          // every other one rides the reindeer
+          const mount = createMountMesh(0x9a6a44, 0xf3e2c8, "reindeer");
+          mount.position.set(c.position.x, c.position.y, 0);
+          mount.rotation.y = angle;
+          c.position.y += 0.62;
+          scene.add(mount);
+        }
         all.push(c);
       }
     });

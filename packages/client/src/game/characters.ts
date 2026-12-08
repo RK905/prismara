@@ -802,6 +802,8 @@ interface GearLook {
   /** What sits on top of a helm. */
   crest?: "fin" | "horns" | "wings";
   metal?: boolean;
+  /** The Santa suit: fur trim, a black belt, and a floppy hat with a bobble. */
+  santa?: boolean;
 }
 
 const LEATHER = 0x9a6238;
@@ -820,6 +822,10 @@ const GEAR_LOOKS: Record<string, GearLook> = {
   prism_greaves: { kind: "greaves", main: 0xa9b4d2, trim: GOLD, metal: true },
   ember_greaves: { kind: "greaves", main: 0x54434a, trim: 0xff8a3c, metal: true },
   frost_greaves: { kind: "greaves", main: 0x8fc0e2, trim: 0xffffff, metal: true },
+  // cash shop outfits: not items, drawn in place of whatever armour is equipped
+  santa_hat: { kind: "cap", main: 0xd62f3a, trim: 0xfffaf2, santa: true },
+  santa_coat: { kind: "tunic", main: 0xd62f3a, trim: 0xfffaf2, santa: true },
+  santa_pants: { kind: "pants", main: 0xd62f3a, trim: 0xfffaf2, santa: true },
 };
 const RARITY_TINT: Record<string, number> = { common: 0xb9b3a6, uncommon: 0x6fbf6a, rare: 0x5aa0ff, epic: 0xb07bff, legendary: 0xffb84a };
 
@@ -914,7 +920,13 @@ function addHeadGear(head: THREE.Object3D, look: GearLook) {
   const trim = charMat(look.trim, { spec: look.metal ? 0.5 : 0.1 });
   const R0 = HEAD_R;
   add(head, hatShell(kind), main);
-  if (kind === "cap") {
+  if (look.santa) {
+    // thick fur brim, and a soft cone that flops over to one side with a bobble on the end
+    add(head, hatBand(0.44, 0.075), trim);
+    add(head, baked(new THREE.ConeGeometry(HAT_R * 0.78, 0.5, 20), { p: [0.1, HAT_R * 1.0, -0.02], r: [0, 0, -0.5] }), main);
+    add(head, baked(new THREE.ConeGeometry(0.15, 0.36, 16), { p: [0.36, HAT_R * 1.05, -0.03], r: [0, 0, -1.85] }), main);
+    add(head, baked(new THREE.SphereGeometry(0.095, 16, 12), { p: [0.55, HAT_R * 0.88, -0.03] }), trim);
+  } else if (kind === "cap") {
     add(head, hatBand(0.44, 0.03), trim);
     // short stiff peak over the brow
     add(head, baked(new THREE.SphereGeometry(R0, 24, 12), { p: [0, 0.44 * R0, 1.08 * R0], s: [0.86, 0.1, 0.62] }), main);
@@ -1000,11 +1012,16 @@ function addChestGear(torso: THREE.Object3D, arms: THREE.Object3D[], look: GearL
     cover.push(add(torso, baked(new THREE.TorusGeometry(0.2 * grow, 0.014, 6, 32, Math.PI * 2 - 0.84), { p: [0, 0.08, 0], r: [Math.PI / 2, 0, Math.PI / 2 + 0.42], s: [1.1, 1, 0.9] }), trim));
   } else {
     // belt and buckle
-    cover.push(add(torso, baked(new THREE.TorusGeometry(0.2 * grow, 0.02, 8, 36), { p: [0, 0.085, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1.5, 0.9] }), charMat(kind === "tunic" ? 0x6a4124 : 0x3d3a4a)));
-    cover.push(add(torso, baked(new THREE.BoxGeometry(0.07, 0.06, 0.03), { p: [0, 0.085, 0.2 * grow * 0.9 + 0.012] }), kind === "tunic" ? trim : charMat(look.gem ?? look.trim, { spec: 0.9 })));
-    if (kind === "tunic") cover.push(add(torso, baked(new THREE.TorusGeometry(hemR * grow, 0.016, 6, 36), { p: [0, hem, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1, 0.9] }), trim));
+    cover.push(add(torso, baked(new THREE.TorusGeometry(0.2 * grow, 0.02, 8, 36), { p: [0, 0.085, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1.5, 0.9] }), charMat(look.santa ? 0x1d1a22 : kind === "tunic" ? 0x6a4124 : 0x3d3a4a)));
+    cover.push(add(torso, baked(new THREE.BoxGeometry(0.07, 0.06, 0.03), { p: [0, 0.085, 0.2 * grow * 0.9 + 0.012] }), look.santa ? charMat(GOLD, { spec: 0.9 }) : kind === "tunic" ? trim : charMat(look.gem ?? look.trim, { spec: 0.9 })));
+    if (look.santa) {
+      // fur down the front, and a fat fur hem and collar
+      cover.push(add(torso, baked(new THREE.CapsuleGeometry(0.028, 0.3, 6, 10), { p: [0, 0.2, 0.172], r: [-0.26, 0, 0] }), trim));
+      cover.push(add(torso, baked(new THREE.TorusGeometry(hemR * grow, 0.034, 8, 36), { p: [0, hem, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1, 0.9] }), trim));
+      cover.push(add(torso, baked(new THREE.TorusGeometry(0.085, 0.034, 8, 24), { p: [0, 0.41, 0], r: [Math.PI / 2, 0, 0] }), trim));
+    } else if (kind === "tunic") cover.push(add(torso, baked(new THREE.TorusGeometry(hemR * grow, 0.016, 6, 36), { p: [0, hem, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1, 0.9] }), trim));
   }
-  if (kind === "tunic") {
+  if (kind === "tunic" && !look.santa) {
     // laced collar
     cover.push(add(torso, baked(new THREE.ConeGeometry(0.06, 0.13, 3), { p: [0, 0.34, 0.132], r: [Math.PI + 0.32, 0, 0], s: [1, 1, 0.3] }), trim));
   }
@@ -1017,7 +1034,14 @@ function addChestGear(torso: THREE.Object3D, arms: THREE.Object3D[], look: GearL
       add(arm, baked(new THREE.TorusGeometry(0.098, 0.016, 8, 20), { p: [0, -0.02, 0], r: [Math.PI / 2, 0, 0], s: [1.1, 1, 1.2] }), trim);
     }
   } else {
-    for (const arm of arms) add(arm, baked(new THREE.TorusGeometry(0.07, 0.02, 8, 18), { p: [0, 0.0, 0], r: [Math.PI / 2, 0, 0] }), kind === "vest" ? trim : main);
+    for (const arm of arms) {
+      if (look.santa) {
+        // red sleeves to the wrist with fur cuffs
+        add(arm, baked(new THREE.SphereGeometry(0.074, 16, 12), {}), main);
+        add(arm, baked(new THREE.CylinderGeometry(0.07, 0.09, 0.2, 18), { p: [0, -0.09, 0] }), main);
+        add(arm, baked(new THREE.TorusGeometry(0.084, 0.03, 8, 18), { p: [0, -0.195, 0], r: [Math.PI / 2, 0, 0] }), trim);
+      } else add(arm, baked(new THREE.TorusGeometry(0.07, 0.02, 8, 18), { p: [0, 0.0, 0], r: [Math.PI / 2, 0, 0] }), kind === "vest" ? trim : main);
+    }
   }
   return cover;
 }
@@ -1029,7 +1053,7 @@ function addLegGear(leg: THREE.Object3D, look: GearLook) {
     // full-length legs tucked into the shoe
     add(leg, baked(new THREE.CylinderGeometry(0.104, 0.128, 0.18, 20), { p: [0, -0.055, 0] }), main);
     add(leg, baked(new THREE.CylinderGeometry(0.09, 0.1, 0.2, 18), { p: [0, -0.2, 0] }), main);
-    add(leg, baked(new THREE.TorusGeometry(0.094, 0.016, 8, 18), { p: [0, -0.285, 0.005], r: [Math.PI / 2, 0, 0] }), trim);
+    add(leg, baked(new THREE.TorusGeometry(0.094, look.santa ? 0.03 : 0.016, 8, 18), { p: [0, -0.285, 0.005], r: [Math.PI / 2, 0, 0] }), trim);
     return;
   }
   // greaves: padded thigh, a shin plate and a knee cap
@@ -1539,7 +1563,8 @@ export function makeNameTag(
 /* -------------------------------------------------------------------- mobs */
 
 /** A simple four-legged mount, facing +z, sized to carry a chibi rider. */
-export function createMountMesh(color: number, accent: number): THREE.Group {
+export function createMountMesh(color: number, accent: number, model?: "reindeer"): THREE.Group {
+  if (model === "reindeer") return createReindeerMesh(color, accent);
   const root = new THREE.Group();
   const main = charMat(color, { spec: 0.3 });
   const light = charMat(accent, { spec: 0.3 });
@@ -1574,13 +1599,81 @@ export function createMountMesh(color: number, accent: number): THREE.Group {
   return root;
 }
 
+/** A red-nosed reindeer in a jingle harness. Same rig as the plain mount, so it trots with the same code. */
+function createReindeerMesh(color: number, accent: number): THREE.Group {
+  const root = new THREE.Group();
+  const main = charMat(color, { spec: 0.25 });
+  const light = charMat(accent, { spec: 0.25 });
+  const dark = charMat(0x3a2a2a, { spec: 0.2 });
+  const antler = charMat(0xe9d8b4, { spec: 0.3 });
+  const red = charMat(0xd62f3a, { spec: 0.3 });
+  const gold = charMat(GOLD, { spec: 0.9 });
+  const part = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, r = 0.08, parent: THREE.Object3D = root) => {
+    const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 4, Math.min(r, w / 2, h / 2, d / 2)), mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  };
+  part(0.5, 0.42, 0.98, main, 0, 0.56, 0, 0.16); // body
+  part(0.36, 0.18, 0.66, light, 0, 0.39, 0.02, 0.08); // belly
+  part(0.3, 0.3, 0.3, light, 0, 0.6, 0.42, 0.12); // chest ruff
+  const neck = part(0.24, 0.4, 0.24, main, 0, 0.84, 0.46, 0.1);
+  neck.rotation.x = 0.35;
+  // head and everything on it move together
+  const head = new THREE.Group();
+  head.position.set(0, 1.06, 0.6);
+  root.add(head);
+  part(0.34, 0.3, 0.36, main, 0, 0, 0, 0.12, head);
+  part(0.22, 0.18, 0.26, light, 0, -0.05, 0.26, 0.07, head); // muzzle
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
+  nose.position.set(0, -0.01, 0.41);
+  head.add(nose);
+  for (const sx of [-1, 1]) {
+    part(0.05, 0.06, 0.03, dark, sx * 0.12, 0.05, 0.18, 0.02, head); // eye
+    const ear = part(0.16, 0.08, 0.08, main, sx * 0.24, 0.1, -0.08, 0.03, head);
+    ear.rotation.z = sx * 0.4;
+    // antler: a beam with two tines
+    const beam = part(0.05, 0.36, 0.05, antler, sx * 0.13, 0.32, -0.08, 0.02, head);
+    beam.rotation.z = -sx * 0.35;
+    const t1 = part(0.045, 0.2, 0.045, antler, sx * 0.24, 0.4, -0.02, 0.02, head);
+    t1.rotation.z = -sx * 1.0;
+    const t2 = part(0.045, 0.18, 0.045, antler, sx * 0.17, 0.5, -0.12, 0.02, head);
+    t2.rotation.x = -0.6;
+    t2.rotation.z = -sx * 0.2;
+  }
+  // harness: a red collar with bells, and a red saddle blanket trimmed in gold
+  part(0.32, 0.08, 0.32, red, 0, 0.74, 0.44, 0.03).rotation.x = 0.35;
+  for (const sx of [-1, 0, 1]) {
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), gold);
+    bell.position.set(sx * 0.13, 0.66, 0.6 - Math.abs(sx) * 0.05);
+    root.add(bell);
+  }
+  part(0.56, 0.06, 0.52, red, 0, 0.79, -0.04, 0.03);
+  part(0.58, 0.03, 0.08, gold, 0, 0.79, 0.2, 0.01);
+  part(0.58, 0.03, 0.08, gold, 0, 0.79, -0.28, 0.01);
+  const legs: THREE.Mesh[] = [];
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      const leg = part(0.13, 0.42, 0.13, main, sx * 0.17, 0.17, sz * 0.34, 0.05);
+      part(0.14, 0.1, 0.14, dark, 0, -0.17, 0, 0.03, leg); // hoof
+      legs.push(leg);
+    }
+  const tail = part(0.14, 0.14, 0.16, light, 0, 0.72, -0.52, 0.06);
+  root.userData.legs = legs;
+  root.userData.tail = [tail];
+  root.userData.head = head;
+  root.userData.legY = 0.21;
+  return root;
+}
+
 /** Trot cycle for a mount; `moving` 0..1. */
 export function animateMount(root: THREE.Group, moving: number, t: number) {
   const legs = root.userData.legs as THREE.Mesh[];
   legs.forEach((leg, i) => {
     const phase = i === 0 || i === 3 ? 0 : Math.PI;
     leg.rotation.x = Math.sin(t * 13 + phase) * 0.7 * moving;
-    leg.position.y = 0.17 + Math.max(0, Math.sin(t * 13 + phase)) * 0.06 * moving;
+    leg.position.y = (root.userData.legY ?? 0.17) + Math.max(0, Math.sin(t * 13 + phase)) * 0.06 * moving;
   });
   for (const part of root.userData.tail as THREE.Mesh[]) part.rotation.y = Math.sin(t * (3 + moving * 6)) * 0.35;
   (root.userData.head as THREE.Mesh).rotation.x = Math.sin(t * 13) * 0.06 * moving;

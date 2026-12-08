@@ -1,6 +1,8 @@
 import { Room, type Client } from "@colyseus/core";
-import { clampChannel } from "@lumerus/shared";
+import { BUNDLES, COSMETICS, ballDropAt, clampChannel, decorateSolhaven, hasHerald, newYearOf, seasonPhase, seasonTheme, type SeasonPhase, type Worn } from "@lumerus/shared";
 import { tally } from "../stats.js";
+import { accountShop, buyListing, shopState } from "../shop/store.js";
+import { worldNow } from "../clock.js";
 import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
   applyHousingBlueprint,
@@ -149,6 +151,9 @@ interface InternalPlayer {
   gateWarned?: { portalId: string; at: number };
   quests: QuestState;
   progress: CharacterProgress;
+  /** Cash shop cosmetics the account owns, as last read from the database. */
+  cosmetics: string[];
+  gems: number;
   skillCd: Map<string, number>;
   lastEpUse: number;
   /** Regen earned but not yet handed out; it reaches the synced value in whole points. */
@@ -165,6 +170,8 @@ interface InternalPlayer {
   /** share of damage the active guard soaks, from the ranked skill */
   guardBlock?: number;
   partyId: string;
+  /** A cash shop purchase is under way: one at a time. */
+  buying?: boolean;
   pendingInvite?: string;
   /** A vein being worked: finishes at `doneAt` unless the player moves off or is interrupted. */
   gathering?: { nodeId: string; doneAt: number; x: number; z: number };
@@ -277,6 +284,26 @@ export class GameRoom extends Room<WorldState> {
   /** 1..CHANNEL_COUNT on Solhaven and Sunveil, undefined on every private instance. */
   private channel: number | undefined;
 
+  /** The season this room was dressed for. */
+  private phase: SeasonPhase = "";
+
+  /**
+   * The calendar moved on while this room was open: close it to newcomers and walk everyone
+   * through the door again, so they land in a room dressed for the new season. Midnight Plaza
+   * simply sends its guests home when the event is over.
+   */
+  private checkSeason() {
+    const phase = seasonPhase(worldNow());
+    if (phase === this.phase) return;
+    this.phase = phase;
+    void this.lock();
+    const over = this.mapId === "midnight_plaza" && !hasHerald(phase);
+    for (const client of this.clients) {
+      if (over) client.send("notice", { text: "Midnight Plaza has closed until next year." });
+      client.send("transfer", { mapId: "solhaven", channel: this.channel ?? 1, atSpawn: over || undefined, fromMapId: over ? undefined : "solhaven" });
+    }
+  }
+
   async onCreate(options: { mapId?: MapId; housingOwnerId?: string; channel?: number }) {
     this.setState(new WorldState());
     this.mapId = (options.mapId || "solhaven") as MapId;
@@ -311,6 +338,11 @@ export class GameRoom extends Room<WorldState> {
       };
       this.setMetadata({ mapId: this.mapId, channel: this.channel });
     }
+
+    // seasonal dressing goes on this room's own copy of the town
+    this.phase = seasonPhase(worldNow());
+    if (this.mapId === "solhaven") decorateSolhaven(map, this.phase, newYearOf(worldNow()));
+    if (this.mapId === "solhaven" || this.mapId === "midnight_plaza") this.clock.setInterval(() => this.checkSeason(), 20_000);
 
     this.map = map;
     this.state.mapId = this.mapId;
@@ -445,17 +477,19 @@ export class GameRoom extends Room<WorldState> {
       const membership = await prisma.guildMember.findUnique({ where: { characterId: character.id } });
       if (!membership || membership.guildId !== this.housingOwnerId) throw new Error("Guild members only");
     }
+    if (this.mapId === "midnight_plaza" && !hasHerald(seasonPhase(worldNow()))) throw new Error("Midnight Plaza is closed");
+    const shop = await accountShop(userId);
     this.claims.set(client.sessionId, claim);
-    return { userId, character };
+    return { userId, character, shop };
   }
 
   /** The hold each session has on its character, from the door until it has left and saved. */
   private claims = new Map<string, Claim>();
 
-  async onJoin(client: Client, options: { fromMapId?: string } | undefined, auth?: { userId: string; character: any }) {
+  async onJoin(client: Client, options: { fromMapId?: string } | undefined, auth?: { userId: string; character: any; shop?: { gems: number; owned: string[] } }) {
     try {
       if (!auth?.character) throw new Error("Unauthorized join");
-      this.enter(client, options, auth.character);
+      this.enter(client, options, auth.character, auth.shop ?? { gems: 0, owned: [] });
       this.claims.get(client.sessionId)?.joined();
     } catch (err) {
       this.claims.get(client.sessionId)?.release();
@@ -464,7 +498,7 @@ export class GameRoom extends Room<WorldState> {
     }
   }
 
-  private enter(client: Client, options: { fromMapId?: string } | undefined, character: any) {
+  private enter(client: Client, options: { fromMapId?: string } | undefined, character: any, shop: { gems: number; owned: string[] }) {
     const appearance = parseJson<Appearance>(character.appearance, {
       skin: 0,
       hair: 0,
@@ -512,7 +546,7 @@ export class GameRoom extends Room<WorldState> {
     player.hairColor = appearance.hairColor;
     player.eyes = appearance.eyes;
     player.outfit = appearance.outfit;
-    this.showGear(player, equipment);
+    this.showGear(player, equipment, progress.worn, shop.owned);
     this.state.players.set(client.sessionId, player);
 
     this.internals.set(client.sessionId, {
@@ -525,6 +559,8 @@ export class GameRoom extends Room<WorldState> {
       defBonus,
       quests,
       progress,
+      cosmetics: shop.owned,
+      gems: shop.gems,
       skillCd: new Map(),
       lastEpUse: 0,
       regen: { hp: 0, sp: 0, ep: 0 },
@@ -548,6 +584,7 @@ export class GameRoom extends Room<WorldState> {
       this.questEvent(client, "visit", this.mapId);
       client.send("quests", { state: quests });
       client.send("progress", progress);
+      client.send("cashshop", shopState(shop, progress.worn));
       for (const [sid, perf] of this.performances) {
         if (sid !== client.sessionId) client.send("perform", { ...perf.msg, sessionId: sid, elapsed: Date.now() - perf.startedAt });
       }
@@ -558,6 +595,9 @@ export class GameRoom extends Room<WorldState> {
         size: this.map.size,
         safeZone: this.map.safeZone,
         voxels: Buffer.from(this.map.voxels).toString("base64"),
+        season: seasonTheme(this.phase),
+        now: worldNow(),
+        dropAt: ballDropAt(worldNow()),
       });
     }, 50);
 
@@ -752,6 +792,15 @@ export class GameRoom extends Room<WorldState> {
         break;
       case "core_equip":
         this.handleCoreEquip(client, internal, msg.slot, msg.coreId);
+        break;
+      case "cash_sync":
+        void this.syncCash(client, player, internal);
+        break;
+      case "cash_buy":
+        void this.handleCashBuy(client, player, internal, msg.id);
+        break;
+      case "cash_wear":
+        this.handleCashWear(client, player, internal, msg.kind, msg.id);
         break;
       case "mount":
         this.handleMount(client, player, internal, msg.mountId);
@@ -1229,8 +1278,13 @@ export class GameRoom extends Room<WorldState> {
       player.mount = "";
       return;
     }
-    if (player.dead || !MOUNTS[mountId] || !internal.progress.mounts.includes(mountId)) return;
-    if (player.level < MOUNT_LEVEL) {
+    const def = MOUNTS[mountId];
+    // a cash shop mount belongs to the account; any other has to be learned by the character
+    const cash = Object.values(COSMETICS).find((c) => c.mountId === mountId);
+    const has = cash ? internal.cosmetics.includes(cash.id) : internal.progress.mounts.includes(mountId);
+    if (player.dead || !def || !has) return;
+    // a bought mount can be ridden from level 1
+    if (!cash && player.level < MOUNT_LEVEL) {
       client.send("notice", { text: `Riding requires level ${MOUNT_LEVEL}` });
       return;
     }
@@ -1471,11 +1525,50 @@ export class GameRoom extends Room<WorldState> {
   }
 
   /** What everyone else sees a player wearing: the weapon in the hand and the three armour pieces. */
-  private showGear(player: PlayerState, equipment: Equipment) {
+  private showGear(player: PlayerState, equipment: Equipment, worn: Worn, owned: readonly string[]) {
+    // a worn outfit is drawn in place of the armour; the armour still counts for stats
+    const outfit = worn.outfit && owned.includes(worn.outfit) ? COSMETICS[worn.outfit]?.outfit : undefined;
     player.weapon = equipment.weapon || "";
-    player.head = equipment.head || "";
-    player.chest = equipment.chest || "";
-    player.legs = equipment.legs || "";
+    player.head = outfit?.head ?? (equipment.head || "");
+    player.chest = outfit?.chest ?? (equipment.chest || "");
+    player.legs = outfit?.legs ?? (equipment.legs || "");
+    player.aura = worn.aura && owned.includes(worn.aura) ? worn.aura : "";
+  }
+
+  /** Re-read the account's gems and cosmetics, and tell the client where it stands. */
+  private async syncCash(client: Client, player: PlayerState, internal: InternalPlayer) {
+    const shop = await accountShop(internal.userId);
+    if (!this.internals.has(client.sessionId)) return;
+    internal.cosmetics = shop.owned;
+    internal.gems = shop.gems;
+    this.showGear(player, internal.equipment, internal.progress.worn, internal.cosmetics);
+    client.send("cashshop", shopState(shop, internal.progress.worn));
+  }
+
+  private async handleCashBuy(client: Client, player: PlayerState, internal: InternalPlayer, id: string) {
+    if (internal.buying) return;
+    internal.buying = true;
+    try {
+      const error = await buyListing(internal.userId, String(id));
+      if (!this.internals.has(client.sessionId)) return;
+      const name = COSMETICS[id]?.name ?? BUNDLES[id]?.name ?? "It";
+      client.send("notice", { text: error ?? `${name} is yours. Put it on from the shop's "Yours" tab.` });
+      await this.syncCash(client, player, internal);
+    } catch (err) {
+      console.error("cash shop purchase failed", err);
+      client.send("notice", { text: "The purchase did not go through. No gems were taken." });
+    } finally {
+      internal.buying = false;
+    }
+  }
+
+  private handleCashWear(client: Client, player: PlayerState, internal: InternalPlayer, kind: string, id: string | null) {
+    if (kind !== "outfit" && kind !== "mount" && kind !== "aura") return;
+    if (id !== null && (COSMETICS[id]?.kind !== kind || !internal.cosmetics.includes(id))) return;
+    internal.progress.worn[kind] = id;
+    if (kind === "mount" && player.mount && MOUNTS[player.mount]?.itemId === "") player.mount = "";
+    this.showGear(player, internal.equipment, internal.progress.worn, internal.cosmetics);
+    client.send("cashshop", shopState({ gems: internal.gems, owned: internal.cosmetics }, internal.progress.worn));
   }
 
   private stowRod(sessionId: string) {
@@ -1692,6 +1785,11 @@ export class GameRoom extends Room<WorldState> {
       else client.send("npc_dialogue", { id: npc.id, name: npc.name, role: npc.role, lines: ["Sorry, I only take orders from the owner of the house."] });
       return;
     }
+    if (npc.role === "herald") {
+      if (!hasHerald(seasonPhase(worldNow()))) return;
+      client.send("transfer", { mapId: "midnight_plaza" });
+      return;
+    }
     const nq = internal ? npcQuest(npc.id, internal.quests, player.level, internal.inventory) : { status: null, quest: null };
     const q = nq.quest;
     const lines =
@@ -1814,7 +1912,7 @@ export class GameRoom extends Room<WorldState> {
     internal.inventory.splice(slot, 1);
     if (prev) this.addItem(internal, prev, 1);
     this.recalcEquipment(player, internal);
-    this.showGear(player, internal.equipment);
+    this.showGear(player, internal.equipment, internal.progress.worn, internal.cosmetics);
     client.send("inventory", {
       inventory: internal.inventory,
       equipment: internal.equipment,
@@ -1837,7 +1935,7 @@ export class GameRoom extends Room<WorldState> {
     this.addItem(internal, itemId, 1);
     delete internal.equipment[equipSlot];
     this.recalcEquipment(player, internal);
-    this.showGear(player, internal.equipment);
+    this.showGear(player, internal.equipment, internal.progress.worn, internal.cosmetics);
     client.send("inventory", {
       inventory: internal.inventory,
       equipment: internal.equipment,

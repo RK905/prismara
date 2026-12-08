@@ -35,6 +35,8 @@ export class PlayerState extends Schema {
   partyId: string = "";
   anim: number = 0;
   mount: string = "";
+  /** Cash shop aura drawn around the player; empty for none. */
+  aura: string = "";
   /** Guild name shown under the nameplate; empty when guildless. */
   guild: string = "";
 }
@@ -63,6 +65,7 @@ defineTypes(PlayerState, {
   legs: "string",
   partyId: "string",
   mount: "string",
+  aura: "string",
   guild: "string",
 });
 
