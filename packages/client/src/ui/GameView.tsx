@@ -86,6 +86,7 @@ import {
   objectiveLabel,
   objectiveTarget,
   questBlocker,
+  questInSeason,
   questProgress,
   questReady,
   skillUnlocked,
@@ -129,7 +130,7 @@ const CHANNELS = [
 ] as const;
 
 const BAG_SLOTS = 24;
-const NPC_NAMES: Record<string, string> = { mira: "Mira the Guide", borin: "Borin the Vendor", selene: "Selene of the Board" };
+const NPC_NAMES: Record<string, string> = { mira: "Mira the Guide", borin: "Borin the Vendor", selene: "Selene of the Board", nan_holly: "Nan Holly" };
 
 function RewardList({ quest, classId }: { quest: QuestDef; classId: ClassId }) {
   const r = quest.rewards;
@@ -251,6 +252,7 @@ export function GameView() {
   const toast = useStore((s) => s.toast);
   const loot = useStore((s) => s.loot);
   const quests = useStore((s) => s.quests);
+  const seasonOffset = useStore((s) => s.season.offset);
   const shopId = useStore((s) => s.shop);
   const shop = shopId ? SHOPS[shopId] : undefined;
   const [shopHover, setShopHover] = useState<string | null>(null);
@@ -564,7 +566,10 @@ export function GameView() {
   const unlocked = useStore((s) => s.unlocked);
   const unlockedVisible = unlocked && Date.now() - unlocked.at < 5000;
   const dlgQuest = dialogue?.quest ? QUESTS[dialogue.quest.id] : undefined;
-  const active = Object.values(QUESTS).filter((q) => quests[q.id]?.status === "active");
+  // seasonal quests vanish from the tracker and the log while their season is off (server clock)
+  const seasonNow = Date.now() + seasonOffset;
+  const shown = Object.values(QUESTS).filter((q) => questInSeason(q, seasonNow) || quests[q.id]?.status === "done");
+  const active = shown.filter((q) => quests[q.id]?.status === "active");
   const doneCount = Object.values(quests).filter((e) => e.status === "done").length;
   const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotalsEnchanted(equipment, progress.enchants) };
 
@@ -1081,20 +1086,20 @@ export function GameView() {
                   </div>
                 );
               })}
-              {Object.values(QUESTS)
+              {shown
                 .filter((q) => !quests[q.id] && (!q.requires || quests[q.requires]?.status === "done"))
                 .map((q) => (
                   <div key={q.id} className="ql-quest avail">
                     <div className="ql-head">
                       <b>{q.name}</b>
-                      <small className={questBlocker(q, quests, vitals.level) ? "bad" : ""}>Lv.{q.level}</small>
+                      <small className={questBlocker(q, quests, vitals.level, seasonNow) ? "bad" : ""}>Lv.{q.level}</small>
                     </div>
                     <p>Available from {NPC_NAMES[q.giver]}.</p>
                   </div>
                 ))}
             </div>
             <div className="bag-footer">
-              {doneCount} of {Object.keys(QUESTS).length} completed
+              {doneCount} of {shown.length} completed
             </div>
           </div>
         )}

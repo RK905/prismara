@@ -2,10 +2,19 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import type { ClassId } from "@lumerus/shared";
 import { CLASSES } from "@lumerus/shared";
-import { animateCharacter, createCharacterMesh, createMountMesh, triggerAttack } from "../game/characters";
+import { animateCharacter, createCharacterMesh, createMobMesh, createMountMesh, triggerAttack } from "../game/characters";
 
 /** Dev-only contact sheet (open /#gallery): every hair style, three angles. */
 /** #gallery?gear=1 puts a different armour set on each character. */
+/** #gallery?yule=1 dresses everyone in the Yulekeeper set with each class's candy-cane weapon (?santa beside it to compare). */
+/** #gallery?mobs=yule lines up the Christmas mobs beside the Sunveil mobs they are tiered against. */
+const YULE_WEAPON: Record<ClassId, string> = { bladewarden: "yule_blade", embermage: "yule_staff", pathfinder: "yule_bow", duskblade: "yule_dagger" };
+const MOB_ROW = [
+  ["cube_slime", "jolly_slime"],
+  ["meadow_sprout", "gingerbrute"],
+  ["prism_mite", "tinsel_mite"],
+  ["sunveil_brute", "coalheart"],
+] as const;
 const GEAR_SETS = [
   { head: "leather_cap", chest: "cloth_vest", legs: "traveler_pants" },
   { head: "meadow_hood", chest: "meadow_tunic", legs: "meadow_greaves" },
@@ -37,26 +46,47 @@ export function Gallery() {
     camera.position.set(cx, cy, 10);
     camera.lookAt(cx, cy, 0);
     camera.updateProjectionMatrix();
-    const classes: ClassId[] = params.has("rogue") ? ["duskblade", "duskblade", "duskblade"] : ["bladewarden", "embermage", "pathfinder"];
+    const yule = params.has("yule");
+    const classes: ClassId[] = params.has("rogue")
+      ? ["duskblade", "duskblade", "duskblade"]
+      : yule
+        ? ["bladewarden", "embermage", "pathfinder", "duskblade", "bladewarden", "embermage"]
+        : ["bladewarden", "embermage", "pathfinder"];
     const all: THREE.Group[] = [];
     const angles = [0, 0.7, Math.PI];
-    angles.forEach((angle, row) => {
+    if (params.has("mobs")) {
+      // each Yule mob beside the mob of its tier, from three angles
+      angles.forEach((angle, row) => {
+        MOB_ROW.forEach((pair, col) =>
+          pair.forEach((type, k) => {
+            const elite = type === "sunveil_brute" || type === "coalheart";
+            const m = createMobMesh(type, false, elite);
+            m.scale.setScalar(0.62);
+            m.position.set((col * 2 + k - 3.5) * 1.15, 1.1 - row * 2.1, 0);
+            m.rotation.y = angle;
+            scene.add(m);
+          })
+        );
+      });
+    }
+    if (!params.has("mobs")) angles.forEach((angle, row) => {
       for (let i = 0; i < 6; i++) {
         const c = createCharacterMesh({
-          classId: classes[i % 3],
+          classId: classes[i % classes.length],
           skin: i,
           hair: i,
           hairColor: [5, 0, 2, 4, 1, 6][i],
           eyes: i + 6 * (i % 3),
           outfit: i,
           ...(params.has("gear") ? GEAR_SETS[i] : {}),
-          ...(params.has("santa") ? { head: "santa_hat", chest: "santa_coat", legs: "santa_pants" } : {}),
+          ...(params.has("santa") && (!yule || i % 2 === 1) ? { head: "santa_hat", chest: "santa_coat", legs: "santa_pants" } : {}),
+          ...(yule && !(params.has("santa") && i % 2 === 1) ? { head: "yule_cap", chest: "yule_tunic", legs: "yule_leggings", weapon: YULE_WEAPON[classes[i % classes.length]] } : {}),
           ...(params.has("rogue") ? { weapon: ["thorn_dagger", "meadow_dagger", "prism_dagger", "frost_dagger", "", "ember_dagger"][i] } : {}),
         });
         c.position.set((i - 2.5) * 1.5, 1.7 - row * 2.1, 0);
         c.rotation.y = angle;
         scene.add(c);
-        if (params.has("santa") && i % 2 === 1) {
+        if (params.has("santa") && !yule && i % 2 === 1) {
           // every other one rides the reindeer
           const mount = createMountMesh(0x9a6a44, 0xf3e2c8, "reindeer");
           mount.position.set(c.position.x, c.position.y, 0);
@@ -75,7 +105,7 @@ export function Gallery() {
       const skill = params.get("skill");
       all.forEach((c, i) => {
         if (skill != null) {
-          const cls = classes[i % 3];
+          const cls = classes[i % classes.length];
           triggerAttack(c, CLASSES[cls].skills[Number(skill)].id, 0);
           const a = c.userData.attack as { dur: number };
           animateCharacter(c, 0, Number(params.get("u") ?? 0.5) * a.dur);

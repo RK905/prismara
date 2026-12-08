@@ -776,7 +776,7 @@ export class World {
         mesh = createMobMesh(m.type, m.isBoss, m.isElite);
         mesh.position.set(m.x, m.y, m.z);
         const tag = makeNameTag(mobName(m.type), { style: m.isBoss ? "boss" : "mob", level: m.level, hpBar: true });
-        tag.position.y = (m.isBoss ? 3.3 : m.type === "sunveil_brute" ? 1.9 : 1.35) * (m.isElite ? 1.25 : 1);
+        tag.position.y = mesh.userData.tagY ?? (m.isBoss ? 3.3 : m.type === "sunveil_brute" ? 1.9 : 1.35) * (m.isElite ? 1.25 : 1);
         mesh.add(tag);
         mesh.userData.tag = tag;
         this.mobMeshes.set(id, mesh);
@@ -833,7 +833,10 @@ export class World {
         const placed = this.playerMeshes.get(key);
         if (placed && (placed.position.x !== n.x || placed.position.y !== n.y || placed.position.z !== n.z)) placed.position.set(n.x, n.y, n.z);
         if (!this.playerMeshes.has(key)) {
+          // Nan Holly wears the Yulekeeper set she hands out
+          const yule = n.role === "yule" ? { head: "yule_cap", chest: "yule_tunic", legs: "yule_leggings", weapon: "" } : {};
           const mesh = createCharacterMesh({
+            ...yule,
             classId: n.role === "vendor" ? "pathfinder" : n.role === "dungeon" ? "embermage" : "bladewarden",
             skin: i % 3,
             hair: (i * 2 + 1) % 6,
@@ -841,7 +844,7 @@ export class World {
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : n.role === "yule" ? "Yulekeeper" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -854,6 +857,15 @@ export class World {
           this.playerMeshes.set(key, mesh);
           this.entityGroup.add(mesh);
         }
+      }
+      // a seasonal NPC can pack up while the room stays open
+      for (const [key, mesh] of this.playerMeshes) {
+        if (!key.startsWith("npc_")) continue;
+        let present = false;
+        for (let i = 0; i < state.npcs.length && !present; i++) present = `npc_${state.npcs[i].id}` === key;
+        if (present) continue;
+        this.entityGroup.remove(mesh);
+        this.playerMeshes.delete(key);
       }
     }
 
@@ -957,7 +969,7 @@ export class World {
         marker.position.y = 2.45 + Math.sin(t * 2.4) * 0.08;
         // "!" = has a quest for you, "?" = ready to hand in (grey while still in progress)
         const store = useStore.getState();
-        const status = npcQuest(mesh.userData.npcId, store.quests, this.getLocalVitals().level, store.inventory).status;
+        const status = npcQuest(mesh.userData.npcId, store.quests, this.getLocalVitals().level, store.inventory, Date.now() + this.clockOffset).status;
         for (const c of marker.children) c.visible = c.name === status;
         marker.visible = !!status;
         // face the player when nearby

@@ -65,3 +65,4 @@ export * from "./housing.js";
 export * from "./guild_house.js";
 export * from "./festive.js";
 export * from "./midnight_plaza.js";
+export * from "./yule.js";
