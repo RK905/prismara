@@ -26,18 +26,23 @@ Bring new players to **play.lumerus.app** in December, and turn some of them int
 | December 26th, when the Herald appears | Short 3 |
 | December 28th to 30th | "Last chance" cosmetics reminder |
 | December 31st | Short 3 again, with the drop time |
+| Any quiet week (first: around December 17th) | Community Short: "What should we add next?" Pin a reply, answer comments for the first 48 hours |
 
 ## Copy rules
 
 - **Only claim what is live.** The quest line must be merged *and deployed*, and payments switched on, before the videos that mention them are posted.
 - **Cosmetics are cosmetic only.** No stat claims.
 - **No prices in the videos.** The prices are placeholders.
+- **Every video asks for the like, the comment and the subscribe**, in the voice and on the end card ("Like • Comment • Subscribe").
+- **Ask questions in descriptions and pinned comments too.** Comments are what YouTube rewards; reply to as many as you can in the first two days.
 
 ## Measure
 
 - New accounts per day
 - Gem purchases in Stripe
 - Views and click-through per video on YouTube
+- Comments, likes and subscribers gained per video (YouTube Studio)
+- Feature ideas from the community Short: tally them in a list after a week
 
 ---
 
@@ -58,9 +63,9 @@ Before each post:
 
 ## The videos
 
-Rendered by `python3 promo/build.py` into `promo/out` (git-ignored). Each one ends on a card with **play.lumerus.app** and the QR code, held for at least 3 seconds.
+Rendered by `python3 promo/build.py` into `promo/out` (git-ignored). Each one ends on a card with **play.lumerus.app**, the QR code and "Like • Comment • Subscribe", held for at least 3 seconds. The voice asks viewers to like, comment and subscribe over the end card.
 
-### 1. Trailer: `lumerus-xmas-trailer.mp4` (1920×1080, 45 s)
+### 1. Trailer: `lumerus-xmas-trailer.mp4` (1920×1080, 48 s)
 
 Snowy Solhaven and the tree; Nan Holly and the Christmas mobs; the Yulekeeper gear you earn; the Santa Suit, Reindeer and Personal Snowfall ("Cosmetic only. In the shop through December 30th."); a ball-drop teaser. Thumbnail: `lumerus-xmas-trailer-thumb.jpg` (1280×720).
 
@@ -78,6 +83,8 @@ Want to dress up? The Santa Suit, a Reindeer mount and your own Personal Snowfal
 Then ring in the new year together: the crystal ball drops at midnight Eastern on Midnight Plaza.
 
 Play free: https://play.lumerus.app
+
+Which Christmas outfit are you going for? Tell us in the comments, and subscribe to follow along!
 ```
 
 **Tags**
@@ -95,6 +102,7 @@ Free Christmas event in a browser MMO 🎄 #Shorts
 Somebody stole the Yule! Beat Jolly Slimes, Gingerbrutes and The Coalheart, and earn the Yulekeeper set in Lumerus's free Christmas quest line. Free, in your browser, no download.
 
 Play: https://play.lumerus.app
+What's your class? Tell us in the comments!
 ```
 
 **Tags**
@@ -114,6 +122,7 @@ Santa Suit, Reindeer and your own snowfall ❄️ #Shorts
 Get festive in Lumerus: the Santa Suit, a Reindeer to ride, and a Personal Snowfall that follows you everywhere. In the shop through December 30th, and yours to keep. Cosmetic only.
 
 Play free in your browser: https://play.lumerus.app
+Santa or reindeer? Tell us in the comments!
 ```
 
 **Tags**
@@ -121,7 +130,7 @@ lumerus, browser mmo, christmas outfit, santa suit, reindeer mount, cosmetics, m
 
 For the "last chance" reminder on December 28th to 30th, re-post with the title "Last chance: Christmas cosmetics leave the shop December 30th #Shorts".
 
-### 4. Short 3: `lumerus-xmas-short3.mp4` (1080×1920, 23 s), "Ring in 2027 together"
+### 4. Short 3: `lumerus-xmas-short3.mp4` (1080×1920, 26 s), "Ring in 2027 together"
 
 Midnight Plaza, a 5-4-3-2-1 countdown, the crystal ball landing, fireworks, "Midnight Eastern".
 
@@ -133,6 +142,7 @@ Ring in 2027 together: the New Year's ball drop in Lumerus #Shorts
 On New Year's Eve, talk to the Midnight Herald in Solhaven and head to Midnight Plaza. The crystal ball drops at midnight Eastern (12:00am ET, January 1st). See you there!
 
 Play free in your browser: https://play.lumerus.app
+Where are you watching the ball drop from? Tell us in the comments!
 ```
 
 **Tags**
@@ -140,17 +150,39 @@ lumerus, new years eve, ball drop, new year 2027, browser mmo, free mmo, firewor
 
 For the December 31st re-post, put the time in the title: "Ball drop tonight at midnight Eastern 🎆 #Shorts".
 
+### 5. Community Short: `lumerus-community.mp4` (1080×1920, 21 s), "What should we add next?"
+
+Not a Christmas video: it asks players what they want in Lumerus. "We're building Lumerus with you. What should we add next? A new zone? A new class? A tougher boss? Something we haven't thought of? Tell us in the comments." It makes no promises about what gets built.
+
+**Title**
+What should we add to Lumerus next? Tell us 👇 #Shorts
+
+**Description**
+```
+We're building Lumerus, a free MMO in your browser, together with our players. What should we add next? A new zone, a new class, a tougher boss, or something we haven't thought of? Tell us in the comments!
+
+Play free: https://play.lumerus.app
+```
+
+**Tags**
+lumerus, browser mmo, free mmo, mmorpg, indie game, game dev, community, feedback, browser game, shorts
+
+**After posting**
+- [ ] Pin a comment from the channel: "What's the one thing you'd add? Reply below!"
+- [ ] Reply to comments for the first 48 hours.
+- [ ] After a week, tally the ideas and share the top few in a follow-up post.
+
 ---
 
 ## How the footage was made
 
-All footage was recorded from a local build off the game canvas, with no HUD, no login screen and no shop or payment pages. The local test characters were dressed in the Yulekeeper set on a copy of the dev database. The ball drop was filmed on a rehearsal clock.
+All footage was recorded from a local build off the game canvas, with no HUD, no login screen and no shop or payment pages. The fights were filmed with the Bladewarden in the Yulekeeper set, on a copy of the dev database. The game ran in headless Chrome on the GPU at a steady 60 fps and was recorded at 30 fps. A hidden browser tab throttles the game to a few frames a second, which made the first Mage footage stutter. The ball drop was filmed on a rehearsal clock.
 
 To film again:
 
 1. Copy the dev database to `packages/server/prisma/dev.db` in the checkout.
 2. Start `promo-server` (or `promo-server-newyear` for the drop) and `promo-client` from `.claude/launch.json`. These run on ports 2577 and 5183, beside the normal dev servers.
 3. Run `node promo/receiver.mjs`.
-4. Record the canvas with `MediaRecorder` and POST each clip to the receiver.
+4. Start `promo/capture/drive.mjs` (headless Chrome, see the top of the file), eval `promo/capture/helpers.js` in the page, and record with `__rec(name, secs)`. Check a clip with ffprobe: it should be 30 fps with no gaps.
 
 `python3 promo/build.py` stops with an error if a shot asks for more footage than its clip holds.

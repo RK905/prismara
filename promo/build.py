@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cut the promo videos from promo/raw clips, promo/audio voice lines and the music bed.
 
-    python3 promo/build.py [trailer|reel1|reel2|reel3|xmas-trailer|xmas-short1|xmas-short2|xmas-short3|xmas-trailer-thumb ...]
+    python3 promo/build.py [trailer|reel1|reel2|reel3|xmas-trailer|xmas-short1|xmas-short2|xmas-short3|community|xmas-trailer-thumb ...]
                                                                 (no names: every video and thumbnail)
 
 Each video is a list of shots (clip, start, length, caption) and a list of voice lines with the
@@ -16,6 +16,7 @@ RAW, AUDIO, OUT, TMP = (os.path.join(HERE, d) for d in ("raw", "audio", "out", "
 FONT = "/System/Library/Fonts/Supplemental/Arial Rounded Bold.ttf"
 FPS = 30
 URL = "play.lumerus.app"
+CTA = "Like  •  Comment  •  Subscribe"
 QR = os.path.join(HERE, "assets", "qr-play-lumerus.png")  # on every end card, so a Short seen on a TV or laptop can be scanned too
 # a Short's own buttons and title sit over the right edge and the bottom of the frame, and the characters fill the middle:
 # tall captions go near the top, under the small search and menu icons
@@ -87,7 +88,7 @@ REEL3 = {
     "music_from": 44,
 }
 # Christmas 2026. Clips: xmas_* (Solhaven dressed for Christmas), yule_* (The Stolen Yule quest line in
-# Sunveil, Mage in the Yulekeeper set), ny_* (Midnight Plaza on a rehearsal clock: in ny_drop the ball
+# Sunveil, the Bladewarden in the Yulekeeper set), ny_* (Midnight Plaza on a rehearsal clock: in ny_drop the ball
 # lands at 35.0s). No prices anywhere: they are placeholders.
 XMAS_TAG = "Free Christmas event"
 XMAS_TRAILER = {
@@ -96,20 +97,22 @@ XMAS_TRAILER = {
         ("xmas_aerial", 0.3, 3.2, None, 1),
         ("xmas_tree", 0.5, 3.6, "Free. In your browser. No download.", 1),
         ("xmas_walk", 0.5, 3.4, "Christmas in Solhaven", 1),
-        ("yule_nan", 0.3, 3.0, "The Stolen Yule", 1),
-        ("yule_slime", 0.2, 2.4, "Jolly Slimes", 1),
+        ("yule_nan", 1.2, 3.0, "The Stolen Yule", 1),
+        ("yule_slime", 0.1, 1.3, "Jolly Slimes", 1),
+        ("yule_tinsel", 1.2, 1.1, None, 1),
         ("yule_ginger", 0.2, 1.6, "Gingerbrutes", 1),
-        ("yule_coal", 0.3, 3.0, "The Coalheart", 1),
-        ("yule_gear", 0.4, 3.2, "Earn the Yulekeeper set", 1),
+        ("yule_coal", 0.1, 3.0, "The Coalheart", 1),
+        ("yule_gear", 2.6, 3.2, "Earn the Yulekeeper set", 1),
         ("xmas_santa", 0.5, 3.4, "Santa Suit", 1),
         ("xmas_reindeer", 0.3, 3.2, "Reindeer mount", 1),
         ("xmas_santa", 3.6, 3.0, "Personal Snowfall", 1),
         ("ny_drop", 28.0, 3.0, "New Year's Eve", 1),
         ("ny_drop", 34.6, 2.4, "Midnight Eastern", 1),
     ],
-    "end": ("xmas_aerial", 0.5, 6.8),
+    "end": ("xmas_aerial", 0.5, 9.6),
     "tagline": XMAS_TAG,
-    "voice": [("x1", 0.6), ("x2", 3.4), ("x3", 7.4), ("x4", 13.4), ("x5", 20.2), ("x6", 23.6), ("x7", 33.1), ("x8", 38.8)],
+    "voice": [("x1", 0.6), ("x2", 3.4), ("x3", 7.4), ("x4", 13.4), ("x5", 20.2), ("x6", 23.6), ("x7", 33.1), ("x8", 38.8), ("cta", 44.4)],
+    "cta": True,
     # cosmetic only, and the date the shop stops selling them, under the cosmetics shots
     "overlays": [("Cosmetic only. In the shop through December 30th.", 23.6, 9.6, 40, 0.90)],
     "title_at": (0.5, 2.9),
@@ -121,16 +124,19 @@ XMAS_SHORT1 = {
     "size": (1080, 1920),
     "shots": [
         # cut to the phrases of s1: each mob comes up as it is named
-        ("yule_nan", 0.3, 4.6, "Free Christmas\nevent", 1, 0.42),
-        ("yule_slime", 0.2, 2.2, "Jolly Slimes", 1, 0.6),
-        ("yule_ginger", 0.2, 1.6, "Gingerbrutes", 1, 0.64),
-        ("yule_coal", 0.3, 1.6, "The Coalheart", 1, 0.68),
-        ("yule_gear", 0.4, 3.2, "Earn the\nYulekeeper set", 1),
+        ("yule_nan", 1.2, 4.6, "Free Christmas\nevent", 1, 0.5),
+        ("yule_slime", 0.1, 1.2, "Jolly Slimes", 1, 0.45),
+        ("yule_tinsel", 1.2, 1.0, None, 1, 0.45),
+        ("yule_ginger", 0.2, 1.6, "Gingerbrutes", 1, 0.55),
+        ("yule_coal", 0.9, 1.6, "The Coalheart", 1, 0.45),
+        # the whole width, so the caption sits above rayen and the name tag, not on them
+        ("yule_gear", 2.6, 3.2, "Earn the\nYulekeeper set", "fit:1.6"),
         ("xmas_aerial", 0.4, 2.4, "Free, in your\nbrowser", 1, 0.6),
     ],
     "end": ("xmas_tree", 0.5, 8.0),
     "tagline": XMAS_TAG,
-    "voice": [("s1", 1.6)],
+    "voice": [("s1", 1.6), ("cta", 16.8)],
+    "cta": True,
     "music": "bed_xmas.mp3",
     "music_gain": 0.3,
     "music_from": 8,
@@ -147,7 +153,8 @@ XMAS_SHORT2 = {
     ],
     "end": ("xmas_reindeer", 1.0, 6.6),
     "tagline": "Through December 30th",
-    "voice": [("s2", 0.5)],
+    "voice": [("s2", 0.5), ("cta", 14.9)],
+    "cta": True,
     "music": "bed_xmas.mp3",
     "music_gain": 0.3,
     "music_from": 20,
@@ -163,9 +170,10 @@ XMAS_SHORT3 = {
         ("ny_drop", 35.0, 2.0, None, "fit:1.25"),
         ("ny_fireworks", 2.6, 4.0, "Midnight Eastern", "fit:1.25"),
     ],
-    "end": ("ny_crane", 0.5, 5.0),
+    "end": ("ny_crane", 0.5, 8.0),
     "tagline": "New Year's Eve, Midnight Plaza",
-    "voice": [("s3a", 0.2), ("s3b", 14.8)],
+    "voice": [("s3a", 0.2), ("s3b", 14.8), ("cta", 20.5)],
+    "cta": True,
     "overlays": [
         *[(str(5 - i), 6.6 + i, 0.9, 260, 0.20) for i in range(5)],
         ("HAPPY NEW YEAR!", 11.7, 1.9, 96, 0.16),
@@ -173,6 +181,26 @@ XMAS_SHORT3 = {
     "music": "bed_xmas.mp3",
     "music_gain": 0.3,
     "music_from": 36,
+}
+# Community feedback Short: asks players what to add next. Captions land on the phrases of c2 and c3.
+COMMUNITY = {
+    "size": (1080, 1920),
+    "shots": [
+        ("xmas_aerial", 0.3, 2.8, "We're building\nLumerus with you", 1, 0.5),
+        ("town_orbit", 1.0, 2.8, "We want to\nhear from you", 1),
+        ("frost_run", 1.5, 1.8, "What should we\nadd next?", 1),
+        ("ember_run", 1.5, 1.0, "A new zone?", 1),
+        ("yule_gear", 4.4, 1.1, "A new class?", "fit:1.6"),
+        ("yule_coal", 0.6, 1.4, "A tougher boss?", 1, 0.45),
+        ("yule_tinsel", 1.0, 1.6, "Something we\nhaven't thought of?", 1, 0.5),
+        ("xmas_tree", 0.5, 2.0, "Tell us in\nthe comments", 1),
+    ],
+    "end": ("xmas_aerial", 2.0, 6.5),
+    "tagline": "What should we add next?",
+    "voice": [("c1", 0.4), ("c2", 5.8), ("c3", 12.6)],
+    "cta": True,
+    "music_gain": 0.4,
+    "music_from": 10,
 }
 VIDEOS = {
     "trailer": TRAILER,
@@ -183,6 +211,7 @@ VIDEOS = {
     "xmas-short1": XMAS_SHORT1,
     "xmas-short2": XMAS_SHORT2,
     "xmas-short3": XMAS_SHORT3,
+    "community": COMMUNITY,
 }
 # the trailer's YouTube thumbnail: (clip, second, headline, badge)
 THUMBS = {"xmas-trailer-thumb": ("xmas_aerial", 4.5, "Christmas\nin Lumerus", "FREE EVENT")}
@@ -262,9 +291,10 @@ def length(clip):
     return max(float(t.strip(",")) for t in out.split() if t.strip(","))
 
 
-def end_card(name, spec, w, h, tagline="Beta opening soon"):
+def end_card(name, spec, w, h, tagline="Beta opening soon", cta=False):
     """The title, a tagline, the URL and the QR code over a blurred shot: beside the words on a wide card,
-    under them on a tall one, where it stays clear of a Short's buttons and title."""
+    under them on a tall one, where it stays clear of a Short's buttons and title. With cta, a
+    like / comment / subscribe line too: under the URL on a wide card, under the QR code on a tall one."""
     clip, start, secs = spec
     out = os.path.join(TMP, f"{name}_end.mp4")
     tall = h > w
@@ -287,6 +317,9 @@ def end_card(name, spec, w, h, tagline="Beta opening soon"):
         side = 400
         x, y = int(w * 0.70), (h - side) // 2 - 30
     vf += text("Scan to play", 44, y + side + 24, "min(1,max(0,(t-0.8)/0.4))", (x + side / 2) / w)
+    if cta:
+        cy = y + side + 104 if tall else url_y + 140
+        vf += text(CTA, 58 if tall else 56, cy, "min(1,max(0,(t-1.2)/0.4))", cx)
     graph = (f"[0:v]{','.join(vf)}[bg];[1:v]scale={side}:{side}:flags=neighbor,format=rgba,fade=t=in:st=0.8:d=0.4:alpha=1[qr];"
              f"[bg][qr]overlay={x}:{y}:shortest=1,fade=t=out:st={secs - 0.5}:d=0.5[v]")
     run([*ins, "-filter_complex", graph, "-map", "[v]", "-an",
@@ -300,7 +333,7 @@ def build(name):
     os.makedirs(TMP, exist_ok=True)
     os.makedirs(OUT, exist_ok=True)
     parts = [cut(name, i, s, w, h) for i, s in enumerate(v["shots"])]
-    parts.append(end_card(name, v["end"], w, h, v.get("tagline", "Beta opening soon")))
+    parts.append(end_card(name, v["end"], w, h, v.get("tagline", "Beta opening soon"), v.get("cta", False)))
     total = sum(s[2] for s in v["shots"]) + v["end"][2]
     listing = os.path.join(TMP, f"{name}.txt")
     with open(listing, "w") as f:
