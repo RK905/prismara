@@ -60,7 +60,8 @@ export function buildGuildHouse(level = 1): MapDef {
       to: "solhaven",
       position: { x: S / 2, y: 2, z: 3 },
       radius: 2,
-      spawnOnArrival: { x: 14, y: 2, z: 32 },
+      // out through the Guild Hall's doorway in town
+      spawnOnArrival: { x: 32, y: 2, z: 43 },
       label: "Solhaven",
     },
   ];

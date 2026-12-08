@@ -2153,6 +2153,8 @@ export class GameRoom extends Room<WorldState> {
     if (!portal) return;
     if (dist(player.x, player.y, player.z, portal.position.x, portal.position.y, portal.position.z) > portal.radius + 1.5)
       return;
+    // the Guild Hall's door leads to your own guild's hall: the guild code knows which, and who may enter
+    if (portal.to === "guild_house") return this.handleMessage(client, { type: "guild_house" });
     const internal = this.internals.get(client.sessionId);
     if (internal) {
       const score = gearScore(internal.equipment, internal.progress.enchants);
