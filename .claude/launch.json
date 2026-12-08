@@ -32,6 +32,50 @@
         "dev"
       ],
       "port": 2567
+    },
+    {
+      "name": "promo-server",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PORT=2577",
+        "DATABASE_URL=file:./dev.db",
+        "pnpm",
+        "--filter",
+        "@lumerus/server",
+        "dev"
+      ],
+      "port": 2577
+    },
+    {
+      "name": "promo-server-newyear",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PORT=2577",
+        "DATABASE_URL=file:./dev.db",
+        "LUMERUS_NOW=2026-12-31T23:54:30-05:00",
+        "pnpm",
+        "--filter",
+        "@lumerus/server",
+        "dev"
+      ],
+      "port": 2577
+    },
+    {
+      "name": "promo-client",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "VITE_API_URL=http://localhost:2577",
+        "VITE_GAME_URL=ws://localhost:2577",
+        "pnpm",
+        "--filter",
+        "@lumerus/client",
+        "exec",
+        "vite",
+        "--port",
+        "5183",
+        "--strictPort"
+      ],
+      "port": 5183
     }
   ]
 }

@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 const RAW = join(dirname(fileURLToPath(import.meta.url)), "raw");
 
 createServer((req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "http://localhost:5173");
+  res.setHeader("Access-Control-Allow-Origin", req.headers.origin || "*"); // local only: bound to 127.0.0.1
   res.setHeader("Access-Control-Allow-Headers", "content-type");
   if (req.method === "OPTIONS") return res.end();
   const url = new URL(req.url, "http://localhost");
