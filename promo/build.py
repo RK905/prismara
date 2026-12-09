@@ -3,7 +3,7 @@
 
     python3 promo/build.py [trailer|reel1|reel2|reel3|xmas-trailer|xmas-short1|xmas-short2|xmas-short3|community|xmas-trailer-thumb
                             |class-<bladewarden|embermage|pathfinder|duskblade>[-short]
-                            |devlog|devlog-what|devlog-how|devlog-why|parties-bounties|parties-short|bounties-short ...]
+                            |devlog|devlog-what|devlog-how|devlog-why|parties-bounties|parties-short|bounties-short|invites|invites-short ...]
                                                                 (no names: every video and thumbnail)
 
 Name the videos you want: with no names every video is cut again, and the ones already posted change.
@@ -391,6 +391,39 @@ PB_BOUNTY = [
     B("sq9", "Bounties are live", ("p_portal", 7.0, FIT), ("p_goto", 6.0, FIT)),
 ]
 
+# Invites (PR #33): one video and a Short. rayen's account has invited Bramble and Kestrel (both counted), Pip and Wren.
+# i_lvl is Wren reaching level 10 in Sunveil Meadows; i_pay is rayen in Solhaven hearing about it the same moment.
+# The invite link field was set to read play.lumerus.app while filming; the sign-up shot is cropped to the logo and
+# the "rayen invited you!" banner, so the dev form under it never shows.
+INVBOX = "box:630:70:660:540"     # the Invite tab (i_tab2)
+MILES = "box:650:170:620:240"     # the link row and the three milestone cards
+SIGNUP = "box:720:80:480:345"     # the logo and the invite banner (i_signup), for the tall frame
+LOGO = "box:700:70:520:190"       # the logo alone, then the banner alone, for the wide frame (the caption sits below)
+BANNER = "box:752:333:416:90"
+RTOAST = "box:440:300:1040:220"   # rayen's toast (i_pay)
+WTOAST = "box:520:300:880:220"    # Wren's toast (i_lvl)
+INV = [
+    B("iv01", "Invite friends to Lumerus", ("i_aura", 3.0), ("i_ride", 0.3)),
+    PAUSE(1.6, "Invites", ("i_lynx", 4.0)),
+    B("iv02", "The new Invite button", ("i_tab2", 0.4), ("i_tab2", 2.0, INVBOX)),
+    B("iv03", "They see who invited them", ("i_signup", 2.2, LOGO), ("i_signup", 3.9, BANNER)),
+    B("iv04", ["Your friend reaches level 10", "+100 Prism Gems each", "Kindred Sparks aura"],
+      ("i_lvl", 0.2), ("i_aura", 0.6)),
+    B("iv05", "Rewards arrive live, on any map", ("i_lvl", 1.9, WTOAST), ("i_pay", 2.1, RTOAST)),
+    B("iv06", "Your friends list", ("i_tab2", 4.5, INVBOX)),
+    B("iv07", ["3 friends: Kindred Lynx mount", "5 friends: 500 bonus gems"], ("i_ride", 0.3), ("i_lynx", 1.0), ("i_tab2", 7.0, MILES)),
+]
+INV_SHORT = [
+    B("si1", "Invite a friend:\nyou both get rewarded", ("i_aura", 3.0, FIT)),
+    B("iv02", "The new\nInvite button", ("i_tab2", 1.6, INVBOX)),
+    B("iv03", "They see who\ninvited them", ("i_signup", 2.2, SIGNUP)),
+    B("iv04", ["Friend reaches\nlevel 10", "+100 Prism Gems\neach", "Kindred Sparks\naura"],
+      ("i_lvl", 0.2, FIT), ("i_aura", 0.6, FIT)),
+    B("iv05", "Rewards arrive live,\non any map", ("i_lvl", 1.9, WTOAST), ("i_pay", 2.1, RTOAST)),
+    B("iv07", ["3 friends:\nKindred Lynx", "5 friends:\n500 bonus gems"], ("i_ride", 0.3, FIT), ("i_tab2", 7.0, MILES)),
+    B("si9", "Invites are live", ("i_lynx", 4.0, FIT), ("i_aura", 5.0, FIT)),
+]
+
 
 def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
     """A video cut to its voice lines: see DEVLOG. Over the end card: `last`, if given, then the
@@ -417,7 +450,7 @@ def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
     if last:
         voice.append((last, round(at, 2)))
         at += speech(last) + 0.4
-    if last not in ("dl21", "pb13"):
+    if last not in ("dl21", "pb13", "iv08"):
         voice.append(("cta", round(at, 2)))
     return {"size": (w, h), "shots": shots, "end": end, "tagline": tagline, "voice": voice, "cta": True,
             "overlays": overlays, "music_gain": 0.4, "music_from": music_from, "music_loop": loop}
@@ -442,6 +475,8 @@ VIDEOS = {
     "parties-bounties": lambda: sequence(PB, False, ("b_board", 2.0, 9.0), "pb13", "New: Parties and Bounties", 0),
     "parties-short": lambda: sequence(PB_PARTY, True, ("p_hunt2", 0.5, 6.0), None, "New: Parties", 12),
     "bounties-short": lambda: sequence(PB_BOUNTY, True, ("b_board", 2.0, 6.0), None, "New: the Bounty Board", 28),
+    "invites": lambda: sequence(INV, False, ("i_aura", 0.2, 9.0), "iv08", "Invite a friend: you both get rewarded", 0),
+    "invites-short": lambda: sequence(INV_SHORT, True, ("i_aura", 0.2, 6.0), None, "Invite a friend: you both get rewarded", 20),
 }
 # the trailer's YouTube thumbnail: (clip, second, headline, badge)
 THUMBS = {"xmas-trailer-thumb": ("xmas_aerial", 4.5, "Christmas\nin Lumerus", "FREE EVENT")}

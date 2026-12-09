@@ -256,6 +256,21 @@ Render them by name: `python3 promo/build.py parties-bounties parties-short boun
 
 ---
 
+## Invites (update, PR #33)
+
+| File | Size | What it covers |
+| --- | --- | --- |
+| `lumerus-invites.mp4` | 1920×1080, 47 s | The Invite button and personal link; the sign-up screen saying who invited you; a friend reaching level 10 and both players getting 100 Prism Gems and the Kindred Sparks aura, live on different maps; the friends list; the Kindred Lynx at 3 friends and 500 bonus gems at 5 |
+| `lumerus-invites-short.mp4` | 1080×1920 Short, 41 s | The same, shorter |
+
+Render them by name: `python3 promo/build.py invites invites-short`.
+
+**Before posting**, check that PR #33 is live on play.lumerus.app (it needs `prisma db push` on deploy), and that the numbers still hold: level 10, 100 gems each, the lynx at 3 friends, 500 gems at 5.
+
+**The footage.** rayen's account invited four test friends in a copy of the dev database: Bramble and Kestrel already counted, Pip and Wren on the way. Wren was filmed reaching level 10 in Sunveil Meadows while rayen was filmed in Solhaven. The invite link field was made to read `play.lumerus.app` while filming, since the local build shows `localhost`. The sign-up shot is cropped to the logo and the "rayen invited you!" banner, so the dev email and password under it never show.
+
+---
+
 ## How the footage was made
 
 All footage was recorded from a local build off the game canvas, with no HUD, no login screen and no shop or payment pages. The fights were filmed with the Bladewarden in the Yulekeeper set, on a copy of the dev database. The game ran in headless Chrome on the GPU at a steady 60 fps and was recorded at 30 fps. A hidden browser tab throttles the game to a few frames a second, which made the first Mage footage stutter. The ball drop was filmed on a rehearsal clock.
