@@ -3,6 +3,7 @@ import * as THREE from "three";
 import type { ClassId } from "@lumerus/shared";
 import { CLASSES } from "@lumerus/shared";
 import { animateCharacter, createCharacterMesh, createMobMesh, createMountMesh, triggerAttack } from "../game/characters";
+import { animateMobRig, type MobRig } from "../game/mobModels";
 
 /** Dev-only contact sheet (open /#gallery): every hair style, three angles. */
 /** #gallery?gear=1 puts a different armour set on each character. */
@@ -15,6 +16,27 @@ const MOB_ROW = [
   ["prism_mite", "tinsel_mite"],
   ["sunveil_brute", "coalheart"],
 ] as const;
+/** #gallery?mobs=all: every mob family, walking, in the order you meet them. */
+const ALL_MOBS: [string, boolean, boolean][] = [
+  ["cube_slime", false, false],
+  ["meadow_sprout", false, false],
+  ["prism_mite", false, false],
+  ["sunveil_brute", false, true],
+  ["ember_wisp", false, false],
+  ["ash_crawler", false, false],
+  ["magma_golem", false, false],
+  ["cinder_drake", false, true],
+  ["frost_hare", false, false],
+  ["ice_shardling", false, false],
+  ["snow_stalker", false, false],
+  ["frost_colossus", true, false],
+  ["glass_acolyte", false, false],
+  ["prism_sentinel", false, false],
+  ["hollow_warden", true, false],
+  ["forge_tyrant", true, false],
+  ["glass_seraph", true, false],
+  ["tinsel_mite", false, false],
+];
 const GEAR_SETS = [
   { head: "leather_cap", chest: "cloth_vest", legs: "traveler_pants" },
   { head: "meadow_hood", chest: "meadow_tunic", legs: "meadow_greaves" },
@@ -54,7 +76,20 @@ export function Gallery() {
         : ["bladewarden", "embermage", "pathfinder"];
     const all: THREE.Group[] = [];
     const angles = [0, 0.7, Math.PI];
-    if (params.has("mobs")) {
+    const mobs: THREE.Group[] = [];
+    if (params.get("mobs") === "all") {
+      // six to a row; ?a=<radians> turns them all, ?atk=<0..1> freezes a strike
+      const turn = Number(params.get("a") ?? 0.5);
+      ALL_MOBS.forEach(([type, boss, elite], i) => {
+        const m = createMobMesh(type, boss, elite);
+        const fit = 1.15 / Math.max(1.2, m.userData.bodyScale as number);
+        m.scale.setScalar(fit);
+        m.position.set(((i % 6) - 2.5) * 1.75, 1.6 - Math.floor(i / 6) * 2.1, 0);
+        m.rotation.y = turn;
+        scene.add(m);
+        mobs.push(m);
+      });
+    } else if (params.has("mobs")) {
       // each Yule mob beside the mob of its tier, from three angles
       angles.forEach((angle, row) => {
         MOB_ROW.forEach((pair, col) =>
@@ -111,6 +146,11 @@ export function Gallery() {
           animateCharacter(c, 0, Number(params.get("u") ?? 0.5) * a.dur);
         } else animateCharacter(c, run ? 1 : 0, t);
       });
+      const atk = params.has("atk") ? Number(params.get("atk")) : 0;
+      for (const m of mobs) {
+        const rig = m.userData.rig as MobRig | undefined;
+        if (rig) animateMobRig(rig, t, run ? 1 : 0, atk);
+      }
       renderer.render(scene, camera);
       raf = requestAnimationFrame(tick);
     };

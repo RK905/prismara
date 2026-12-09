@@ -13,6 +13,7 @@ import {
 } from "@lumerus/shared";
 import { prisma } from "../db.js";
 import { safe } from "../safe.js";
+import { inviterFor } from "../invites.js";
 
 const JWT_SECRET = process.env.JWT_SECRET || "lumerus-dev-secret";
 
@@ -95,7 +96,9 @@ authRouter.post("/register", safe(async (req, res) => {
     return;
   }
   const passwordHash = await bcrypt.hash(password, 10);
-  const user = await prisma.user.create({ data: { email, passwordHash, termsAcceptedAt: new Date() } });
+  // a bad or stale invite code never blocks signing up: the account is made without it
+  const invitedById = await inviterFor(req.body.invite);
+  const user = await prisma.user.create({ data: { email, passwordHash, termsAcceptedAt: new Date(), invitedById } });
   const token = signToken({ userId: user.id, email: user.email });
   res.json({ token, user: { id: user.id, email: user.email } });
 }));

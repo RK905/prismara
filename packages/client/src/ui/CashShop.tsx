@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { BUNDLES, COSMETICS, GEM_NAME, GEM_PACKS, bundlePrice, onSale, type ClientMessage, type CosmeticDef, type CosmeticKind } from "@lumerus/shared";
 import { startGemCheckout } from "../net/api";
+import { Calendar } from "./Calendar";
+import { Invites } from "./Invites";
 import { LegalLink } from "./legal";
 import { useStore } from "./store";
 
@@ -38,6 +40,68 @@ function Art({ id }: { id: string }) {
         <circle cx="39" cy="32" r="2" fill="#24183a" />
       </svg>
     );
+  if (id === "firefly_ring")
+    return (
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <ellipse cx="32" cy="38" rx="22" ry="8" fill="none" stroke="#ffe27a" strokeWidth="2" strokeDasharray="4 5" />
+        {[
+          [12, 36, 4],
+          [24, 46, 3.200],
+          [42, 45, 4.200],
+          [52, 35, 3],
+          [32, 22, 5],
+          [20, 20, 2.600],
+          [46, 18, 3.400],
+        ].map(([x, y, r]) => (
+          <g key={`${x}${y}`}>
+            <circle cx={x} cy={y} r={r * 2.200} fill="#fff6a0" opacity="0.35" />
+            <circle cx={x} cy={y} r={r} fill="#fff6a0" {...ink} strokeWidth="1.400" />
+          </g>
+        ))}
+      </svg>
+    );
+  if (id === "moonlit_fox")
+    return (
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M44 40c10 0 14-10 10-18-2 8-8 10-12 10z" fill="#e4ecff" {...ink} />
+        <path d="M16 12l6 12h20l6-12-10 8H26z" fill="#3b4a9e" {...ink} />
+        <path d="M16 24h32l-4 16c-2 8-22 8-24 0z" fill="#3b4a9e" {...ink} />
+        <path d="M26 40c2 6 10 6 12 0l-6-6z" fill="#e4ecff" {...ink} />
+        <circle cx="26" cy="30" r="2.200" fill="#fff" />
+        <circle cx="38" cy="30" r="2.200" fill="#fff" />
+        <path d="M50 8a6 6 0 1 0 6 8 5 5 0 0 1-6-8z" fill="#ffe27a" {...ink} strokeWidth="1.600" />
+      </svg>
+    );
+  if (id === "kindred_sparks")
+    return (
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <ellipse cx="32" cy="40" rx="22" ry="8" fill="none" stroke="#ffb3d6" strokeWidth="2" strokeDasharray="3 5" />
+        <path d="M32 50C18 40 14 32 18 25c3-6 11-6 14 1 3-7 11-7 14-1 4 7 0 15-14 25z" fill="#ff8fc8" {...ink} />
+        {[
+          [11, 34, 3],
+          [53, 33, 3.400],
+          [16, 16, 2.400],
+          [49, 14, 2.800],
+        ].map(([x, y, r]) => (
+          <g key={`${x}${y}`}>
+            <circle cx={x} cy={y} r={r * 2.200} fill="#ffd27a" opacity="0.35" />
+            <circle cx={x} cy={y} r={r} fill="#ffe1a8" {...ink} strokeWidth="1.400" />
+          </g>
+        ))}
+      </svg>
+    );
+  if (id === "kindred_lynx")
+    return (
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M16 8l4 16h6zm32 0-4 16h-6z" fill="#2f9e8f" {...ink} />
+        <path d="M16 8v-3m32 3v-3" {...ink} />
+        <path d="M14 24h36l-4 16c-2 9-26 9-28 0z" fill="#2f9e8f" {...ink} />
+        <path d="M12 30l-6 4 7 1m39-5 6 4-7 1" fill="#fff1d6" {...ink} />
+        <path d="M24 40c2 7 14 7 16 0l-8-6z" fill="#fff1d6" {...ink} />
+        <path d="M26 29l3 2m9-2-3 2" {...ink} />
+        <circle cx="32" cy="36" r="2" fill="#24183a" />
+      </svg>
+    );
   if (id === "snowfall")
     return (
       <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -71,19 +135,61 @@ function Price({ gems }: { gems: number }) {
   );
 }
 
-type Tab = "shop" | "yours" | "gems";
+export type CashTab = "daily" | "shop" | "yours" | "friends" | "gems";
 
-export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void; onClose: () => void }) {
+export function CashShop({
+  send,
+  tryOn,
+  onClose,
+  initialTab,
+}: {
+  send: (msg: ClientMessage) => void;
+  tryOn: (ids: string[] | null) => void;
+  onClose: () => void;
+  initialTab?: CashTab;
+}) {
   const cash = useStore((s) => s.cash);
   const offset = useStore((s) => s.season.offset);
   const token = useStore((s) => s.token);
-  const [tab, setTab] = useState<Tab>("shop");
+  // with a reward waiting, the shop opens on the calendar
+  const [tab, setTab] = useState<CashTab>(() => initialTab ?? (useStore.getState().cash.calendar.next !== null ? "daily" : "shop"));
   /** The buyer asks for the gems at once; required before checkout (EU/UK right to cancel). */
   const [instant, setInstant] = useState(false);
   /** Listing waiting for its second click: buying takes two, so a stray tap never spends gems. */
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  /** What is being tried on: a cosmetic or a bundle id. Shown on your own character only. */
+  const [trying, setTrying] = useState<string | null>(null);
+  /** Shop shrunk to a small bar while trying on, so the character can be seen. */
+  const [fitting, setFitting] = useState(false);
+  const toggleTry = (id: string, items: string[]) => {
+    const next = trying === id ? null : id;
+    setTrying(next);
+    setFitting(!!next);
+    tryOn(next ? items : null);
+  };
+  // bought it: off comes the preview, and over to Yours where it can be worn for real
+  useEffect(() => {
+    if (!trying) return;
+    const items = BUNDLES[trying]?.items ?? [trying];
+    if (items.every((id) => cash.owned.includes(id))) {
+      setTrying(null);
+      setFitting(false);
+      tryOn(null);
+      setTab("yours");
+    }
+  }, [cash.owned, trying, tryOn]);
+  // closing the shop, or leaving the shop tab, takes it off again
+  const tryOnRef = useRef(tryOn);
+  tryOnRef.current = tryOn;
+  useEffect(() => () => tryOnRef.current(null), []);
+  useEffect(() => {
+    if (tab !== "shop" && trying) {
+      setTrying(null);
+      tryOn(null);
+    }
+  }, [tab, trying, tryOn]);
   const now = Date.now() + offset;
 
   // gems bought in the payment tab land on the account: ask again whenever this window is looked at
@@ -126,13 +232,18 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
   const card = (c: CosmeticDef) => {
     const has = cash.owned.includes(c.id);
     return (
-      <div key={c.id} className={`cash-card ${has ? "owned" : ""}`}>
+      <div key={c.id} className={`cash-card ${has ? "owned" : ""} ${trying === c.id ? "trying" : ""}`}>
         <div className="cash-art">
           <Art id={c.id} />
         </div>
         <span className="cash-kind">{KIND_LABEL[c.kind]}</span>
         <b>{c.name}</b>
         <small>{c.description}</small>
+        {!has && (
+          <button className={`shop-buy cash-try ${trying === c.id ? "on" : ""}`} onClick={() => toggleTry(c.id, [c.id])}>
+            {trying === c.id ? "Take it off" : "Try on"}
+          </button>
+        )}
         {has ? (
           <span className="cash-have">Owned</span>
         ) : (
@@ -143,6 +254,31 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
       </div>
     );
   };
+
+  if (trying && fitting) {
+    const c = COSMETICS[trying];
+    const b = BUNDLES[trying];
+    const price = c ? c.gems : bundlePrice(b, cash.owned);
+    return (
+      <div className="cash-fitting" onPointerDown={(e) => e.stopPropagation()}>
+        <div>
+          <b>Trying on {c?.name ?? b?.name}</b>
+          <small>Only you can see it. Drag to turn the camera.</small>
+        </div>
+        <div className="cash-fitting-buttons">
+          <button className={`shop-buy main ${confirm === trying ? "sure" : ""}`} onClick={() => buy(trying, price)}>
+            {confirm === trying ? "Tap again to buy" : <Price gems={price} />}
+          </button>
+          <button className="shop-buy" onClick={() => toggleTry(trying, [])}>
+            Take it off
+          </button>
+          <button className="shop-buy" onClick={() => setFitting(false)}>
+            Back to shop
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bag-window cash-window" onPointerDown={(e) => e.stopPropagation()}>
@@ -156,12 +292,16 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
         </button>
       </div>
       <div className="cash-tabs">
-        {(["shop", "yours", "gems"] as const).map((t) => (
+        {(["daily", "shop", "yours", "friends", "gems"] as const).map((t) => (
           <button key={t} className={tab === t ? "on" : ""} onClick={() => (setTab(t), setConfirm(null))}>
-            {t === "shop" ? "Shop" : t === "yours" ? `Yours (${owned.length})` : "Get gems"}
+            {t === "daily" ? "Daily" : t === "shop" ? "Shop" : t === "yours" ? `Yours (${owned.length})` : t === "friends" ? "Invite" : "Get gems"}
+            {t === "daily" && cash.calendar.next !== null && <span className="menu-badge">!</span>}
           </button>
         ))}
       </div>
+
+      {tab === "daily" && <Calendar send={send} art={(id) => <Art id={id} />} />}
+      {tab === "friends" && <Invites art={(id) => <Art id={id} />} />}
 
       {tab === "shop" && (
         <>
@@ -181,13 +321,23 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
                 {all ? (
                   <span className="cash-have">Owned</span>
                 ) : (
-                  <button className={`shop-buy main ${confirm === b.id ? "sure" : ""}`} onClick={() => buy(b.id, price)}>
-                    {confirm === b.id ? "Tap again to buy" : <Price gems={price} />}
-                  </button>
+                  <div className="cash-bundle-buy">
+                    <button className={`shop-buy cash-try ${trying === b.id ? "on" : ""}`} onClick={() => toggleTry(b.id, b.items)}>
+                      {trying === b.id ? "Take it off" : "Try it all on"}
+                    </button>
+                    <button className={`shop-buy main ${confirm === b.id ? "sure" : ""}`} onClick={() => buy(b.id, price)}>
+                      {confirm === b.id ? "Tap again to buy" : <Price gems={price} />}
+                    </button>
+                  </div>
                 )}
               </div>
             );
           })}
+          {trying && (
+            <p className="cash-trying">
+              Trying on {COSMETICS[trying]?.name ?? BUNDLES[trying]?.name}. Only you can see it. Turn the camera to look all round.
+            </p>
+          )}
           {listings.length ? <div className="cash-grid">{listings.map(card)}</div> : <p className="cash-note">Nothing on the shelves right now. New things arrive with each season.</p>}
           <p className="cash-note">Cosmetics change how you look, never how hard you hit. They belong to your account, so every character can wear them.</p>
         </>

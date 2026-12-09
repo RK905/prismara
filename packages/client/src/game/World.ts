@@ -52,6 +52,7 @@ import {
   type ClientMessage,
   type MapDef,
   type MapId,
+  ACHIEVEMENTS,
   COSMETICS,
   type CashShopState,
   type SeasonTheme,
@@ -64,7 +65,8 @@ import { gameServerUrl, loadDesignImage } from "../net/api";
 import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
 import { coarsePointer, Input, type PadAction } from "./input";
-import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, disposeMobFlash, makeNameTag, setMobFlash, setShirtDesign, triggerAttack, type AttackStyle } from "./characters";
+import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, disposeMobFlash, makeNameTag, setMobFlash, TAG_LAYER, setShirtDesign, triggerAttack, type AttackStyle } from "./characters";
+import { animateMobRig, type MobRig } from "./mobModels";
 import { BORDER, buildTerrain, disposeGroup, setWinterTown, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
 import { spriteTexture } from "./textures";
 
@@ -237,7 +239,7 @@ export class World {
   private hurt = 0;
   private hurtEl: HTMLDivElement | null = null;
 
-  constructor(private canvas: HTMLCanvasElement, private minimapCanvas: HTMLCanvasElement) {
+  constructor(readonly canvas: HTMLCanvasElement, private minimapCanvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.lowSpec, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
@@ -251,6 +253,7 @@ export class World {
     this.scene.fog = new THREE.Fog("#cfeeff", 38, 95);
 
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 400);
+    this.camera.layers.enable(TAG_LAYER);
 
     this.hemi = new THREE.HemisphereLight(0xd8efff, 0x6f8f4a, 1.55);
     this.sun = new THREE.DirectionalLight(0xfff0d2, 2.3);
@@ -713,6 +716,20 @@ export class World {
       }
     });
     room.onMessage("bounty_board", () => useStore.getState().setBountyOpen(true));
+    room.onMessage("achievement", (msg: { id: string }) => {
+      const d = ACHIEVEMENTS[msg.id];
+      if (!d) return;
+      useStore.getState().showAchievement(d.id);
+      useStore.getState().pushChat({ channel: "system", from: "Achievement", text: `${d.title}: ${d.description}. +${d.shards} shards, and a new title to wear.`, at: Date.now() });
+    });
+    room.onMessage("calendar_claimed", (msg: { day: number; text: string }) => {
+      useStore.getState().showToast(`Day ${msg.day} reward: ${msg.text}`);
+      useStore.getState().pushChat({ channel: "system", from: "Daily reward", text: `Day ${msg.day}: ${msg.text}`, at: Date.now() });
+    });
+    room.onMessage("invite_reward", (msg: { text: string }) => {
+      useStore.getState().showToast(msg.text);
+      useStore.getState().pushChat({ channel: "system", from: "Invite", text: msg.text, at: Date.now() });
+    });
     room.onMessage("bounty_done", (msg: { label: string }) => {
       useStore.getState().showToast(`Bounty complete: ${msg.label}. Claim it from Warden Pell.`);
       useStore.getState().pushChat({ channel: "system", from: "Bounty", text: `${msg.label}: done. Hand it in at the board in Solhaven.`, at: Date.now() });
@@ -777,18 +794,17 @@ export class World {
       seenPlayers.add(id);
       let mesh = this.playerMeshes.get(id);
       // different gear means a different model, a different guild a different tag: rebuild
-      const gear = `${p.weapon ?? ""}|${p.head ?? ""}|${p.chest ?? ""}|${p.legs ?? ""}`;
-      if (mesh && (mesh.userData.gear !== gear || mesh.userData.guild !== (p.guild ?? ""))) {
+      const o = id === this.localId ? this.tryOn?.outfit : undefined;
+      const dress = { weapon: p.weapon ?? "", head: o?.head ?? p.head ?? "", chest: o?.chest ?? p.chest ?? "", legs: o?.legs ?? p.legs ?? "" };
+      const gear = `${dress.weapon}|${dress.head}|${dress.chest}|${dress.legs}`;
+      if (mesh && (mesh.userData.gear !== gear || mesh.userData.guild !== (p.guild ?? "") || mesh.userData.honor !== (p.honor ?? ""))) {
         this.entityGroup.remove(mesh);
         this.playerMeshes.delete(id);
         mesh = undefined;
       }
       if (!mesh) {
         mesh = createCharacterMesh({
-          weapon: p.weapon ?? "",
-          head: p.head ?? "",
-          chest: p.chest ?? "",
-          legs: p.legs ?? "",
+          ...dress,
           classId: p.classId as ClassId,
           skin: p.skin,
           hair: p.hair,
@@ -797,10 +813,12 @@ export class World {
           outfit: p.outfit,
           name: p.name,
           title: p.guild || undefined,
+          honor: p.honor || undefined,
           tagStyle: id === this.localId ? "self" : "player",
         });
         mesh.userData.gear = gear;
         mesh.userData.guild = p.guild ?? "";
+        mesh.userData.honor = p.honor ?? "";
         this.playerMeshes.set(id, mesh);
         this.entityGroup.add(mesh);
         mesh.position.set(p.x, p.y, p.z);
@@ -925,6 +943,8 @@ export class World {
           mesh.userData.npcId = n.id;
           const quest = makeQuestMarker();
           quest.position.y = 2.5;
+          // a label like the name tags: photo mode hides them together
+          quest.traverse((o) => o.layers.set(TAG_LAYER));
           mesh.add(quest);
           mesh.userData.marker = quest;
           this.playerMeshes.set(key, mesh);
@@ -1007,6 +1027,91 @@ export class World {
     useStore.getState().setPartyInvite(null);
   }
 
+  /* ------------------------------------------------------------ photo mode */
+
+  /** While set, the camera flies free of the character, aimed at this point. */
+  photo: { target: THREE.Vector3 } | null = null;
+  private photoRestore: { distance: number; pitch: number } | null = null;
+
+  setPhotoMode(on: boolean) {
+    if (on === !!this.photo) return;
+    if (on) {
+      this.photo = { target: this.localPos.clone().add(new THREE.Vector3(0, 1.3, 0)) };
+      this.photoRestore = { distance: this.distance, pitch: this.pitch };
+      this.distance = this.camDistance;
+    } else {
+      this.photo = null;
+      if (this.photoRestore) {
+        this.distance = this.photoRestore.distance;
+        this.pitch = this.photoRestore.pitch;
+      }
+      this.camera.layers.enable(TAG_LAYER);
+    }
+  }
+
+  /** Show or hide every name tag and label. */
+  setPhotoTags(show: boolean) {
+    if (show) this.camera.layers.enable(TAG_LAYER);
+    else this.camera.layers.disable(TAG_LAYER);
+  }
+
+  /** Draw a frame now and copy it out before the browser clears the drawing buffer. */
+  capturePhoto(): HTMLCanvasElement {
+    this.composer.render();
+    const out = document.createElement("canvas");
+    out.width = this.canvas.width;
+    out.height = this.canvas.height;
+    out.getContext("2d")!.drawImage(this.canvas, 0, 0);
+    return out;
+  }
+
+  private get zoomRange(): [number, number] {
+    return this.photo ? [1.2, 32] : [4, 20];
+  }
+  private get pitchRange(): [number, number] {
+    return this.photo ? [-0.45, 1.5] : [0.12, 1.25];
+  }
+  private zoomTo(d: number) {
+    const [lo, hi] = this.zoomRange;
+    this.distance = Math.max(lo, Math.min(hi, d));
+  }
+  private pitchTo(p: number) {
+    const [lo, hi] = this.pitchRange;
+    this.pitch = Math.max(lo, Math.min(hi, p));
+  }
+
+  /* --------------------------------------------------------------- try on */
+
+  /** Cash shop cosmetics shown on our own character only. Nobody else sees them, and nothing is bought. */
+  private tryOn: { outfit?: { head: string; chest: string; legs: string }; mountId?: string; aura?: string } | null = null;
+  private tryOnRestore: { yaw: number; distance: number; pitch: number } | null = null;
+  private tryOnSpin = 0;
+
+  setTryOn(ids: string[] | null) {
+    const defs = (ids ?? []).map((id) => COSMETICS[id]).filter(Boolean);
+    if (!defs.length) {
+      if (!this.tryOn) return;
+      this.tryOn = null;
+      if (this.tryOnRestore) Object.assign(this, { yaw: this.tryOnRestore.yaw, distance: this.tryOnRestore.distance, pitch: this.tryOnRestore.pitch });
+      this.tryOnRestore = null;
+    } else {
+      this.tryOn = {
+        outfit: defs.find((d) => d.outfit)?.outfit,
+        mountId: defs.find((d) => d.mountId)?.mountId,
+        aura: defs.find((d) => d.kind === "aura")?.id,
+      };
+      if (!this.tryOnRestore) {
+        this.tryOnRestore = { yaw: this.yaw, distance: this.distance, pitch: this.pitch };
+        this.tryOnSpin = this.facing;
+      }
+      // swing round to the front, close in, a little above
+      this.yaw = this.facing;
+      this.distance = this.tryOn.mountId ? 7.5 : 5.5;
+      this.pitch = 0.28;
+    }
+    this.syncFromState();
+  }
+
   /** Get on the first mount the character knows, or off the one they are riding. */
   toggleMount() {
     const me = (this.room?.state as any)?.players?.get(this.localId);
@@ -1025,14 +1130,21 @@ export class World {
   private updateEntities(dt: number, t: number) {
     const k = 1 - Math.pow(0.0005, dt);
     for (const [id, mesh] of this.playerMeshes) {
+      const trying = id === this.localId ? this.tryOn : null;
+      if (trying?.mountId) mesh.userData.mountId = trying.mountId;
       const riding = !mesh.userData.npc && !!mesh.userData.mountId;
       if (!mesh.userData.npc) this.syncMount(id, mesh, t);
-      if (!mesh.userData.npc) this.festive.syncAura(id, mesh.userData.aura ?? "", mesh);
+      if (!mesh.userData.npc) this.festive.syncAura(id, trying?.aura ?? mesh.userData.aura ?? "", mesh);
       if (id === this.localId) {
         mesh.position.copy(this.localPos);
         if (riding) mesh.position.y += rideHeight(mesh.userData.mountId);
-        mesh.rotation.y = lerpAngle(mesh.rotation.y, this.facing, 1 - Math.pow(0.0001, dt));
+        // trying something on, the character turns slowly on the spot to show every side
         const moving = Math.hypot(this.velocity.x, this.velocity.z) > 0.1;
+        if (trying && !moving) mesh.rotation.y = this.tryOnSpin += dt * 0.6;
+        else {
+          mesh.rotation.y = lerpAngle(mesh.rotation.y, this.facing, 1 - Math.pow(0.0001, dt));
+          this.tryOnSpin = mesh.rotation.y;
+        }
         // the mount does the running; the rider sits still
         const casting = useStore.getState().work?.kind === "fish" && !moving;
         mesh.userData.fishBite = casting && !!useStore.getState().work?.bite;
@@ -1075,11 +1187,28 @@ export class World {
       mesh.position.lerp(target, k);
       const body = mesh.userData.body as THREE.Object3D | undefined;
       if (!body) continue;
-      const hop = dying !== undefined ? 0 : Math.abs(Math.sin(t * 6 + mesh.id)) * (dx * dx + dz * dz > 0.0004 ? 0.18 : 0.04);
       const lunge = (mesh.userData.lunge as number) ?? 0;
       if (lunge > 0) mesh.userData.lunge = lunge - dt;
+      const rig = mesh.userData.rig as MobRig | undefined;
+      const walking = dx * dx + dz * dz > 0.0004;
+      // eased, so limbs don't snap still the moment it stops
+      const moving = (mesh.userData.moving = THREE.MathUtils.lerp((mesh.userData.moving as number) ?? 0, walking && dying === undefined ? 1 : 0, Math.min(1, dt * 8)));
+      const gait = rig?.gait ?? "hop";
+      const tp = t + mesh.id;
+      // slimes and hares bounce; walkers bob on each step; bugs barely; floaters drift up and down
+      const hop =
+        dying !== undefined
+          ? 0
+          : gait === "hop"
+            ? Math.abs(Math.sin(tp * 6)) * (walking ? 0.18 : 0.04)
+            : gait === "walk"
+              ? Math.abs(Math.sin(tp * 9)) * 0.05 * moving + Math.sin(tp * 2) * 0.008
+              : gait === "scuttle"
+                ? Math.abs(Math.sin(tp * 16)) * 0.015 * moving
+                : 0.06 + Math.sin(tp * 2.4) * 0.07;
+      if (rig && dying === undefined) animateMobRig(rig, tp, moving, lunge > 0 ? 1 - lunge / 0.32 : 0);
       const bs = mesh.userData.bodyScale as number;
-      let sy = 1 - hop * 0.6;
+      let sy = gait === "float" ? 1 : 1 - hop * 0.6;
       let sxz = 1;
       let tiltX = 0;
       let tiltZ = 0;
@@ -1234,6 +1363,20 @@ export class World {
 
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    if (this.photo) {
+      // the keys and stick fly the camera; Space and Shift raise and lower it. The character stands still.
+      const tgt = this.photo.target;
+      const sp = 7 * dt;
+      tgt.addScaledVector(forward, iz * sp).addScaledVector(right, ix * sp);
+      if (!typing && this.keys.has("Space")) tgt.y += sp;
+      if (!typing && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"))) tgt.y -= sp;
+      // on a leash, so a photo is always of somewhere near you
+      const off = tgt.clone().sub(this.localPos);
+      if (off.length() > 30) tgt.copy(this.localPos).addScaledVector(off.normalize(), 30);
+      tgt.y = Math.max(0.5, tgt.y);
+      ix = 0;
+      iz = 0;
+    }
     const move = new THREE.Vector3().addScaledVector(forward, iz).addScaledVector(right, ix).multiplyScalar(PLAYER_SPEED * (MOUNTS[me.mount]?.speedMul ?? 1));
 
     this.velocity.x = move.x;
@@ -1249,7 +1392,7 @@ export class World {
     this.velocity.y -= GRAVITY * dt;
     if (move.lengthSq() > 0.01) this.facing = Math.atan2(move.x, move.z);
 
-    if (this.onGround && ((this.keys.has("Space") && !typing) || this.input.jump)) {
+    if (this.onGround && !this.photo && ((this.keys.has("Space") && !typing) || this.input.jump)) {
       this.velocity.y = PLAYER_JUMP_VELOCITY;
       this.onGround = false;
     }
@@ -1360,6 +1503,17 @@ export class World {
   }
 
   private updateCamera(dt: number) {
+    if (this.photo) {
+      const tgt = this.photo.target;
+      this.camPitch = this.pitch;
+      this.camDistance += (this.distance - this.camDistance) * (1 - Math.pow(0.001, dt));
+      const d = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
+      const self = this.playerMeshes.get(this.localId);
+      if (self) self.visible = true;
+      this.camera.position.copy(tgt).addScaledVector(d, this.camDistance);
+      this.camera.lookAt(tgt);
+      return;
+    }
     const target = this.localPos.clone().add(new THREE.Vector3(0, 1.3, 0));
     // When a ledge or wall is behind the player, first lift the camera over it;
     // only zoom in if no higher angle clears it.
@@ -2253,8 +2407,8 @@ export class World {
   private updatePad(dt: number) {
     const look = this.input.pollPad(dt, this.onPadAction);
     if (look.yaw) this.yaw += look.yaw;
-    if (look.pitch) this.pitch = Math.max(0.12, Math.min(1.25, this.pitch + look.pitch));
-    if (look.zoom) this.distance = Math.max(4, Math.min(20, this.distance + look.zoom));
+    if (look.pitch) this.pitchTo(this.pitch + look.pitch);
+    if (look.zoom) this.zoomTo(this.distance + look.zoom);
   }
 
   private onPadAction = (action: PadAction) => {
@@ -2349,15 +2503,15 @@ export class World {
     if (this.pointers.size >= 2) {
       const [a, b] = [...this.pointers.values()];
       const spread = Math.hypot(a.x - b.x, a.y - b.y);
-      if (this.pinch) this.distance = Math.max(4, Math.min(20, this.distance - (spread - this.pinch) * 0.04));
+      if (this.pinch) this.zoomTo(this.distance - (spread - this.pinch) * 0.04);
       this.pinch = spread;
       return;
     }
     this.yaw -= dx * 0.006;
-    this.pitch = Math.max(0.12, Math.min(1.25, this.pitch + dy * 0.004));
+    this.pitchTo(this.pitch + dy * 0.004);
   };
   private onWheel = (e: WheelEvent) => {
-    this.distance = Math.max(4, Math.min(20, this.distance + e.deltaY * 0.012));
+    this.zoomTo(this.distance + e.deltaY * 0.012);
   };
 
   /* -------------------------------------------------------------- hud data */

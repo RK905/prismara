@@ -69,6 +69,7 @@ import {
   MOUNTS,
   enchantBlocker,
   enchantBonus,
+  enchantScore,
   enchantCost,
   gearTotalsEnchanted,
   rankUpPreview,
@@ -111,7 +112,10 @@ import { WorldMap } from "./WorldMap";
 import { PartyFrames } from "./PartyFrames";
 import { Bounties } from "./Bounties";
 import type { ClientMessage } from "@lumerus/shared";
-import { CashShop, Countdown, GemIcon } from "./CashShop";
+import { PhotoMode } from "./PhotoMode";
+import { AchievementBanner, Achievements } from "./Achievements";
+import { Tutorial, tutorialWanted } from "./Tutorial";
+import { CashShop, type CashTab, Countdown, GemIcon } from "./CashShop";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
 const MAP_SUBTITLES: Record<string, string> = {
@@ -172,18 +176,38 @@ function Stat({ label, base, bonus }: { label: string; base: number; bonus: numb
 }
 
 /** Item tooltip. `versus` is what's worn in that slot (null = nothing), used to show the change on equip. */
-function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: ItemDef | null; blocker?: string | null; action?: string }) {
+function ItemTip({
+  item,
+  versus,
+  blocker,
+  action,
+  ench = 0,
+  versusEnch = 0,
+}: {
+  item: ItemDef;
+  versus?: ItemDef | null;
+  blocker?: string | null;
+  action?: string;
+  /** Enchant level on this item, and on the one it is compared with. */
+  ench?: number;
+  versusEnch?: number;
+}) {
+  const up = enchantBonus(item, ench);
+  const vUp = enchantBonus(versus ?? undefined, versusEnch);
   const rows: [string, number, number][] = [
-    ["ATK", item.atk ?? 0, versus?.atk ?? 0],
-    ["DEF", item.def ?? 0, versus?.def ?? 0],
-    ["HP", item.hp ?? 0, versus?.hp ?? 0],
+    ["ATK", (item.atk ?? 0) + up.atk, (versus?.atk ?? 0) + vUp.atk],
+    ["DEF", (item.def ?? 0) + up.def, (versus?.def ?? 0) + vUp.def],
+    ["HP", (item.hp ?? 0) + up.hp, (versus?.hp ?? 0) + vUp.hp],
   ];
   return (
     <span className="tip">
-      <strong className={`r-${item.rarity}`}>{item.name}</strong>
+      <strong className={`r-${item.rarity}`}>
+        {item.name}
+        {ench > 0 && <i className="ench"> +{ench}</i>}
+      </strong>
       <em>
         {item.rarity} {item.slot ?? item.type}
-        {item.slot ? ` · score ${itemScore(item)}` : ""}
+        {item.slot ? ` · score ${itemScore(item) + enchantScore(item, ench)}` : ""}
       </em>
       {rows.map(([label, v, old]) => {
         if (!v && !(versus !== undefined && old)) return null;
@@ -204,7 +228,7 @@ function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: It
   );
 }
 
-const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor", "map", "cash", "bounty"] as const;
+const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor", "map", "cash", "bounty", "achieve"] as const;
 type Panel = (typeof PANELS)[number];
 
 function closeNpcWindows() {
@@ -280,8 +304,14 @@ export function GameView() {
       if (open) closeNpcWindows();
       return open ? name : cur === name ? null : cur;
     });
-  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap, showCash, showBounty] = PANELS.map((name) => panel === name);
-  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap, setShowCash, setShowBounty] = useMemo(() => PANELS.map(toggler), []);
+  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap, showCash, showBounty, showAchieve] = PANELS.map((name) => panel === name);
+  /** Which tab the cash shop opens on: the Invite button opens it on the friends tab. */
+  const [cashTab, setCashTab] = useState<CashTab | undefined>(undefined);
+  // a closed shop forgets: the next time it opens by itself it picks its own tab
+  useEffect(() => {
+    if (!showCash) setCashTab(undefined);
+  }, [showCash]);
+  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap, setShowCash, setShowBounty, setShowAchieve] = useMemo(() => PANELS.map(toggler), []);
   // Warden Pell opens the board through the store, like the other NPC windows
   const bountyOpen = useStore((s) => s.bountyOpen);
   useEffect(() => {
@@ -291,6 +321,29 @@ export function GameView() {
   }, [bountyOpen, setShowBounty]);
   /** The menu and the chat fold away on small screens; these open them. */
   const [menuOpen, setMenuOpen] = useState(false);
+  /** Photo mode: HUD hidden, camera free. */
+  const [photo, setPhoto] = useState(false);
+  /** The guided first steps, for new characters. */
+  /** Null until the character is in and it's known whether they get the tutorial. */
+  const [tutorial, setTutorial] = useState<boolean | null>(null);
+  const tutorialChecked = useRef(false);
+  /** A login reward waiting: a badge on the gems, and the shop opens by itself once a day. */
+  const dailyReady = useStore((s) => s.cash.calendar.next !== null);
+  const calendarDay = useStore((s) => s.cash.calendar.lastDay);
+  useEffect(() => {
+    // a brand-new player is busy with the tutorial; the badge on the gems is enough for them
+    if (!dailyReady || tutorial !== false) return;
+    const key = `lumerus.calendarShown.${characterId}`;
+    const today = String(Math.floor(Date.now() / 86_400_000));
+    if (localStorage.getItem(key) === today) return;
+    // a moment after arriving, and not over a window the player already has open
+    const id = setTimeout(() => {
+      localStorage.setItem(key, today);
+      setPanel((cur) => cur ?? "cash");
+    }, 2500);
+    return () => clearTimeout(id);
+  }, [dailyReady, calendarDay, characterId, tutorial]);
+
   // a click anywhere else, or Escape, puts the menu away
   useEffect(() => {
     if (!menuOpen) return;
@@ -379,7 +432,13 @@ export function GameView() {
     if (import.meta.env.DEV) (window as any).__world = world;
     void world.connect(token, characterId, "solhaven");
     const id = setInterval(() => {
-      setVitals(world.getLocalVitals());
+      const v = world.getLocalVitals();
+      setVitals(v);
+      // once the character is in and its level known, decide whether to coach them
+      if (v.name && !tutorialChecked.current) {
+        tutorialChecked.current = true;
+        setTutorial(tutorialWanted(characterId, v.level));
+      }
       setHud(world.getHudInfo());
     }, 60);
     return () => {
@@ -442,6 +501,13 @@ export function GameView() {
         setShowMusic(false);
       }
       if (e.code === "KeyT") setShowTailor((v) => !v);
+      if (e.code === "KeyY") setShowAchieve((v) => !v);
+      // P also accepts a party invite, so it only opens photo mode when none is waiting
+      if (e.code === "KeyP" && !useStore.getState().partyInvite) {
+        setPanel(null);
+        setMenuOpen(false);
+        setPhoto((v) => !v);
+      }
       if (e.code === "KeyN") setShowMap((v) => !v);
       if (e.code === "KeyM") {
         setShowMusic((v) => !v);
@@ -599,8 +665,12 @@ export function GameView() {
   const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotalsEnchanted(equipment, progress.enchants) };
 
   return (
-    <div className={`game-root mode-${inputMode} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""}`}>
+    <div className={`game-root mode-${inputMode} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""} ${photo ? "photo-mode" : ""}`}>
       <canvas ref={canvasRef} />
+      {tutorial && !dead && (
+        <Tutorial world={worldRef.current} charId={characterId} touch={inputMode === "touch"} showMap={showMap} showInv={showInv} onClose={() => setTutorial(false)} />
+      )}
+      {photo && <PhotoMode world={worldRef.current} touch={inputMode === "touch"} onExit={() => setPhoto(false)} />}
       {inputMode === "touch" && !dead && (
         <TouchControls
           world={worldRef.current}
@@ -626,8 +696,9 @@ export function GameView() {
             </div>
             <div className="pf-shards">
               <i className="shard-gem" /> {shards.toLocaleString()}
-              <button className="pf-gems" onClick={() => setShowCash((v) => !v)} title="Cash shop">
+              <button className="pf-gems" onClick={() => (setCashTab(undefined), setShowCash((v) => !v))} title="Cash shop">
                 <GemIcon size={13} /> {cashGems.toLocaleString()} <b>+</b>
+                {dailyReady && <span className="menu-badge">!</span>}
               </button>
             </div>
             <div className="pf-bars">
@@ -739,6 +810,21 @@ export function GameView() {
             <Hint k="T" />
           </button>
           <button
+            className="menu-btn"
+            onClick={() => {
+              setPanel(null);
+              setPhoto(true);
+            }}
+            title="Photo mode (P)"
+            data-label="Photo"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinejoin="round">
+              <path d="M3 8h3.500l2-3h7l2 3H21v11H3z" />
+              <circle cx="12" cy="13" r="3.600" />
+            </svg>
+            <Hint k="P" />
+          </button>
+          <button
             className={`menu-btn ${showGuild ? "on" : ""}`}
             onClick={() => {
               setShowGuild((v) => !v);
@@ -764,8 +850,27 @@ export function GameView() {
             </svg>
             <Hint k="N" />
           </button>
-          <button className={`menu-btn cash-btn ${showCash ? "on" : ""}`} onClick={() => setShowCash((v) => !v)} title="Cash shop" data-label="Shop">
+          <button className={`menu-btn cash-btn ${showCash && cashTab !== "friends" ? "on" : ""}`} onClick={() => (setCashTab(undefined), setShowCash((v) => !v))} title="Cash shop" data-label="Shop">
             <GemIcon size={22} />
+            {dailyReady && <span className="menu-badge">!</span>}
+          </button>
+          <button
+            className={`menu-btn ${showCash && cashTab === "friends" ? "on" : ""}`}
+            onClick={() => (showCash && cashTab === "friends" ? setShowCash(false) : (setCashTab("friends"), setShowCash(true)))}
+            title="Invite friends"
+            data-label="Invite"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="1.800" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="9" cy="8" r="3.500" />
+              <path d="M2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6" />
+              <path d="M19 8v6m-3-3h6" />
+            </svg>
+          </button>
+          <button className={`menu-btn ${showAchieve ? "on" : ""}`} onClick={() => setShowAchieve((v) => !v)} title="Achievements (Y)" data-label="Titles">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+              <path d="M6.500 3h11v5.500a5.500 5.500 0 0 1-11 0zM6.500 4.500H3c0 4 1.500 6 4.500 6.300M17.500 4.500H21c0 4-1.500 6-4.500 6.300M10 14h4l.800 4h-5.600zM7 19.500h10V22H7z" stroke="#fff" strokeWidth="1.200" strokeLinejoin="round" />
+            </svg>
+            <Hint k="Y" />
           </button>
           <button className={`menu-btn controls-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)" data-label="Controls">
             <span className="q">?</span>
@@ -1165,12 +1270,12 @@ export function GameView() {
                           </small>
                           <b>{item?.name ?? "Empty"}</b>
                         </span>
-                        {item && <ItemTip item={item} action="Click to unequip" />}
+                        {item && <ItemTip item={item} ench={ench} action="Click to unequip" />}
                       </button>
                       <button
                         className={`enchant-btn ${enchantSlot === slot ? "on" : ""}`}
                         disabled={!item}
-                        title="Enchant this slot"
+                        title="Enchant this item"
                         onClick={() => setEnchantSlot((v) => (v === slot ? null : slot))}
                       >
                         ✦
@@ -1211,7 +1316,7 @@ export function GameView() {
                 const item = ITEMS[equipment[enchantSlot] ?? ""];
                 const level = progress.enchants[enchantSlot] || 0;
                 const maxed = level >= maxEnchant(enchantSlot);
-                const cost = enchantCost(level);
+                const cost = enchantCost(level, item);
                 const dust = inventory.reduce((n, s) => (s.itemId === ENCHANT_DUST ? n + s.qty : n), 0);
                 const spend = useCharges ? usefulCharges(level, progress.enchantCharges) : 0;
                 const chance = enchantChance(level, spend);
@@ -1224,18 +1329,18 @@ export function GameView() {
                   <div className="enchant-panel">
                     <div className="enchant-head">
                       <b>
-                        Enchant {enchantSlot} slot <i className="ench">+{level}</i>
+                        Enchant {item?.name ?? enchantSlot} <i className="ench">+{level}</i>
                         {!maxed && <> → <i className="ench">+{level + 1}</i></>}
                       </b>
                       <small>
-                        The enchant belongs to the slot, so it stays when you change gear. {enchantSlot === "weapon" || enchantSlot === "chest" ? "Goes to +10." : "Goes to +5."}
+                        The enchant belongs to this item and goes with it. Better gear costs more to enchant. {enchantSlot === "weapon" || enchantSlot === "chest" ? "Goes to +10." : "Goes to +5."}
                       </small>
                       <button className="shop-buy" onClick={() => setEnchantSlot(null)}>
                         Back to bag
                       </button>
                     </div>
                     {maxed ? (
-                      <span className="enchant-note">This slot is fully enchanted.</span>
+                      <span className="enchant-note">This item is fully enchanted.</span>
                     ) : (
                       <div className="enchant-row">
                         <span className={shards < cost.shards ? "bad" : ""}>
@@ -1263,7 +1368,7 @@ export function GameView() {
                       <div className="enchant-odds">
                         <span>
                           {enchantChance(level) < 100
-                            ? `${enchantChance(level)}% to succeed. A miss keeps the slot at +${level}, uses the materials and banks a charge.`
+                            ? `${enchantChance(level)}% to succeed. A miss keeps the item at +${level}, uses the materials and banks a charge.`
                             : "This step always succeeds."}
                         </span>
                         {usefulCharges(level, progress.enchantCharges) > 0 ? (
@@ -1292,7 +1397,7 @@ export function GameView() {
                 const blocker = item?.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
                 const canEquip = !!item?.slot && !blocker;
                 const worn = item?.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
-                const dustOut = dismantleYield(item);
+                const dustOut = dismantleYield(item, slot?.enchant ?? 0);
                 if (dismantling)
                   return (
                     <button
@@ -1307,8 +1412,9 @@ export function GameView() {
                     >
                       <ItemIcon item={item} size={30} />
                       {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
+                      {(slot.enchant ?? 0) > 0 && <span className="bag-ench">+{slot.enchant}</span>}
                       {armed === i && <span className="armed-tag">Sure?</span>}
-                      {item && <ItemTip item={item} action={dustOut ? (armed === i ? `Click again to destroy it for ${dustOut} dust` : `Dismantle for ${dustOut} Prism Dust`) : "Can't be dismantled"} />}
+                      {item && <ItemTip item={item} ench={slot.enchant ?? 0} action={dustOut ? (armed === i ? `Click again to destroy it for ${dustOut} dust` : `Dismantle for ${dustOut} Prism Dust`) : "Can't be dismantled"} />}
                     </button>
                   );
                 return (
@@ -1322,9 +1428,12 @@ export function GameView() {
                   >
                     <ItemIcon item={item} size={30} />
                     {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
+                    {(slot.enchant ?? 0) > 0 && <span className="bag-ench">+{slot.enchant}</span>}
                     {item && (
                       <ItemTip
                         item={item}
+                        ench={slot.enchant ?? 0}
+                        versusEnch={item.slot ? progress.enchants[item.slot] || 0 : 0}
                         versus={item.slot ? (worn ?? null) : undefined}
                         blocker={blocker}
                         action={item.type === "mount" ? "Click to learn this mount" : canUse ? "Click to use" : canEquip ? "Click to equip" : undefined}
@@ -2002,8 +2111,10 @@ export function GameView() {
           })()}
 
         {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
-        {showCash && <CashShop send={sendToWorld} onClose={() => setShowCash(false)} />}
+        {showCash && <CashShop key={cashTab ?? "shop"} initialTab={cashTab} send={sendToWorld} tryOn={(ids) => worldRef.current?.setTryOn(ids)} onClose={() => setShowCash(false)} />}
         {showBounty && <Bounties send={sendToWorld} onClose={() => setShowBounty(false)} />}
+        {showAchieve && <Achievements send={sendToWorld} level={vitals.level} onClose={() => setShowAchieve(false)} />}
+        <AchievementBanner onOpen={() => setShowAchieve(true)} />
         {showMap && <WorldMap here={mapId} subtitles={MAP_SUBTITLES} gearScore={gearScore(equipment, progress.enchants)} onClose={() => setShowMap(false)} />}
 
         {/* ── what F will place ────────────────────────── */}
@@ -2365,7 +2476,8 @@ export function GameView() {
                       >
                         <ItemIcon item={item} size={30} />
                         {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
-                        <ItemTip item={item} action={`Sells for ${each} shard${each === 1 ? "" : "s"}${slot.qty > 1 ? " each" : ""}`} />
+                        {(slot.enchant ?? 0) > 0 && <span className="bag-ench">+{slot.enchant}</span>}
+                        <ItemTip item={item} ench={slot.enchant ?? 0} action={`${slot.enchant ? `Sells for ${each} shards. The +${slot.enchant} enchant is lost with it` : `Sells for ${each} shard${each === 1 ? "" : "s"}`}${slot.qty > 1 ? " each" : ""}`} />
                       </button>
                     );
                   })}

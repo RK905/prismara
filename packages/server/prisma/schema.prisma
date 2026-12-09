@@ -17,12 +17,24 @@ model User {
   gems         Int         @default(0)
   /// JSON list of cosmetic ids the account owns.
   cosmetics    String      @default("[]")
+  /// JSON: login calendar progress, { claimed, lastDay }. Account-wide, like the cosmetics.
+  calendar     String      @default("{}")
   purchases    Purchase[]
   /// Set when the password changes; login tokens issued before it stop working.
   passwordChangedAt DateTime?
   passwordResets    PasswordReset[]
   /// When the player agreed to the Terms and Privacy Policy and confirmed they are 13 or older, at sign-up.
   termsAcceptedAt   DateTime?
+  /// This account's invite link code. Made the first time the player opens the Friends tab.
+  inviteCode        String?   @unique
+  /// The account whose link this one signed up through. Only set at sign-up.
+  invitedById       String?
+  invitedBy         User?     @relation("Invites", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitees          User[]    @relation("Invites")
+  /// When this account's invite paid out (a character reached the invite level). Set once.
+  inviteCountedAt   DateTime?
+
+  @@index([invitedById])
 }
 
 /// A password reset link. Only a hash of its secret is stored, so the database alone cannot be used to reset anyone.

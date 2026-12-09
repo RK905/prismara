@@ -43,6 +43,68 @@ function flakes(count: number, w: number, h: number, size: number) {
   return points;
 }
 
+/** The Firefly Ring: a dozen soft lights circling at different heights and speeds. */
+const FLIES = 12;
+/** Points circling a player. Firefly Ring is yellow; Kindred Sparks is the rose-gold version. */
+function fireflies(kind: "firefly_ring" | "kindred_sparks" = "firefly_ring"): THREE.Group {
+  const g = new THREE.Group();
+  const pos = new Float32Array(FLIES * 3);
+  const seed = new Float32Array(FLIES);
+  for (let i = 0; i < FLIES; i++) seed[i] = i / FLIES + Math.random() * 0.05;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("seed", new THREE.BufferAttribute(seed, 1));
+  const mat = new THREE.PointsMaterial({
+    map: dotTexture(),
+    color: kind === "kindred_sparks" ? 0xff9fcf : 0xfff27a,
+    size: 0.26,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  const flies = new THREE.Points(geo, mat);
+  flies.frustumCulled = false;
+  // a faint halo of the same lights, bigger and dimmer, so they glow
+  const halo = new THREE.Points(geo, mat.clone());
+  (halo.material as THREE.PointsMaterial).size = 0.7;
+  (halo.material as THREE.PointsMaterial).opacity = 0.3;
+  halo.frustumCulled = false;
+  g.add(flies, halo);
+  g.userData.flies = flies;
+  g.userData.kind = kind;
+  if (kind === "kindred_sparks") {
+    // added light washes out on bright grass and snow: these are painted on, so they show by day
+    mat.blending = THREE.NormalBlending;
+    mat.color.setHex(0xff5fae);
+    mat.size = 0.3;
+    // a second ring of gold sparks turning the other way
+    const gold = new THREE.Points(geo.clone(), mat.clone());
+    (gold.material as THREE.PointsMaterial).color.setHex(0xffc23d);
+    (gold.material as THREE.PointsMaterial).size = 0.22;
+    gold.frustumCulled = false;
+    gold.rotation.y = Math.PI / 3;
+    gold.scale.set(-1.15, 1, 1.15);
+    g.add(gold);
+    g.userData.gold = gold;
+  }
+  return g;
+}
+
+function drift(points: THREE.Points, t: number) {
+  const pos = points.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const seed = points.geometry.getAttribute("seed") as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const s = seed.getX(i);
+    const a = s * Math.PI * 2 + t * (0.5 + (i % 3) * 0.18) * (i % 2 ? 1 : -1);
+    const r = 0.8 + Math.sin(t * 0.7 + s * 20) * 0.15;
+    pos.setXYZ(i, Math.cos(a) * r, 0.5 + (i % 4) * 0.4 + Math.sin(t * 1.6 + s * 30) * 0.18, Math.sin(a) * r);
+  }
+  pos.needsUpdate = true;
+  // a gentle flicker, all together
+  (points.material as THREE.PointsMaterial).opacity = 0.75 + Math.sin(t * 5.3) * 0.2;
+}
+
 function fall(points: THREE.Points, dt: number, t: number, speed: number, sway: number) {
   const pos = points.geometry.getAttribute("position") as THREE.BufferAttribute;
   const seed = points.geometry.getAttribute("seed") as THREE.BufferAttribute;
@@ -148,12 +210,16 @@ export class Festive {
   /** Keep one player's aura in step with their state. `at` is null once they are gone. */
   syncAura(id: string, aura: string, at: THREE.Object3D | null) {
     let g = this.auras.get(id);
-    if (!at || aura !== "snowfall") {
-      if (g) {
-        this.group.remove(g);
-        this.auras.delete(id);
-      }
-      return;
+    if (g && (!at || g.userData.kind !== aura)) {
+      this.group.remove(g);
+      this.auras.delete(id);
+      g = undefined;
+    }
+    if (!at || (aura !== "snowfall" && aura !== "firefly_ring" && aura !== "kindred_sparks")) return;
+    if (!g && (aura === "firefly_ring" || aura === "kindred_sparks")) {
+      g = fireflies(aura);
+      this.auras.set(id, g);
+      this.group.add(g);
     }
     if (!g) {
       g = new THREE.Group();
@@ -173,6 +239,7 @@ export class Festive {
       }
       g.add(snow);
       g.userData.snow = snow;
+      g.userData.kind = "snowfall";
       this.auras.set(id, g);
       this.group.add(g);
     }
@@ -214,7 +281,13 @@ export class Festive {
       this.snow.position.set(centre.x, centre.y - 2, centre.z);
       fall(this.snow, dt, t, 2.2, 0.5);
     }
-    for (const g of this.auras.values()) fall(g.userData.snow as THREE.Points, dt, t, 1.3, 0.12);
+    for (const g of this.auras.values()) {
+      if (g.userData.kind === "snowfall") fall(g.userData.snow as THREE.Points, dt, t, 1.3, 0.12);
+      else {
+        drift(g.userData.flies as THREE.Points, t);
+        if (g.userData.gold) drift(g.userData.gold as THREE.Points, t * 1.3 + 2);
+      }
+    }
 
     if (this.ball) {
       const left = this.dropAt - now;

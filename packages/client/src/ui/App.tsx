@@ -1,13 +1,44 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CLASS_LABELS, MAX_CHARS_PER_ACCOUNT, type ClassId, type Appearance } from "@lumerus/shared";
 import { EYE_COLORS, EYE_SHAPES, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, eyeColorOf, eyeShapeOf } from "../game/characters";
-import { ResetLinkExpired, SessionExpired, createCharacter, fetchMe, fetchWorldStats, login, register, requestPasswordReset, resetPassword, type WorldStats } from "../net/api";
+import { ResetLinkExpired, SessionExpired, createCharacter, fetchInviteFrom, fetchMe, fetchWorldStats, login, register, requestPasswordReset, resetPassword, type WorldStats } from "../net/api";
 import { useStore } from "./store";
 import { GameView } from "./GameView";
 import { CharacterPreview } from "./CharacterPreview";
 import { Gallery } from "./Gallery";
 import { FullscreenIcon, useFullscreen } from "./fullscreen";
 import { LegalLink, LegalLinks } from "./legal";
+
+/** An invite link (?invite=CODE) is kept until an account is made, and taken out of the address bar. */
+const INVITE_KEY = "lumerus.invite";
+{
+  const url = new URL(location.href);
+  const code = url.searchParams.get("invite");
+  if (code) {
+    localStorage.setItem(INVITE_KEY, code);
+    url.searchParams.delete("invite");
+    history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }
+}
+
+/** Who invited you, shown over the sign-up form. Says nothing for a link that isn't valid. */
+function InvitedBy({ code }: { code: string }) {
+  const [from, setFrom] = useState<{ name: string | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchInviteFrom(code)
+      .then((f) => live && setFrom(f))
+      .catch(() => {});
+    return () => void (live = false);
+  }, [code]);
+  if (!from) return null;
+  return (
+    <div className="invited-by">
+      <strong>{from.name ? `${from.name} invited you!` : "A friend invited you!"}</strong>
+      <span>Create an account and reach level 10: you both get 100 Prism Gems and the Kindred Sparks aura.</span>
+    </div>
+  );
+}
 
 export function App() {
   const screen = useStore((s) => s.screen);
@@ -48,13 +79,15 @@ function AuthScreen() {
   const [busy, setBusy] = useState(false);
   /** Needed to create an account, not to log in. */
   const [agreed, setAgreed] = useState(false);
+  const [invite] = useState(() => localStorage.getItem(INVITE_KEY));
 
   async function submit(mode: "login" | "register") {
     if (mode === "register" && !agreed) return setError("Tick the box below to create an account.");
     setBusy(true);
     setError("");
     try {
-      const data = mode === "login" ? await login(email, password) : await register(email, password, agreed);
+      const data = mode === "login" ? await login(email, password) : await register(email, password, agreed, invite);
+      if (mode === "register") localStorage.removeItem(INVITE_KEY);
       setAuth(data.token, data.user.email);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed");
@@ -176,6 +209,7 @@ function AuthScreen() {
         <p className="tagline">Cube worlds. Corebound hearts. Adventure in your browser.</p>
         <div className="panel">
           <h2>Enter the shard</h2>
+          {invite && <InvitedBy code={invite} />}
           <div className="field">
             <label>Email</label>
             <input value={email} onChange={(e) => setEmail(e.target.value)} />

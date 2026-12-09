@@ -1,3 +1,4 @@
+import { ACHIEVEMENTS, type StatKey } from "../achievements/defs.js";
 import type { ClassId } from "../constants.js";
 import { CLASSES, type SkillDef } from "../classes/defs.js";
 import { ITEMS, type EquipSlot, type ItemDef } from "../items/defs.js";
@@ -10,7 +11,7 @@ import { normalizeBounties, type BountyState } from "../bounties/defs.js";
 export interface CharacterProgress {
   /** Extra ranks bought per skill id (0 = base rank 1). */
   skillRanks: Record<string, number>;
-  /** Enchant level per equipment slot. It belongs to the slot, so it carries over when gear is swapped. */
+  /** Enchant level of the item equipped in each slot. Unequipping moves it onto the item in the bag. */
   enchants: Partial<Record<EquipSlot, number>>;
   /** Mount ids the character has learned. */
   mounts: string[];
@@ -42,6 +43,12 @@ export interface CharacterProgress {
   bounties: BountyState;
   /** Bounty Marks, paid by bounties and spent at the Mark Exchange. */
   marks: number;
+  /** Running counts for achievements: monsters slain, fish caught and so on. */
+  stats: Partial<Record<StatKey, number>>;
+  /** Achievement ids reached. Kept, so a title stays earned. */
+  achievements: string[];
+  /** The achievement whose title is worn under the name, or null. */
+  title: string | null;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -70,6 +77,9 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
     sigils: Math.max(0, Math.floor(raw?.sigils ?? 0)),
     bounties: normalizeBounties(raw?.bounties),
     marks: Math.max(0, Math.floor(raw?.marks ?? 0)),
+    stats: Object.fromEntries(Object.entries(raw?.stats ?? {}).filter(([, n]) => Number.isFinite(n) && (n as number) > 0).map(([k, n]) => [k, Math.floor(n as number)])),
+    achievements: (raw?.achievements ?? []).filter((id) => typeof id === "string" && !!ACHIEVEMENTS[id]),
+    title: typeof raw?.title === "string" && ACHIEVEMENTS[raw.title] && raw.achievements?.includes(raw.title) ? raw.title : null,
   };
 }
 
@@ -138,12 +148,20 @@ export function maxEnchant(slot: EquipSlot): number {
   return slot === "weapon" || slot === "chest" ? MAX_ENCHANT : MAX_ENCHANT_MINOR;
 }
 
-/** Cost of one attempt at taking a slot from `level` to `level + 1`. Paid whether or not it succeeds. */
-export function enchantCost(level: number): { shards: number; cores: number; dust: number } {
+const ENCHANT_SHARDS = [60, 120, 200, 300, 450, 650, 900, 1250, 1700, 2300];
+
+/**
+ * Cost of one attempt at taking an item from `level` to `level + 1`, paid whether or not it
+ * succeeds. Better gear costs more: the price climbs with the item's level requirement, so each
+ * new tier of gear means farming again to bring it up.
+ */
+export function enchantCost(level: number, def?: ItemDef): { shards: number; cores: number; dust: number } {
+  const tier = Math.max(1, def?.level ?? 1);
+  const mul = 1 + tier / 4;
   return {
-    shards: level < 5 ? 30 + 40 * level : 300 + 175 * (level - 5),
-    cores: Math.min(level + 1, 6),
-    dust: level < 3 ? 0 : (level - 2) * 3,
+    shards: Math.round(((ENCHANT_SHARDS[level] ?? ENCHANT_SHARDS[ENCHANT_SHARDS.length - 1]) * mul) / 10) * 10,
+    cores: Math.min(level + 1, 8) + Math.floor(tier / 6),
+    dust: level < 3 ? 0 : Math.round((level - 2) * 3 * (1 + tier / 8)),
   };
 }
 
@@ -160,19 +178,24 @@ export function usefulCharges(level: number, banked: number): number {
   return Math.max(0, Math.min(Math.floor(banked), 100 - enchantChance(level)));
 }
 
-/** Dust from dismantling one piece of gear, or 0 for anything that can't be dismantled. */
-export function dismantleYield(def: ItemDef | undefined): number {
+/** Dust from dismantling one piece of gear, or 0 for anything that can't be dismantled. An enchanted piece gives back a little more. */
+export function dismantleYield(def: ItemDef | undefined, enchant = 0): number {
   if (!def || !def.slot || (def.type !== "weapon" && def.type !== "armor")) return 0;
-  return { common: 1, uncommon: 3, rare: 8, epic: 20 }[def.rarity] ?? 0;
+  return ({ common: 1, uncommon: 3, rare: 8, epic: 20 }[def.rarity] ?? 0) + Math.max(0, enchant) * 3;
 }
 
-/** Extra stats an item gains from its slot's enchant level: 10% per level, at least +1 per level on each stat it has. */
+/** The highest enchant a piece of gear can hold, from the slot it is worn in. */
+export function maxEnchantFor(def: ItemDef | undefined): number {
+  return def?.slot ? maxEnchant(def.slot) : 0;
+}
+
+/** Extra stats an item gains from its enchant level: 10% per level, at least +1 per level on each stat it has. */
 export function enchantBonus(def: ItemDef | undefined, level: number): { atk: number; def: number; hp: number } {
   const up = (v?: number) => (v && level > 0 ? Math.max(level, Math.round(v * 0.1 * level)) : 0);
   return { atk: up(def?.atk), def: up(def?.def), hp: up(def?.hp) };
 }
 
-/** Stat totals from equipped gear, including slot enchants. */
+/** Stat totals from equipped gear, including the enchants on it (`enchants` is keyed by the slot each item is worn in). */
 export function gearTotalsEnchanted(
   equipment: Partial<Record<EquipSlot, string>>,
   enchants: Partial<Record<EquipSlot, number>> = {}
@@ -189,7 +212,7 @@ export function gearTotalsEnchanted(
   return t;
 }
 
-/** Why a slot can't be enchanted right now, or null if it can. */
+/** Why the item in a slot can't be enchanted right now, or null if it can. `enchants` holds the level of what is equipped in each slot. */
 export function enchantBlocker(
   slot: EquipSlot,
   equipment: Partial<Record<EquipSlot, string>>,
@@ -200,7 +223,7 @@ export function enchantBlocker(
   if (!equipment[slot]) return "Nothing equipped";
   const level = enchants[slot] || 0;
   if (level >= maxEnchant(slot)) return "Max enchant";
-  const cost = enchantCost(level);
+  const cost = enchantCost(level, ITEMS[equipment[slot] ?? ""]);
   if (shards < cost.shards) return "Not enough shards";
   if (countOf(inventory, ENCHANT_MATERIAL) < cost.cores) return "Not enough Shard Cores";
   if (countOf(inventory, ENCHANT_DUST) < cost.dust) return "Not enough Prism Dust. Dismantle gear you don't need.";
@@ -282,6 +305,24 @@ export const MOUNTS: Record<string, MountDef> = {
     accent: 0xfff3e0,
     itemId: "fox_whistle",
     description: "A quick-footed fox that answers a silver whistle.",
+  },
+  moonlit_fox: {
+    id: "moonlit_fox",
+    name: "Moonlit Fox",
+    speedMul: 1.6,
+    color: 0x3b4a9e,
+    accent: 0xe4ecff,
+    itemId: "",
+    description: "A night-blue fox with a silver tail, for 28 days of login rewards.",
+  },
+  kindred_lynx: {
+    id: "kindred_lynx",
+    name: "Kindred Lynx",
+    speedMul: 1.6,
+    color: 0x2f9e8f,
+    accent: 0xfff1d6,
+    itemId: "",
+    description: "A teal lynx, for bringing three friends to Lumerus.",
   },
   reindeer: {
     id: "reindeer",

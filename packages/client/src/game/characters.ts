@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { ITEMS, mobScale, type ClassId } from "@lumerus/shared";
+import { buildMobModel } from "./mobModels";
 
 /**
  * Chibi character builder. Two-heads-tall proportions, a sculpted head with the
@@ -38,6 +39,8 @@ export interface CharacterLook {
   outfit: number;
   name?: string;
   title?: string;
+  /** Achievement title, drawn under the name. */
+  honor?: string;
   /** Equipped weapon item id. Empty string = unarmed; undefined = the class default. */
   weapon?: string;
   /** Equipped armour item ids; empty or missing = nothing worn in that slot. */
@@ -382,7 +385,7 @@ const HEAD_R = 0.37;
 const HEAD_W = 1.0; // 1 = as wide as it is tall
 const HIP_Y = 0.43;
 
-function add(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, pos?: [number, number, number]) {
+export function add(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, pos?: [number, number, number]) {
   const m = new THREE.Mesh(geo, mat);
   if (pos) m.position.set(...pos);
   m.castShadow = true;
@@ -391,7 +394,7 @@ function add(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Mater
 }
 
 /** Bake a transform into a geometry so world normals stay correct in the shader. */
-function baked(geo: THREE.BufferGeometry, t: { p?: [number, number, number]; r?: [number, number, number]; s?: [number, number, number] }) {
+export function baked(geo: THREE.BufferGeometry, t: { p?: [number, number, number]; r?: [number, number, number]; s?: [number, number, number] }) {
   const m = new THREE.Matrix4().compose(
     new THREE.Vector3(...(t.p ?? [0, 0, 0])),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(...(t.r ?? [0, 0, 0]))),
@@ -1472,7 +1475,7 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
   root.add(shadow);
 
   if (opts.name) {
-    const tag = makeNameTag(opts.name, { style: opts.tagStyle ?? "player", title: opts.title });
+    const tag = makeNameTag(opts.name, { style: opts.tagStyle ?? "player", title: opts.title, honor: opts.honor });
     tag.position.y = opts.title ? 1.92 : 1.8;
     root.add(tag);
   }
@@ -1776,9 +1779,12 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
  * Floating name label. Outlined text (no box) reads cleaner over a busy world.
  * Mob tags carry a small HP bar; call sprite.userData.setHp(0..1) to update.
  */
+/** Name tags and labels live on their own layer, so photo mode can hide them all at once. */
+export const TAG_LAYER = 1;
+
 export function makeNameTag(
   name: string,
-  opts: { style: TagStyle; title?: string; level?: number; hpBar?: boolean }
+  opts: { style: TagStyle; title?: string; honor?: string; level?: number; hpBar?: boolean }
 ): THREE.Sprite {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
@@ -1793,7 +1799,8 @@ export function makeNameTag(
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
-    let y = opts.title ? 62 : 80;
+    // guild above the name, achievement title below it
+    let y = opts.title ? 62 : opts.honor ? 58 : 80;
     if (opts.title) {
       ctx.font = `800 30px "M PLUS Rounded 1c", Nunito, sans-serif`;
       ctx.lineWidth = 8;
@@ -1809,6 +1816,19 @@ export function makeNameTag(
     ctx.strokeText(label, 256, y);
     ctx.fillStyle = colors.fill;
     ctx.fillText(label, 256, y);
+    if (opts.honor) {
+      const hy = y + 40;
+      ctx.font = `800 28px "M PLUS Rounded 1c", Nunito, sans-serif`;
+      const text = `✦ ${opts.honor} ✦`;
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = "#3a1d5c";
+      ctx.strokeText(text, 256, hy);
+      const g = ctx.createLinearGradient(0, hy - 14, 0, hy + 14);
+      g.addColorStop(0, "#fff2a8");
+      g.addColorStop(1, "#ffb347");
+      ctx.fillStyle = g;
+      ctx.fillText(text, 256, hy);
+    }
     if (opts.hpBar) {
       y += 42;
       const w = opts.style === "boss" ? 300 : 200;
@@ -1833,6 +1853,7 @@ export function makeNameTag(
   draw(1);
 
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, fog: false }));
+  sprite.layers.set(TAG_LAYER);
   sprite.renderOrder = 10;
   const scale = opts.style === "boss" ? 3.4 : 2.6;
   sprite.scale.set(scale, scale * (160 / 512), 1);
@@ -1959,10 +1980,10 @@ export function animateMount(root: THREE.Group, moving: number, t: number) {
   (root.userData.head as THREE.Mesh).rotation.x = Math.sin(t * 13) * 0.06 * moving;
 }
 
-type MobFace = "default" | "jolly" | "icing" | "ember";
+export type MobFace = "default" | "jolly" | "icing" | "ember" | "eyes" | "glow" | "grump";
 
 /** A mob's painted face, on a plane facing +Z. */
-function mobFace(style: MobFace, eye: string, size = 0.52) {
+export function mobFace(style: MobFace, eye: string, size = 0.52) {
   const faceCanvas = document.createElement("canvas");
   faceCanvas.width = faceCanvas.height = 128;
   const ctx = faceCanvas.getContext("2d")!;
@@ -2025,6 +2046,18 @@ function mobFace(style: MobFace, eye: string, size = 0.52) {
     ctx.moveTo(46, 98);
     ctx.quadraticCurveTo(64, 84, 82, 98);
     ctx.stroke();
+  } else if (style === "glow") {
+    // two glowing slits under a heavy brow
+    for (const x of [38, 90]) {
+      const g = ctx.createRadialGradient(x, 62, 2, x, 62, 20);
+      g.addColorStop(0, "#fffbe0");
+      g.addColorStop(0.4, eye);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(x, 62, 20, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
     for (const x of [38, 90]) {
       ctx.fillStyle = eye;
@@ -2035,6 +2068,17 @@ function mobFace(style: MobFace, eye: string, size = 0.52) {
       ctx.beginPath();
       ctx.arc(x - 3, 54, 4.5, 0, Math.PI * 2);
       ctx.fill();
+    }
+    if (style === "grump") {
+      // brows knitted down toward the nose
+      ctx.strokeStyle = eye;
+      ctx.lineWidth = 8;
+      for (const s of [1, -1]) {
+        ctx.beginPath();
+        ctx.moveTo(64 - 44 * s, 36);
+        ctx.lineTo(64 - 14 * s, 46);
+        ctx.stroke();
+      }
     }
     ctx.fillStyle = style === "jolly" ? "rgba(255,190,200,0.8)" : "rgba(255,120,140,0.55)";
     ctx.beginPath();
@@ -2053,7 +2097,13 @@ function mobFace(style: MobFace, eye: string, size = 0.52) {
       ctx.beginPath();
       ctx.ellipse(64, 89, 7, 4, 0, 0, Math.PI * 2);
       ctx.fill();
-    } else {
+    } else if (style === "grump") {
+      ctx.strokeStyle = eye;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(64, 96, 12, Math.PI + 0.5, -0.5);
+      ctx.stroke();
+    } else if (style !== "eyes") {
       ctx.strokeStyle = "#33203a";
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -2187,13 +2237,13 @@ function dressYuleMob(type: string, body: THREE.Object3D) {
     add(hat, baked(new THREE.TorusGeometry(0.125, 0.035, 8, 20), { p: [0, 0.01, 0], r: [Math.PI / 2, 0, 0] }), snow);
     add(hat, baked(new THREE.SphereGeometry(0.05, 12, 10), { p: [0, 0.31, 0] }), snow);
   } else if (type === "tinsel_mite") {
-    // a prism mite done up for the season: a crystal on top, tinsel and fairy lights round its middle
-    add(body, baked(new THREE.OctahedronGeometry(0.13, 0), { p: [0, 0.42, 0], s: [0.8, 1.3, 0.8] }), charMat(0xc9b8ff, { spec: 0.9 }));
-    for (const s of [-1, 1]) add(body, baked(new THREE.OctahedronGeometry(0.07, 0), { p: [s * 0.16, 0.37, -0.05], r: [0, 0, s * 0.5], s: [0.8, 1.3, 0.8] }), charMat(0xa8d8ff, { spec: 0.9 }));
-    // the face stays clear: gold tinsel round the brow, red round the hem, the lights strung below
-    body.add(tinselLoop(0.44, 0.045, 0.24, new THREE.Euler(0, 0, 0.12), 0xffcf4d));
-    body.add(tinselLoop(0.44, 0.038, -0.2, new THREE.Euler(0, 0, -0.1), 0xff5a66));
-    body.add(fairyLights(0.47, -0.28, new THREE.Euler(0, 0, 0.06)));
+    // a prism mite done up for the season: gold tinsel round its shell, red round the hem, lights below
+    const belt = new THREE.Group();
+    belt.position.z = -0.08;
+    belt.scale.set(1, 1, 1.15);
+    body.add(belt);
+    belt.add(tinselLoop(0.3, 0.035, 0.08, new THREE.Euler(0, 0, 0.12), 0xffcf4d));
+    belt.add(fairyLights(0.31, 0.0, new THREE.Euler(0, 0, -0.06)));
   } else if (type === "coalheart") {
     // soot-black and lumpy, with embers glowing in the cracks, fists like coal scuttles,
     // and a sack of stolen presents slung over its shoulder
@@ -2252,74 +2302,53 @@ function dressYuleMob(type: string, body: THREE.Object3D) {
 
 export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): THREE.Group {
   const root = new THREE.Group();
-  let color = 0x7fe0a4;
-  let eye = "#33203a";
   // the size comes from shared: the server's collision follows the model
   const scale = mobScale(type, isBoss, isElite);
-  const looks: Record<string, number> = {
-    meadow_sprout: 0x4cc47c,
-    prism_mite: 0x7ea6ff,
-    sunveil_brute: 0xffa64e,
-    ember_wisp: 0xff8a3d,
-    ash_crawler: 0x8a7f84,
-    magma_golem: 0xc8442a,
-    cinder_drake: 0xff5a2a,
-    frost_hare: 0xf2f8ff,
-    ice_shardling: 0x8fd4ff,
-    snow_stalker: 0xc9d8f0,
-    frost_colossus: 0x6fb4ff,
-    glass_acolyte: 0xbfe6ff,
-    prism_sentinel: 0xd6b8ff,
-    jolly_slime: 0xe2343f,
-    gingerbrute: 0xc47a3e,
-    tinsel_mite: 0x93b6ff,
-    coalheart: 0x2a2430,
-  };
-  if (looks[type] !== undefined) color = looks[type];
-  if (type === "hollow_warden" || isBoss) {
-    color = type === "forge_tyrant" ? 0xff6a2a : type === "glass_seraph" ? 0xeef6ff : 0x9d6dff;
-    eye = "#ffd56a";
+  const model = buildMobModel(type);
+  let body: THREE.Object3D;
+  let half: number;
+  let top: number;
+  if (model) {
+    body = model.body;
+    dressYuleMob(type, body);
+    // stand it on the ground: the model is built round its own middle, so measure its feet
+    const box = new THREE.Box3().setFromObject(body);
+    half = -box.min.y + (model.hover ?? 0);
+    top = box.max.y;
+    root.userData.rig = model.rig;
+    root.userData.tagY = (half + top) * scale + (isBoss ? 0.95 : 0.55);
+  } else {
+    // the slimes, and the Christmas mobs built on them, are the classic cube
+    let color = 0x7fe0a4;
+    let eye = "#33203a";
+    const looks: Record<string, number> = { jolly_slime: 0xe2343f, gingerbrute: 0xc47a3e, coalheart: 0x2a2430 };
+    if (looks[type] !== undefined) color = looks[type];
+    if (isBoss) {
+      color = 0x9d6dff;
+      eye = "#ffd56a";
+    }
+    // the Gingerbrute is a cookie, not a cube: it stands a unit tall and stomps on its own legs
+    const ginger = type === "gingerbrute";
+    body = ginger ? gingerbreadBody() : new THREE.Mesh(new RoundedBoxGeometry(0.74, 0.66, 0.74, 5, 0.16), charMat(color, { spec: type === "coalheart" ? 0.15 : 0.35 }));
+    half = ginger ? 0.49 : 0.33;
+    top = half;
+    // where the name tag floats, for models that are not the usual cube
+    if (ginger) root.userData.tagY = 1.55;
+    if (type === "coalheart") root.userData.tagY = 1.9 * (isElite ? 1.25 : 1);
+    dressYuleMob(type, body);
+    if (!ginger) {
+      const face = mobFace(type === "coalheart" ? "ember" : type === "jolly_slime" ? "jolly" : "default", eye);
+      face.position.set(0, 0.02, 0.375);
+      body.add(face);
+    }
   }
-
-  // the Gingerbrute is a cookie, not a cube: it stands a unit tall and stomps on its own legs
-  const ginger = type === "gingerbrute";
-  const body: THREE.Object3D = ginger ? gingerbreadBody() : new THREE.Mesh(new RoundedBoxGeometry(0.74, 0.66, 0.74, 5, 0.16), charMat(color, { spec: type === "coalheart" ? 0.15 : 0.35 }));
   body.castShadow = true;
-  const half = ginger ? 0.49 : 0.33;
   body.position.y = half * scale;
   body.scale.setScalar(scale);
   root.add(body);
   root.userData.body = body;
   root.userData.bodyY = half * scale;
   root.userData.bodyScale = scale;
-  // where the name tag floats, for models that are not the usual cube
-  if (ginger) root.userData.tagY = 1.55;
-  if (type === "coalheart") root.userData.tagY = 1.9 * (isElite ? 1.25 : 1);
-  dressYuleMob(type, body);
-
-  if (type === "glass_seraph") {
-    // a gold halo and six panes of glass fanned out behind it, three a side
-    const gold = new THREE.MeshBasicMaterial({ color: 0xffdf8a });
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.035, 8, 40), gold);
-    halo.rotation.x = Math.PI / 2;
-    halo.position.y = 0.56;
-    body.add(halo);
-    const pane = new THREE.MeshBasicMaterial({ color: 0xa8dcff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
-    for (const side of [-1, 1])
-      for (let i = 0; i < 3; i++) {
-        const wing = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), pane);
-        wing.scale.set(0.45, 1.5 - i * 0.28, 0.12);
-        wing.position.set(side * (0.5 + i * 0.2), 0.22 - i * 0.14, -0.3);
-        wing.rotation.z = -side * (0.5 + i * 0.42);
-        body.add(wing);
-      }
-  }
-
-  if (!ginger) {
-    const face = mobFace(type === "coalheart" ? "ember" : type === "jolly_slime" ? "jolly" : "default", eye);
-    face.position.set(0, 0.02, 0.375);
-    body.add(face);
-  }
 
   const shadow = new THREE.Mesh(
     new THREE.CircleGeometry(0.42 * scale, 20),
@@ -2329,10 +2358,12 @@ export function createMobMesh(type: string, isBoss: boolean, isElite: boolean): 
   shadow.position.y = 0.03;
   root.add(shadow);
 
-  if (isBoss) {
+  if (isBoss && type !== "glass_seraph") {
+    // a crown on the head, or on top of the body for the ones without one
     const crown = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.26, 5), charMat(0xffe08a, { spec: 0.5 }));
-    crown.position.y = 0.45;
-    body.add(crown);
+    const head = model?.rig.head;
+    crown.position.y = head ? 0.27 : top + 0.12;
+    (head ?? body).add(crown);
   }
   return root;
 }

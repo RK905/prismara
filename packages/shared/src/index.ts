@@ -22,3 +22,6 @@ export * from "./maps/index.js";
 export * from "./protocol.js";
 export * from "./season.js";
 export * from "./cashshop/defs.js";
+export * from "./calendar/defs.js";
+export * from "./achievements/defs.js";
+export * from "./invites/defs.js";
