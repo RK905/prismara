@@ -69,6 +69,7 @@ import {
   MOUNTS,
   enchantBlocker,
   enchantBonus,
+  enchantScore,
   enchantCost,
   gearTotalsEnchanted,
   rankUpPreview,
@@ -172,18 +173,38 @@ function Stat({ label, base, bonus }: { label: string; base: number; bonus: numb
 }
 
 /** Item tooltip. `versus` is what's worn in that slot (null = nothing), used to show the change on equip. */
-function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: ItemDef | null; blocker?: string | null; action?: string }) {
+function ItemTip({
+  item,
+  versus,
+  blocker,
+  action,
+  ench = 0,
+  versusEnch = 0,
+}: {
+  item: ItemDef;
+  versus?: ItemDef | null;
+  blocker?: string | null;
+  action?: string;
+  /** Enchant level on this item, and on the one it is compared with. */
+  ench?: number;
+  versusEnch?: number;
+}) {
+  const up = enchantBonus(item, ench);
+  const vUp = enchantBonus(versus ?? undefined, versusEnch);
   const rows: [string, number, number][] = [
-    ["ATK", item.atk ?? 0, versus?.atk ?? 0],
-    ["DEF", item.def ?? 0, versus?.def ?? 0],
-    ["HP", item.hp ?? 0, versus?.hp ?? 0],
+    ["ATK", (item.atk ?? 0) + up.atk, (versus?.atk ?? 0) + vUp.atk],
+    ["DEF", (item.def ?? 0) + up.def, (versus?.def ?? 0) + vUp.def],
+    ["HP", (item.hp ?? 0) + up.hp, (versus?.hp ?? 0) + vUp.hp],
   ];
   return (
     <span className="tip">
-      <strong className={`r-${item.rarity}`}>{item.name}</strong>
+      <strong className={`r-${item.rarity}`}>
+        {item.name}
+        {ench > 0 && <i className="ench"> +{ench}</i>}
+      </strong>
       <em>
         {item.rarity} {item.slot ?? item.type}
-        {item.slot ? ` · score ${itemScore(item)}` : ""}
+        {item.slot ? ` · score ${itemScore(item) + enchantScore(item, ench)}` : ""}
       </em>
       {rows.map(([label, v, old]) => {
         if (!v && !(versus !== undefined && old)) return null;
@@ -1165,12 +1186,12 @@ export function GameView() {
                           </small>
                           <b>{item?.name ?? "Empty"}</b>
                         </span>
-                        {item && <ItemTip item={item} action="Click to unequip" />}
+                        {item && <ItemTip item={item} ench={ench} action="Click to unequip" />}
                       </button>
                       <button
                         className={`enchant-btn ${enchantSlot === slot ? "on" : ""}`}
                         disabled={!item}
-                        title="Enchant this slot"
+                        title="Enchant this item"
                         onClick={() => setEnchantSlot((v) => (v === slot ? null : slot))}
                       >
                         ✦
@@ -1211,7 +1232,7 @@ export function GameView() {
                 const item = ITEMS[equipment[enchantSlot] ?? ""];
                 const level = progress.enchants[enchantSlot] || 0;
                 const maxed = level >= maxEnchant(enchantSlot);
-                const cost = enchantCost(level);
+                const cost = enchantCost(level, item);
                 const dust = inventory.reduce((n, s) => (s.itemId === ENCHANT_DUST ? n + s.qty : n), 0);
                 const spend = useCharges ? usefulCharges(level, progress.enchantCharges) : 0;
                 const chance = enchantChance(level, spend);
@@ -1224,18 +1245,18 @@ export function GameView() {
                   <div className="enchant-panel">
                     <div className="enchant-head">
                       <b>
-                        Enchant {enchantSlot} slot <i className="ench">+{level}</i>
+                        Enchant {item?.name ?? enchantSlot} <i className="ench">+{level}</i>
                         {!maxed && <> → <i className="ench">+{level + 1}</i></>}
                       </b>
                       <small>
-                        The enchant belongs to the slot, so it stays when you change gear. {enchantSlot === "weapon" || enchantSlot === "chest" ? "Goes to +10." : "Goes to +5."}
+                        The enchant belongs to this item and goes with it. Better gear costs more to enchant. {enchantSlot === "weapon" || enchantSlot === "chest" ? "Goes to +10." : "Goes to +5."}
                       </small>
                       <button className="shop-buy" onClick={() => setEnchantSlot(null)}>
                         Back to bag
                       </button>
                     </div>
                     {maxed ? (
-                      <span className="enchant-note">This slot is fully enchanted.</span>
+                      <span className="enchant-note">This item is fully enchanted.</span>
                     ) : (
                       <div className="enchant-row">
                         <span className={shards < cost.shards ? "bad" : ""}>
@@ -1263,7 +1284,7 @@ export function GameView() {
                       <div className="enchant-odds">
                         <span>
                           {enchantChance(level) < 100
-                            ? `${enchantChance(level)}% to succeed. A miss keeps the slot at +${level}, uses the materials and banks a charge.`
+                            ? `${enchantChance(level)}% to succeed. A miss keeps the item at +${level}, uses the materials and banks a charge.`
                             : "This step always succeeds."}
                         </span>
                         {usefulCharges(level, progress.enchantCharges) > 0 ? (
@@ -1292,7 +1313,7 @@ export function GameView() {
                 const blocker = item?.slot ? equipBlocker(item, vitals.classId, vitals.level) : null;
                 const canEquip = !!item?.slot && !blocker;
                 const worn = item?.slot ? ITEMS[equipment[item.slot] ?? ""] : undefined;
-                const dustOut = dismantleYield(item);
+                const dustOut = dismantleYield(item, slot?.enchant ?? 0);
                 if (dismantling)
                   return (
                     <button
@@ -1307,8 +1328,9 @@ export function GameView() {
                     >
                       <ItemIcon item={item} size={30} />
                       {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
+                      {(slot.enchant ?? 0) > 0 && <span className="bag-ench">+{slot.enchant}</span>}
                       {armed === i && <span className="armed-tag">Sure?</span>}
-                      {item && <ItemTip item={item} action={dustOut ? (armed === i ? `Click again to destroy it for ${dustOut} dust` : `Dismantle for ${dustOut} Prism Dust`) : "Can't be dismantled"} />}
+                      {item && <ItemTip item={item} ench={slot.enchant ?? 0} action={dustOut ? (armed === i ? `Click again to destroy it for ${dustOut} dust` : `Dismantle for ${dustOut} Prism Dust`) : "Can't be dismantled"} />}
                     </button>
                   );
                 return (
@@ -1322,9 +1344,12 @@ export function GameView() {
                   >
                     <ItemIcon item={item} size={30} />
                     {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
+                    {(slot.enchant ?? 0) > 0 && <span className="bag-ench">+{slot.enchant}</span>}
                     {item && (
                       <ItemTip
                         item={item}
+                        ench={slot.enchant ?? 0}
+                        versusEnch={item.slot ? progress.enchants[item.slot] || 0 : 0}
                         versus={item.slot ? (worn ?? null) : undefined}
                         blocker={blocker}
                         action={item.type === "mount" ? "Click to learn this mount" : canUse ? "Click to use" : canEquip ? "Click to equip" : undefined}
@@ -2365,7 +2390,8 @@ export function GameView() {
                       >
                         <ItemIcon item={item} size={30} />
                         {slot.qty > 1 && <span className="qty">{slot.qty}</span>}
-                        <ItemTip item={item} action={`Sells for ${each} shard${each === 1 ? "" : "s"}${slot.qty > 1 ? " each" : ""}`} />
+                        {(slot.enchant ?? 0) > 0 && <span className="bag-ench">+{slot.enchant}</span>}
+                        <ItemTip item={item} ench={slot.enchant ?? 0} action={`${slot.enchant ? `Sells for ${each} shards. The +${slot.enchant} enchant is lost with it` : `Sells for ${each} shard${each === 1 ? "" : "s"}`}${slot.qty > 1 ? " each" : ""}`} />
                       </button>
                     );
                   })}
