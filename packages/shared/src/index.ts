@@ -24,3 +24,4 @@ export * from "./season.js";
 export * from "./cashshop/defs.js";
 export * from "./calendar/defs.js";
 export * from "./achievements/defs.js";
+export * from "./invites/defs.js";

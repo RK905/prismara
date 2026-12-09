@@ -315,6 +315,15 @@ export const MOUNTS: Record<string, MountDef> = {
     itemId: "",
     description: "A night-blue fox with a silver tail, for 28 days of login rewards.",
   },
+  kindred_lynx: {
+    id: "kindred_lynx",
+    name: "Kindred Lynx",
+    speedMul: 1.6,
+    color: 0x2f9e8f,
+    accent: 0xfff1d6,
+    itemId: "",
+    description: "A teal lynx, for bringing three friends to Lumerus.",
+  },
   reindeer: {
     id: "reindeer",
     name: "Reindeer",

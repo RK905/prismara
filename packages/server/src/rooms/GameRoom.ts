@@ -23,6 +23,7 @@ import {
   type Worn,
 } from "@lumerus/shared";
 import { tally } from "../stats.js";
+import { onInviteNews, payInvite, tellAccount } from "../invites.js";
 import { accountShop, buyListing, claimCalendar, shopState, type AccountShop } from "../shop/store.js";
 import { worldNow } from "../clock.js";
 import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
@@ -149,6 +150,7 @@ import {
   statsFor,
   TICK_MS,
   xpToNext,
+  INVITE_LEVEL,
   type Appearance,
   type ClientMessage,
   type Equipment,
@@ -208,6 +210,8 @@ import { NodeState,
 } from "./schema.js";
 
 interface InternalPlayer {
+  /** Stops this player hearing about their invites, on leave. */
+  inviteOff?: () => void;
   /** When stats were last sent to the client; kills are frequent, so the count goes out in batches. */
   statsSentAt?: number;
   sessionId: string;
@@ -696,6 +700,8 @@ export class GameRoom extends Room<WorldState> {
       vz: 0,
     });
 
+    this.listenForInvites(client, player, this.internals.get(client.sessionId)!);
+
     // Defer personal payloads so clients can register onMessage handlers after join
     this.clock.setTimeout(() => {
       client.send("inventory", { inventory, equipment, shards: character.shards });
@@ -706,6 +712,8 @@ export class GameRoom extends Room<WorldState> {
       client.send("cashshop", shopState(shop, progress.worn));
       // milestones reached before achievements existed (a level, quests done) unlock on arrival
       this.checkAchievements(client.sessionId);
+      // an invite whose payout was missed (a crash between the level-up and the save) pays now
+      if (player.level >= INVITE_LEVEL) void this.checkInvite(client.sessionId);
       for (const [sid, perf] of this.performances) {
         if (sid !== client.sessionId) client.send("perform", { ...perf.msg, sessionId: sid, elapsed: Date.now() - perf.startedAt });
       }
@@ -755,6 +763,7 @@ export class GameRoom extends Room<WorldState> {
       if (internal && player) {
         await this.persistPlayer(client.sessionId);
         partyOnLeave(internal.characterId, client);
+        internal.inviteOff?.();
         this.stopPerformance(client.sessionId, internal, false);
         guildOnLeave(internal.characterId, client);
         this.pushChat("system", "System", `${player.name} left`, player);
@@ -1362,6 +1371,7 @@ export class GameRoom extends Room<WorldState> {
       player.hp = player.maxHp;
       this.broadcast("levelup", { sessionId, level: player.level });
       this.checkAchievements(sessionId);
+      if (player.level === INVITE_LEVEL) void this.checkInvite(sessionId);
     }
   }
 
@@ -1943,6 +1953,33 @@ export class GameRoom extends Room<WorldState> {
     player.honor = id ? ACHIEVEMENTS[id].title : "";
     client.send("progress", internal.progress);
     void this.persistPlayer(client.sessionId);
+  }
+
+  /* ---------------------------------------------------------------- invites */
+
+  /** Hear about this account's invites while it's here: a friend's payout lands at once. */
+  private listenForInvites(client: Client, player: PlayerState, internal: InternalPlayer) {
+    internal.inviteOff = onInviteNews(internal.userId, (text) => {
+      if (!this.internals.has(client.sessionId)) return;
+      client.send("invite_reward", { text });
+      void this.syncCash(client, player, internal);
+    });
+  }
+
+  /** Pay this account's own invite, if a character just grew enough, and tell both sides. */
+  private async checkInvite(sessionId: string) {
+    try {
+      // the payout reads the level from the database, so the new level has to be saved first
+      await this.persistPlayer(sessionId);
+      const internal = this.internals.get(sessionId);
+      if (!internal) return;
+      const paid = await payInvite(internal.userId);
+      if (!paid) return;
+      tellAccount(internal.userId, `Your friend's invite paid off: ${paid.inviteeText}.`);
+      tellAccount(paid.inviterId, `A friend you invited reached level ${INVITE_LEVEL}! You got ${paid.inviterText}.`);
+    } catch (err) {
+      console.error("invite payout failed", err);
+    }
   }
 
   /* ------------------------------------------------------- login calendar */

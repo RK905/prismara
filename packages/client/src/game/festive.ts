@@ -45,7 +45,8 @@ function flakes(count: number, w: number, h: number, size: number) {
 
 /** The Firefly Ring: a dozen soft lights circling at different heights and speeds. */
 const FLIES = 12;
-function fireflies(): THREE.Group {
+/** Points circling a player. Firefly Ring is yellow; Kindred Sparks is the rose-gold version. */
+function fireflies(kind: "firefly_ring" | "kindred_sparks" = "firefly_ring"): THREE.Group {
   const g = new THREE.Group();
   const pos = new Float32Array(FLIES * 3);
   const seed = new Float32Array(FLIES);
@@ -55,7 +56,7 @@ function fireflies(): THREE.Group {
   geo.setAttribute("seed", new THREE.BufferAttribute(seed, 1));
   const mat = new THREE.PointsMaterial({
     map: dotTexture(),
-    color: 0xfff27a,
+    color: kind === "kindred_sparks" ? 0xff9fcf : 0xfff27a,
     size: 0.26,
     transparent: true,
     depthWrite: false,
@@ -71,7 +72,22 @@ function fireflies(): THREE.Group {
   halo.frustumCulled = false;
   g.add(flies, halo);
   g.userData.flies = flies;
-  g.userData.kind = "firefly_ring";
+  g.userData.kind = kind;
+  if (kind === "kindred_sparks") {
+    // added light washes out on bright grass and snow: these are painted on, so they show by day
+    mat.blending = THREE.NormalBlending;
+    mat.color.setHex(0xff5fae);
+    mat.size = 0.3;
+    // a second ring of gold sparks turning the other way
+    const gold = new THREE.Points(geo.clone(), mat.clone());
+    (gold.material as THREE.PointsMaterial).color.setHex(0xffc23d);
+    (gold.material as THREE.PointsMaterial).size = 0.22;
+    gold.frustumCulled = false;
+    gold.rotation.y = Math.PI / 3;
+    gold.scale.set(-1.15, 1, 1.15);
+    g.add(gold);
+    g.userData.gold = gold;
+  }
   return g;
 }
 
@@ -199,9 +215,9 @@ export class Festive {
       this.auras.delete(id);
       g = undefined;
     }
-    if (!at || (aura !== "snowfall" && aura !== "firefly_ring")) return;
-    if (!g && aura === "firefly_ring") {
-      g = fireflies();
+    if (!at || (aura !== "snowfall" && aura !== "firefly_ring" && aura !== "kindred_sparks")) return;
+    if (!g && (aura === "firefly_ring" || aura === "kindred_sparks")) {
+      g = fireflies(aura);
       this.auras.set(id, g);
       this.group.add(g);
     }
@@ -267,7 +283,10 @@ export class Festive {
     }
     for (const g of this.auras.values()) {
       if (g.userData.kind === "snowfall") fall(g.userData.snow as THREE.Points, dt, t, 1.3, 0.12);
-      else drift(g.userData.flies as THREE.Points, t);
+      else {
+        drift(g.userData.flies as THREE.Points, t);
+        if (g.userData.gold) drift(g.userData.gold as THREE.Points, t * 1.3 + 2);
+      }
     }
 
     if (this.ball) {

@@ -115,7 +115,7 @@ import type { ClientMessage } from "@lumerus/shared";
 import { PhotoMode } from "./PhotoMode";
 import { AchievementBanner, Achievements } from "./Achievements";
 import { Tutorial, tutorialWanted } from "./Tutorial";
-import { CashShop, Countdown, GemIcon } from "./CashShop";
+import { CashShop, type CashTab, Countdown, GemIcon } from "./CashShop";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
 const MAP_SUBTITLES: Record<string, string> = {
@@ -305,6 +305,12 @@ export function GameView() {
       return open ? name : cur === name ? null : cur;
     });
   const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap, showCash, showBounty, showAchieve] = PANELS.map((name) => panel === name);
+  /** Which tab the cash shop opens on: the Invite button opens it on the friends tab. */
+  const [cashTab, setCashTab] = useState<CashTab | undefined>(undefined);
+  // a closed shop forgets: the next time it opens by itself it picks its own tab
+  useEffect(() => {
+    if (!showCash) setCashTab(undefined);
+  }, [showCash]);
   const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap, setShowCash, setShowBounty, setShowAchieve] = useMemo(() => PANELS.map(toggler), []);
   // Warden Pell opens the board through the store, like the other NPC windows
   const bountyOpen = useStore((s) => s.bountyOpen);
@@ -690,7 +696,7 @@ export function GameView() {
             </div>
             <div className="pf-shards">
               <i className="shard-gem" /> {shards.toLocaleString()}
-              <button className="pf-gems" onClick={() => setShowCash((v) => !v)} title="Cash shop">
+              <button className="pf-gems" onClick={() => (setCashTab(undefined), setShowCash((v) => !v))} title="Cash shop">
                 <GemIcon size={13} /> {cashGems.toLocaleString()} <b>+</b>
                 {dailyReady && <span className="menu-badge">!</span>}
               </button>
@@ -844,9 +850,21 @@ export function GameView() {
             </svg>
             <Hint k="N" />
           </button>
-          <button className={`menu-btn cash-btn ${showCash ? "on" : ""}`} onClick={() => setShowCash((v) => !v)} title="Cash shop" data-label="Shop">
+          <button className={`menu-btn cash-btn ${showCash && cashTab !== "friends" ? "on" : ""}`} onClick={() => (setCashTab(undefined), setShowCash((v) => !v))} title="Cash shop" data-label="Shop">
             <GemIcon size={22} />
             {dailyReady && <span className="menu-badge">!</span>}
+          </button>
+          <button
+            className={`menu-btn ${showCash && cashTab === "friends" ? "on" : ""}`}
+            onClick={() => (showCash && cashTab === "friends" ? setShowCash(false) : (setCashTab("friends"), setShowCash(true)))}
+            title="Invite friends"
+            data-label="Invite"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="1.800" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="9" cy="8" r="3.500" />
+              <path d="M2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6" />
+              <path d="M19 8v6m-3-3h6" />
+            </svg>
           </button>
           <button className={`menu-btn ${showAchieve ? "on" : ""}`} onClick={() => setShowAchieve((v) => !v)} title="Achievements (Y)" data-label="Titles">
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
@@ -2093,7 +2111,7 @@ export function GameView() {
           })()}
 
         {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
-        {showCash && <CashShop send={sendToWorld} tryOn={(ids) => worldRef.current?.setTryOn(ids)} onClose={() => setShowCash(false)} />}
+        {showCash && <CashShop key={cashTab ?? "shop"} initialTab={cashTab} send={sendToWorld} tryOn={(ids) => worldRef.current?.setTryOn(ids)} onClose={() => setShowCash(false)} />}
         {showBounty && <Bounties send={sendToWorld} onClose={() => setShowBounty(false)} />}
         {showAchieve && <Achievements send={sendToWorld} level={vitals.level} onClose={() => setShowAchieve(false)} />}
         <AchievementBanner onOpen={() => setShowAchieve(true)} />

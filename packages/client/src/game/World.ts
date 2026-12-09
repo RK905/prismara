@@ -726,6 +726,10 @@ export class World {
       useStore.getState().showToast(`Day ${msg.day} reward: ${msg.text}`);
       useStore.getState().pushChat({ channel: "system", from: "Daily reward", text: `Day ${msg.day}: ${msg.text}`, at: Date.now() });
     });
+    room.onMessage("invite_reward", (msg: { text: string }) => {
+      useStore.getState().showToast(msg.text);
+      useStore.getState().pushChat({ channel: "system", from: "Invite", text: msg.text, at: Date.now() });
+    });
     room.onMessage("bounty_done", (msg: { label: string }) => {
       useStore.getState().showToast(`Bounty complete: ${msg.label}. Claim it from Warden Pell.`);
       useStore.getState().pushChat({ channel: "system", from: "Bounty", text: `${msg.label}: done. Hand it in at the board in Solhaven.`, at: Date.now() });
