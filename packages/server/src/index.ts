@@ -7,6 +7,7 @@ import { WebSocketTransport } from "@colyseus/ws-transport";
 import { authRouter } from "./auth/routes.js";
 import { resetRouter } from "./auth/reset.js";
 import { designRouter } from "./designs/routes.js";
+import { inviteRouter } from "./invites.js";
 import { GameRoom } from "./rooms/GameRoom.js";
 import { worldStats } from "./stats.js";
 import { safe } from "./safe.js";
@@ -25,6 +26,7 @@ app.get("/health", (_req, res) => res.json({ ok: true, name: "lumerus" }));
 app.use("/api/auth", authRouter);
 app.use("/api/auth", resetRouter);
 app.use("/api/designs", designRouter);
+app.use("/api/invites", inviteRouter);
 
 const httpServer = createServer(app);
 

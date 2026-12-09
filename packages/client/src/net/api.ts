@@ -1,4 +1,4 @@
-import type { Appearance, ChannelInfo, ClassId, DesignInfo } from "@lumerus/shared";
+import type { Appearance, ChannelInfo, ClassId, DesignInfo, InviteState } from "@lumerus/shared";
 
 const API = import.meta.env.VITE_API_URL || "";
 
@@ -10,11 +10,11 @@ export class SessionExpired extends Error {
 }
 
 /** `agreed`: the player is 13 or older and accepts the Terms and Privacy Policy. */
-export async function register(email: string, password: string, agreed: boolean) {
+export async function register(email: string, password: string, agreed: boolean, invite?: string | null) {
   const res = await fetch(`${API}/api/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password, agreed }),
+    body: JSON.stringify({ email, password, agreed, ...(invite ? { invite } : {}) }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Register failed");
@@ -175,4 +175,20 @@ export async function resetPassword(token: string, password: string) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw data.expired ? new ResetLinkExpired(data.error) : new Error(data.error || "That didn't go through. Try again.");
   return data as { token: string; user: { id: string; email: string } };
+}
+
+/** Your invite code, the friends who joined with it, and who invited you. */
+export async function fetchInvites(token: string): Promise<InviteState> {
+  const res = await fetch(`${API}/api/invites`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Could not load your invites");
+  return data as InviteState;
+}
+
+/** Who sent an invite link: their character's name (null before they've made one), or null if the link isn't valid. */
+export async function fetchInviteFrom(code: string): Promise<{ name: string | null } | null> {
+  const res = await fetch(`${API}/api/invites/from/${encodeURIComponent(code)}`);
+  if (!res.ok) return null;
+  const data = await res.json();
+  return { name: typeof data.name === "string" ? data.name : null };
 }

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { BUNDLES, COSMETICS, GEM_NAME, GEM_PACKS, bundlePrice, onSale, type ClientMessage, type CosmeticDef, type CosmeticKind } from "@lumerus/shared";
 import { startGemCheckout } from "../net/api";
 import { Calendar } from "./Calendar";
+import { Invites } from "./Invites";
 import { LegalLink } from "./legal";
 import { useStore } from "./store";
 
@@ -71,6 +72,36 @@ function Art({ id }: { id: string }) {
         <path d="M50 8a6 6 0 1 0 6 8 5 5 0 0 1-6-8z" fill="#ffe27a" {...ink} strokeWidth="1.600" />
       </svg>
     );
+  if (id === "kindred_sparks")
+    return (
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <ellipse cx="32" cy="40" rx="22" ry="8" fill="none" stroke="#ffb3d6" strokeWidth="2" strokeDasharray="3 5" />
+        <path d="M32 50C18 40 14 32 18 25c3-6 11-6 14 1 3-7 11-7 14-1 4 7 0 15-14 25z" fill="#ff8fc8" {...ink} />
+        {[
+          [11, 34, 3],
+          [53, 33, 3.400],
+          [16, 16, 2.400],
+          [49, 14, 2.800],
+        ].map(([x, y, r]) => (
+          <g key={`${x}${y}`}>
+            <circle cx={x} cy={y} r={r * 2.200} fill="#ffd27a" opacity="0.35" />
+            <circle cx={x} cy={y} r={r} fill="#ffe1a8" {...ink} strokeWidth="1.400" />
+          </g>
+        ))}
+      </svg>
+    );
+  if (id === "kindred_lynx")
+    return (
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M16 8l4 16h6zm32 0-4 16h-6z" fill="#2f9e8f" {...ink} />
+        <path d="M16 8v-3m32 3v-3" {...ink} />
+        <path d="M14 24h36l-4 16c-2 9-26 9-28 0z" fill="#2f9e8f" {...ink} />
+        <path d="M12 30l-6 4 7 1m39-5 6 4-7 1" fill="#fff1d6" {...ink} />
+        <path d="M24 40c2 7 14 7 16 0l-8-6z" fill="#fff1d6" {...ink} />
+        <path d="M26 29l3 2m9-2-3 2" {...ink} />
+        <circle cx="32" cy="36" r="2" fill="#24183a" />
+      </svg>
+    );
   if (id === "snowfall")
     return (
       <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -104,14 +135,24 @@ function Price({ gems }: { gems: number }) {
   );
 }
 
-type Tab = "daily" | "shop" | "yours" | "gems";
+export type CashTab = "daily" | "shop" | "yours" | "friends" | "gems";
 
-export function CashShop({ send, tryOn, onClose }: { send: (msg: ClientMessage) => void; tryOn: (ids: string[] | null) => void; onClose: () => void }) {
+export function CashShop({
+  send,
+  tryOn,
+  onClose,
+  initialTab,
+}: {
+  send: (msg: ClientMessage) => void;
+  tryOn: (ids: string[] | null) => void;
+  onClose: () => void;
+  initialTab?: CashTab;
+}) {
   const cash = useStore((s) => s.cash);
   const offset = useStore((s) => s.season.offset);
   const token = useStore((s) => s.token);
   // with a reward waiting, the shop opens on the calendar
-  const [tab, setTab] = useState<Tab>(() => (useStore.getState().cash.calendar.next !== null ? "daily" : "shop"));
+  const [tab, setTab] = useState<CashTab>(() => initialTab ?? (useStore.getState().cash.calendar.next !== null ? "daily" : "shop"));
   /** The buyer asks for the gems at once; required before checkout (EU/UK right to cancel). */
   const [instant, setInstant] = useState(false);
   /** Listing waiting for its second click: buying takes two, so a stray tap never spends gems. */
@@ -251,15 +292,16 @@ export function CashShop({ send, tryOn, onClose }: { send: (msg: ClientMessage) 
         </button>
       </div>
       <div className="cash-tabs">
-        {(["daily", "shop", "yours", "gems"] as const).map((t) => (
+        {(["daily", "shop", "yours", "friends", "gems"] as const).map((t) => (
           <button key={t} className={tab === t ? "on" : ""} onClick={() => (setTab(t), setConfirm(null))}>
-            {t === "daily" ? "Daily" : t === "shop" ? "Shop" : t === "yours" ? `Yours (${owned.length})` : "Get gems"}
+            {t === "daily" ? "Daily" : t === "shop" ? "Shop" : t === "yours" ? `Yours (${owned.length})` : t === "friends" ? "Invite" : "Get gems"}
             {t === "daily" && cash.calendar.next !== null && <span className="menu-badge">!</span>}
           </button>
         ))}
       </div>
 
       {tab === "daily" && <Calendar send={send} art={(id) => <Art id={id} />} />}
+      {tab === "friends" && <Invites art={(id) => <Art id={id} />} />}
 
       {tab === "shop" && (
         <>

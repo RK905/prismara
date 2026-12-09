@@ -36,8 +36,8 @@ export interface CosmeticDef {
   outfit?: { head: string; chest: string; legs: string };
   /** Mount: the id in MOUNTS. */
   mountId?: string;
-  /** Not sold: earned from the login calendar. Shown in "Yours" once owned. */
-  reward?: "calendar";
+  /** Not sold: earned from the login calendar or by inviting friends. Shown in "Yours" once owned. */
+  reward?: "calendar" | "invite";
 }
 
 export const COSMETICS: Record<string, CosmeticDef> = {
@@ -57,6 +57,23 @@ export const COSMETICS: Record<string, CosmeticDef> = {
     description: "A night-blue fox with a silver tail. Day 28 of the login calendar.",
     reward: "calendar",
     mountId: "moonlit_fox",
+  },
+  kindred_sparks: {
+    id: "kindred_sparks",
+    name: "Kindred Sparks",
+    kind: "aura",
+    gems: 0,
+    description: "Rose-gold sparks that circle you. For inviting a friend, and for being invited.",
+    reward: "invite",
+  },
+  kindred_lynx: {
+    id: "kindred_lynx",
+    name: "Kindred Lynx",
+    kind: "mount",
+    gems: 0,
+    description: "A teal lynx with a cream mane. For bringing three friends to Lumerus.",
+    reward: "invite",
+    mountId: "kindred_lynx",
   },
   santa_suit: {
     id: "santa_suit",
