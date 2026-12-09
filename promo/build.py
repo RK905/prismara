@@ -347,8 +347,8 @@ DEVLOG_WHY = [
 
 
 def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
-    """A video cut to its voice lines: see DEVLOG. `last` is spoken over the end card, then the
-    like / comment / subscribe line if `last` does not ask for it itself."""
+    """A video cut to its voice lines: see DEVLOG. Over the end card: `last`, if given, then the
+    like / comment / subscribe line unless `last` asks for it itself."""
     w, h = (1080, 1920) if tall else (1920, 1080)
     size, y = (84, TALL_CAPTION_Y) if tall else (64, 0.80)
     shots, voice, overlays, t = [], [], [], 0.0
@@ -367,9 +367,12 @@ def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
                 overlays.append((wd, round(t + i * each, 2), round(each, 2), (150 if tall else 130) if big else size,
                                  0.40 if big else y))
         t += dur
-    voice.append((last, round(t + 0.3, 2)))
+    at = t + 0.3
+    if last:
+        voice.append((last, round(at, 2)))
+        at += speech(last) + 0.4
     if last != "dl21":
-        voice.append(("cta", round(t + 0.3 + speech(last) + 0.4, 2)))
+        voice.append(("cta", round(at, 2)))
     return {"size": (w, h), "shots": shots, "end": end, "tagline": tagline, "voice": voice, "cta": True,
             "overlays": overlays, "music_gain": 0.4, "music_from": music_from, "music_loop": loop}
 
@@ -387,9 +390,9 @@ VIDEOS = {
     **{f"class-{c}": (lambda c=c: class_video(c, False)) for c in CLASSES},
     **{f"class-{c}-short": (lambda c=c: class_video(c, True)) for c in CLASSES},
     "devlog": lambda: sequence(DEVLOG, False, ("meadow_run", 0.3, 10.0), "dl21", "Dev log  •  Built with players", loop=True),
-    "devlog-what": lambda: sequence(DEVLOG_WHAT, True, ("town_orbit", 2.0, 9.0), "sa6", "Dev log: what I'm building", 4),
-    "devlog-how": lambda: sequence(DEVLOG_HOW, True, ("town_orbit", 2.0, 9.0), "sa6", "Dev log: how it's built", 20),
-    "devlog-why": lambda: sequence(DEVLOG_WHY, True, ("town_orbit", 2.0, 9.0), "sa6", "Dev log: why", 36),
+    "devlog-what": lambda: sequence(DEVLOG_WHAT, True, ("town_orbit", 2.0, 6.0), None, "Dev log: what I'm building", 4),
+    "devlog-how": lambda: sequence(DEVLOG_HOW, True, ("town_orbit", 2.0, 6.0), None, "Dev log: how it's built", 20),
+    "devlog-why": lambda: sequence(DEVLOG_WHY, True, ("town_orbit", 2.0, 6.0), None, "Dev log: why", 36),
 }
 # the trailer's YouTube thumbnail: (clip, second, headline, badge)
 THUMBS = {"xmas-trailer-thumb": ("xmas_aerial", 4.5, "Christmas\nin Lumerus", "FREE EVENT")}
