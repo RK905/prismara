@@ -8,6 +8,8 @@ export * from "./quests/defs.js";
 export * from "./shops/defs.js";
 export * from "./progress/defs.js";
 export * from "./guilds/defs.js";
+export * from "./party/defs.js";
+export * from "./bounties/defs.js";
 export * from "./professions/defs.js";
 export * from "./professions/music.js";
 export * from "./professions/assistant.js";

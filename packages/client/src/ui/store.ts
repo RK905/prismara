@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { NOTHING_WORN, normalizeProgress, type CashShopState, type SeasonTheme } from "@lumerus/shared";
 import { coarsePointer, type InputMode } from "../game/input";
-import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, RaidRecap, RaidStatus } from "@lumerus/shared";
+import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, PartyInfo, RaidRecap, RaidStatus } from "@lumerus/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -89,7 +89,13 @@ interface AppState {
   /** Item chosen to place while building; null means the first placeable thing in the bag. */
   buildItem: string | null;
   setBuildItem: (id: string | null) => void;
-  party: string[];
+  party: PartyInfo | null;
+  /** Someone from the party finder asking to be invited. */
+  partyAsk: { from: string; level: number; classId: ClassId; at: number } | null;
+  /** Set when Warden Pell opens the bounty board. */
+  bountyOpen: boolean;
+  setBountyOpen: (open: boolean) => void;
+  setPartyAsk: (a: AppState["partyAsk"]) => void;
   dead: boolean;
   banner: { mapId: MapId; at: number } | null;
   toast: { text: string; at: number } | null;
@@ -111,7 +117,7 @@ interface AppState {
   channel: number | null;
   setChannel: (channel: number | null) => void;
   setDialogue: (d: AppState["dialogue"]) => void;
-  setParty: (p: string[]) => void;
+  setParty: (p: PartyInfo | null) => void;
   setDead: (d: boolean) => void;
   logout: () => void;
   /** Why the game put you back on the character list, if it did. */
@@ -171,7 +177,11 @@ export const useStore = create<AppState>((set) => ({
   setAssistantWin: (assistantWin) => set({ assistantWin }),
   buildItem: null,
   setBuildItem: (buildItem) => set({ buildItem }),
-  party: [],
+  party: null,
+  partyAsk: null,
+  bountyOpen: false,
+  setBountyOpen: (bountyOpen) => set({ bountyOpen }),
+  setPartyAsk: (partyAsk) => set({ partyAsk }),
   dead: false,
   banner: null,
   toast: null,

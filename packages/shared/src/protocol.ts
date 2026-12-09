@@ -69,6 +69,16 @@ export type ClientMessage =
   | { type: "lfg_remove" }
   | { type: "lfg_list" }
   | { type: "party_decline" }
+  | { type: "party_kick"; characterId: string }
+  | { type: "party_promote"; characterId: string }
+  | { type: "party_goto"; characterId: string }
+  /** Ask a party finder poster to invite you. */
+  | { type: "party_ask"; characterId: string }
+  | { type: "bounty_claim"; id: string }
+  | { type: "bounty_reroll"; slot: number }
+  | { type: "bounty_chest" }
+  | { type: "bounty_weekly" }
+  | { type: "bounty_buy"; entryId: string }
   | { type: "gather"; nodeId: string }
   | { type: "craft"; npcId: string; recipeId: string; qty: number }
   | { type: "craft_cancel" }

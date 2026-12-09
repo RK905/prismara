@@ -98,6 +98,9 @@ import {
   type EquipSlot,
   type ItemDef,
   type QuestDef,
+  BOUNTIES,
+  WEEKLY_BOUNTIES,
+  bountyProgress,
 } from "@lumerus/shared";
 import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
@@ -105,6 +108,8 @@ import { playScore, type Playback } from "../game/audio";
 import { useStore } from "./store";
 import { Tailor } from "./Tailor";
 import { WorldMap } from "./WorldMap";
+import { PartyFrames } from "./PartyFrames";
+import { Bounties } from "./Bounties";
 import type { ClientMessage } from "@lumerus/shared";
 import { CashShop, Countdown, GemIcon } from "./CashShop";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
@@ -199,7 +204,7 @@ function ItemTip({ item, versus, blocker, action }: { item: ItemDef; versus?: It
   );
 }
 
-const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor", "map", "cash"] as const;
+const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor", "map", "cash", "bounty"] as const;
 type Panel = (typeof PANELS)[number];
 
 function closeNpcWindows() {
@@ -259,6 +264,8 @@ export function GameView() {
   const progress = useStore((s) => s.progress);
   const lfg = useStore((s) => s.lfg);
   const partyInvite = useStore((s) => s.partyInvite);
+  const partyAsk = useStore((s) => s.partyAsk);
+  const myCharId = useStore((s) => s.selectedCharacterId);
   const picked = useStore((s) => s.picked);
   const inputMode = useStore((s) => s.inputMode);
   const coresNpc = useStore((s) => s.coresNpc);
@@ -273,8 +280,15 @@ export function GameView() {
       if (open) closeNpcWindows();
       return open ? name : cur === name ? null : cur;
     });
-  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap, showCash] = PANELS.map((name) => panel === name);
-  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap, setShowCash] = useMemo(() => PANELS.map(toggler), []);
+  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap, showCash, showBounty] = PANELS.map((name) => panel === name);
+  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap, setShowCash, setShowBounty] = useMemo(() => PANELS.map(toggler), []);
+  // Warden Pell opens the board through the store, like the other NPC windows
+  const bountyOpen = useStore((s) => s.bountyOpen);
+  useEffect(() => {
+    if (!bountyOpen) return;
+    setShowBounty(true);
+    useStore.getState().setBountyOpen(false);
+  }, [bountyOpen, setShowBounty]);
   /** The menu and the chat fold away on small screens; these open them. */
   const [menuOpen, setMenuOpen] = useState(false);
   // a click anywhere else, or Escape, puts the menu away
@@ -571,6 +585,17 @@ export function GameView() {
   const shown = Object.values(QUESTS).filter((q) => questInSeason(q, seasonNow) || quests[q.id]?.status === "done");
   const active = shown.filter((q) => quests[q.id]?.status === "active");
   const doneCount = Object.values(quests).filter((e) => e.status === "done").length;
+  // today's open bounties, for the tracker and the "!" on the Quests button
+  const bst = progress.bounties;
+  const openBounties = bst.picks
+    .map((id) => BOUNTIES[id])
+    .filter((d) => d && !bst.claimed.includes(d.id))
+    .map((d) => ({ d, have: bountyProgress(d, bst, inventory) }));
+  const weeklyDef = WEEKLY_BOUNTIES[bst.weeklyId];
+  const bountyReady =
+    openBounties.some((b) => b.have >= b.d.count) ||
+    (!!weeklyDef && !bst.weeklyClaimed && bountyProgress(weeklyDef, bst, inventory, true) >= weeklyDef.count) ||
+    (bst.picks.length > 0 && openBounties.length === 0 && !bst.chestClaimed);
   const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotalsEnchanted(equipment, progress.enchants) };
 
   return (
@@ -627,15 +652,7 @@ export function GameView() {
               </div>
             )}
           </div>
-          {party.length > 0 && (
-            <div className="party-list">
-              {party.map((p) => (
-                <div key={p} className="party-member">
-                  {p}
-                </div>
-              ))}
-            </div>
-          )}
+          <PartyFrames send={(m) => worldRef.current?.send(m)} mapId={mapId} />
         </div>
 
         {/* ── target frame ─────────────────────────────── */}
@@ -685,6 +702,7 @@ export function GameView() {
           <button className={`menu-btn ${showQuests ? "on" : ""}`} onClick={() => setShowQuests((v) => !v)} title="Quests (L)" data-label="Quests">
             <span className="q">!</span>
             <Hint k="L" pad="Select" />
+            {bountyReady && <span className="menu-badge">!</span>}
           </button>
           <button className={`menu-btn ${showSkills ? "on" : ""}`} onClick={() => setShowSkills((v) => !v)} title="Skills (K)" data-label="Skills">
             <SkillIcon id={CLASSES[vitals.classId].skills[1].id} size={22} />
@@ -697,7 +715,7 @@ export function GameView() {
               <circle cx="16.5" cy="9" r="2.8" />
               <path d="M2 19c0-3.3 2.7-6 6-6s6 2.7 6 6v1H2zM15 20v-1c0-1.7-.6-3.300-1.600-4.500.7-.300 1.400-.500 2.100-.500 2.800 0 5 2.200 5 5v1z" />
             </svg>
-            {partyInvite && <span className="menu-badge">!</span>}
+            {(partyInvite || partyAsk) && <span className="menu-badge">!</span>}
             <Hint k="O" />
           </button>
           <button
@@ -804,7 +822,7 @@ export function GameView() {
               Lv.{picked.level} {CLASS_LABELS[picked.classId as ClassId] ?? picked.classId}
               {picked.guild ? ` · ${picked.guild}` : ""}
             </small>
-            {party.includes(picked.name) ? (
+            {party?.members.some((m) => m.name === picked.name) ? (
               <span className="player-card-note">In your party</span>
             ) : (
               <button
@@ -1029,7 +1047,7 @@ export function GameView() {
         )}
 
         {/* ── quest tracker ────────────────────────────── */}
-        {active.length > 0 && !panel && !shop && (
+        {(active.length > 0 || openBounties.length > 0) && !panel && !shop && (
           <div className="quest-tracker">
             {active.slice(0, 3).map((q) => {
               const prog = questProgress(q, quests[q.id], inventory);
@@ -1049,6 +1067,17 @@ export function GameView() {
                 </div>
               );
             })}
+            {openBounties.length > 0 && (
+              <button className={`qt qt-bounty ${bountyReady ? "ready" : ""}`} onClick={() => setShowBounty(true)}>
+                <b>Bounties</b>
+                {openBounties.map(({ d, have }) => (
+                  <span key={d.id} className={have >= d.count ? "done" : ""}>
+                    {d.label} {d.count > 1 && `${have}/${d.count}`}
+                  </span>
+                ))}
+                {bountyReady && <span className="qt-return">Claim at Warden Pell</span>}
+              </button>
+            )}
           </div>
         )}
 
@@ -1416,22 +1445,76 @@ export function GameView() {
                 </button>
               </div>
             )}
+            {partyAsk && Date.now() - partyAsk.at < 120_000 && (
+              <div className="pf-invite">
+                <span>
+                  <b>{partyAsk.from}</b> (Lv.{partyAsk.level} {CLASSES[partyAsk.classId]?.name}) wants to join
+                </span>
+                <button
+                  className="shop-buy main"
+                  onClick={() => {
+                    worldRef.current?.send({ type: "party_invite", targetName: partyAsk.from });
+                    useStore.getState().setPartyAsk(null);
+                  }}
+                >
+                  Invite
+                </button>
+                <button className="shop-buy" onClick={() => useStore.getState().setPartyAsk(null)}>
+                  Not now
+                </button>
+              </div>
+            )}
             <div className="pf-section">
               <div className="shop-head">
-                Your party <small>{party.length ? `${party.length} / 4` : "You are not in a party"}</small>
+                Your party <small>{party ? `${party.members.length} / 4` : "You are not in a party"}</small>
               </div>
-              {party.length > 0 && (
-                <div className="pf-members">
-                  {party.map((p) => (
-                    <span key={p}>{p}</span>
-                  ))}
-                  <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "party_leave" })}>
-                    Leave
-                  </button>
+              {party && (
+                <div className="pf-roster">
+                  {party.members.map((m) => {
+                    const isMe = m.characterId === myCharId;
+                    const lead = party.leader === myCharId;
+                    const elsewhere = m.online && (m.mapId !== mapId || (m.channel ?? null) !== useStore.getState().channel);
+                    return (
+                      <div key={m.characterId} className={`pf-mate ${m.online ? "" : "offline"}`}>
+                        <span className={`slot-emblem cls-${m.classId}`}>{CLASSES[m.classId]?.name[0]}</span>
+                        <span className="pf-who">
+                          <b>
+                            {party.leader === m.characterId && <i className="pfr-crown">♛</i>}
+                            {m.name}
+                            {isMe && " (you)"}
+                          </b>
+                          <small>
+                            Lv.{m.level} {CLASSES[m.classId]?.name} ·{" "}
+                            {m.online ? (MAP_LABELS[m.mapId as keyof typeof MAP_LABELS] ?? m.mapId) + (m.channel ? ` Ch ${m.channel}` : "") : "Offline"}
+                          </small>
+                        </span>
+                        {!isMe && elsewhere && (
+                          <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "party_goto", characterId: m.characterId })}>
+                            Go to
+                          </button>
+                        )}
+                        {!isMe && lead && (
+                          <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "party_promote", characterId: m.characterId })}>
+                            Lead
+                          </button>
+                        )}
+                        {!isMe && lead && (
+                          <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "party_kick", characterId: m.characterId })}>
+                            Remove
+                          </button>
+                        )}
+                        {isMe && (
+                          <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "party_leave" })}>
+                            Leave
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
               <div className="pf-form">
-                <input value={inviteName} onChange={(e) => setInviteName(e.target.value)} placeholder="Invite by name (same area)" maxLength={24} />
+                <input value={inviteName} onChange={(e) => setInviteName(e.target.value)} placeholder="Invite by character name" maxLength={24} />
                 <button
                   className="shop-buy"
                   disabled={!inviteName.trim()}
@@ -1468,7 +1551,6 @@ export function GameView() {
                 {lfg.length === 0 && <p className="ql-empty">Nobody is looking for a group right now. Post a listing to be the first.</p>}
                 {lfg.map((l) => {
                   const mine = l.name === vitals.name;
-                  const here = l.mapId === mapId;
                   return (
                     <div key={l.characterId} className={`pf-row ${mine ? "mine" : ""}`}>
                       <span className="pf-who">
@@ -1483,12 +1565,19 @@ export function GameView() {
                       </span>
                       {mine ? (
                         <small className="pf-tag">Your listing</small>
-                      ) : here ? (
-                        <button className="shop-buy main" onClick={() => worldRef.current?.send({ type: "party_invite", targetName: l.name })}>
-                          Invite
-                        </button>
+                      ) : party?.members.some((m) => m.characterId === l.characterId) ? (
+                        <small className="pf-tag">In your party</small>
                       ) : (
-                        <small className="pf-tag">In {MAP_LABELS[l.mapId as keyof typeof MAP_LABELS] ?? "another area"}</small>
+                        <span className="pf-acts">
+                          <button className="shop-buy main" onClick={() => worldRef.current?.send({ type: "party_ask", characterId: l.characterId })}>
+                            Ask to join
+                          </button>
+                          {(!party || party.leader === myCharId) && (
+                            <button className="shop-buy" onClick={() => worldRef.current?.send({ type: "party_invite", targetName: l.name })}>
+                              Invite
+                            </button>
+                          )}
+                        </span>
                       )}
                     </div>
                   );
@@ -1914,6 +2003,7 @@ export function GameView() {
 
         {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
         {showCash && <CashShop send={sendToWorld} onClose={() => setShowCash(false)} />}
+        {showBounty && <Bounties send={sendToWorld} onClose={() => setShowBounty(false)} />}
         {showMap && <WorldMap here={mapId} subtitles={MAP_SUBTITLES} gearScore={gearScore(equipment, progress.enchants)} onClose={() => setShowMap(false)} />}
 
         {/* ── what F will place ────────────────────────── */}
