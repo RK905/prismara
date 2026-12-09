@@ -3,7 +3,7 @@
 
     python3 promo/build.py [trailer|reel1|reel2|reel3|xmas-trailer|xmas-short1|xmas-short2|xmas-short3|community|xmas-trailer-thumb
                             |class-<bladewarden|embermage|pathfinder|duskblade>[-short]
-                            |devlog|devlog-what|devlog-how|devlog-why ...]
+                            |devlog|devlog-what|devlog-how|devlog-why|parties-bounties|parties-short|bounties-short ...]
                                                                 (no names: every video and thumbnail)
 
 Name the videos you want: with no names every video is cut again, and the ones already posted change.
@@ -346,6 +346,52 @@ DEVLOG_WHY = [
 ]
 
 
+# Parties and bounties (PR #27): one video and a Short for each. Clips p_* and b_* were recorded from the whole page,
+# HUD included (a CDP screencast at 60 fps, resampled to 30): rayen and Duskie in a party, Warden Pell's board.
+# The box: crops pick out a HUD panel so its words can be read.
+BOARD = "box:500:190:1420:800"    # Pell, rayen and the bounty board panel (b_board)
+PANEL = "box:1440:295:490:650"    # the bounty board panel alone
+INV = "box:500:60:960:540"        # the party panel as rayen invites Duskie (p_invite)
+INV_T = "box:690:95:540:400"
+FRAMES = "box:0:0:640:360"        # the player frame and the party frames under it
+FRAMES_T = "box:0:0:420:236"
+GOMENU = "box:0:0:520:292"        # a party frame's menu with "Go to" (p_goto)
+GOMENU_T = "box:0:0:480:420"
+TRACK = "box:1500:330:420:236"    # the quest tracker's bounty lines (p_hunt)
+PB = [
+    B("pb01", "New: Parties and Bounties", ("p_boss", 0.6), ("b_board", 5.6, BOARD), ("p_hunt2", 1.2)),
+    PAUSE(1.8, "Parties", ("p_portal", 7.0)),
+    B("pb03", "Invite anyone by name", ("p_invite", 1.4, INV)),
+    B("pb04", "Together through every portal", ("p_portal", 1.2)),
+    B("pb05", "Party frames: health, level, map", ("p_goto", 6.0, FRAMES), ("p_fight", 4.0, FRAMES)),
+    B("pb06", "Go to: jump to a friend", ("p_goto", 0.5, GOMENU), ("p_goto", 3.1)),
+    B("pb07", ["Shared kills", "+10% XP for each extra member"], ("p_fight", 0.6), ("p_hunt", 1.0), ("p_boss2", 8.0)),
+    PAUSE(1.8, "Bounties", ("b_board", 0.0)),
+    B("pb08", "Warden Pell's Bounty Board", ("b_board", 1.8), ("b_board", 3.4, BOARD)),
+    B("pb09", ["Hunt  •  Clear a zone  •  Collect", "Fish  •  Mine", "A weekly bounty and a bonus chest"],
+      ("b_board", 2.0, PANEL), ("fish", 1.5), ("mine", 0.3)),
+    B("pb10", ["Claim", "First reroll each day is free"], ("b_board", 3.6, PANEL), ("b_board", 5.6, PANEL)),
+    B("pb11", ["Bounty Marks", "The Mark Exchange"], ("b_board", 8.6, PANEL), ("b_board", 12.0, BOARD)),
+    B("pb12", "Party kills count for everyone", ("p_boss2", 5.0), ("p_hunt", 6.0, TRACK)),
+]
+PB_PARTY = [
+    B("sp1", "New: Parties", ("p_fight", 0.8, FIT)),
+    B("pb03", "Invite anyone\nby name", ("p_invite", 1.4, INV_T)),
+    B("pb04", "Together through\nevery portal", ("p_portal", 1.2, FIT)),
+    B("pb05", "Party frames", ("p_goto", 6.0, FRAMES_T), ("p_fight", 4.0, FRAMES_T)),
+    B("pb06", "Go to:\njump to a friend", ("p_goto", 0.5, GOMENU_T), ("p_goto", 3.1, FIT)),
+    B("pb07", ["Shared kills", "+10% XP for each\nextra member"], ("p_hunt", 1.0, FIT), ("p_hunt2", 1.2, FIT), ("p_boss2", 8.0, FIT)),
+    B("sp9", "Parties are live", ("p_hunt", 6.0, FIT), ("p_goto", 5.5, FIT)),
+]
+PB_BOUNTY = [
+    B("sq1", "New: the\nBounty Board", ("b_board", 0.0, FIT)),
+    B("pb08", "3 new bounties\nevery day", ("b_board", 3.3, PANEL)),
+    B("pb11", ["Bounty Marks", "The Mark Exchange"], ("b_board", 10.0, PANEL), ("b_board", 4.0, FIT)),
+    B("pb12", "Party kills count\nfor everyone", ("p_hunt", 1.0, FIT), ("p_hunt2", 1.2, FIT)),
+    B("sq9", "Bounties are live", ("p_portal", 7.0, FIT), ("p_goto", 6.0, FIT)),
+]
+
+
 def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
     """A video cut to its voice lines: see DEVLOG. Over the end card: `last`, if given, then the
     like / comment / subscribe line unless `last` asks for it itself."""
@@ -371,7 +417,7 @@ def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
     if last:
         voice.append((last, round(at, 2)))
         at += speech(last) + 0.4
-    if last != "dl21":
+    if last not in ("dl21", "pb13"):
         voice.append(("cta", round(at, 2)))
     return {"size": (w, h), "shots": shots, "end": end, "tagline": tagline, "voice": voice, "cta": True,
             "overlays": overlays, "music_gain": 0.4, "music_from": music_from, "music_loop": loop}
@@ -393,6 +439,9 @@ VIDEOS = {
     "devlog-what": lambda: sequence(DEVLOG_WHAT, True, ("town_orbit", 2.0, 6.0), None, "Dev log: what I'm building", 4),
     "devlog-how": lambda: sequence(DEVLOG_HOW, True, ("town_orbit", 2.0, 6.0), None, "Dev log: how it's built", 20),
     "devlog-why": lambda: sequence(DEVLOG_WHY, True, ("town_orbit", 2.0, 6.0), None, "Dev log: why", 36),
+    "parties-bounties": lambda: sequence(PB, False, ("b_board", 2.0, 9.0), "pb13", "New: Parties and Bounties", 0),
+    "parties-short": lambda: sequence(PB_PARTY, True, ("p_hunt2", 0.5, 6.0), None, "New: Parties", 12),
+    "bounties-short": lambda: sequence(PB_BOUNTY, True, ("b_board", 2.0, 6.0), None, "New: the Bounty Board", 28),
 }
 # the trailer's YouTube thumbnail: (clip, second, headline, badge)
 THUMBS = {"xmas-trailer-thumb": ("xmas_aerial", 4.5, "Christmas\nin Lumerus", "FREE EVENT")}
@@ -411,7 +460,10 @@ def text(lines, size, y, alpha="1", cx=0.5, color="white"):
     out = []
     for i, line in enumerate(lines.split("\n")):
         out.append(
-            f"drawtext=fontfile='{FONT}':text='{esc(line)}':fontsize={size}:fontcolor={color}:alpha='{alpha}'"
+            # A "%" would start one of drawtext's %{...} codes: such lines are drawn with expansion off, as typed.
+            f"drawtext=fontfile='{FONT}':"
+            + (f"expansion=none:text='{esc(line).replace(chr(92) + '%', '%')}'" if "%" in line else f"text='{esc(line)}'")
+            + f":fontsize={size}:fontcolor={color}:alpha='{alpha}'"
             f":borderw={max(4, size // 11)}:bordercolor=0x1d1438:x=w*{cx}-text_w/2:y={y}+{i}*{int(size * 1.18)}"
         )
     return out
@@ -441,6 +493,15 @@ def fit(w, h, scale, start, secs):
             f"split[a][b];[a]{bg}[bg];[b]scale={fw}:{fh}:flags=lanczos,crop={min(w, fw)}:{fh}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2"]
 
 
+def box(w, h, x, y, bw, bh, start, secs):
+    """One part of the shot (x, y, bw, bh in the 1920x1080 clip, e.g. a HUD panel), as large as fits in the
+    frame, over a blurred, darkened cover of the whole shot."""
+    bg = ",".join(frame(w, h, 1)[1:] + ["gblur=sigma=24", "eq=brightness=-0.22"])
+    return [f"trim=start={start}:duration={secs}", "setpts=PTS-STARTPTS", f"fps={FPS}",
+            f"split[a][b];[a]{bg}[bg];[b]crop={bw}:{bh}:{x}:{y},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos"
+            f"[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2"]
+
+
 def cut(name, i, shot, w, h):
     """One shot. zoom is a number (cover the frame, zoomed in by that much) or "fit:<scale>" (see fit()).
     After focus, an optional height for the caption as a share of the frame, for a shot whose own words
@@ -450,7 +511,9 @@ def cut(name, i, shot, w, h):
     # a shot that runs off the end of its clip comes out short and pulls every later shot off its voice line
     if start + secs > length(clip) + 0.05:
         sys.exit(f"{name}: shot {i} wants {clip} to {start + secs:.2f}s, but it ends at {length(clip):.2f}s")
-    if isinstance(zoom, str):
+    if isinstance(zoom, str) and zoom.startswith("box:"):
+        vf = box(w, h, *(int(n) for n in zoom.split(":")[1:]), start, secs)
+    elif isinstance(zoom, str):
         vf = fit(w, h, float(zoom.split(":")[1]), start, secs)
     else:
         vf = frame(w, h, zoom, rest[0] if rest else 0.5, start, secs)

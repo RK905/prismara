@@ -238,6 +238,24 @@ Render them by name: `python3 promo/build.py devlog devlog-what devlog-how devlo
 
 ---
 
+## Parties and Bounties (update, PR #27)
+
+| File | Size | What it covers |
+| --- | --- | --- |
+| `lumerus-parties-bounties.mp4` | 1920×1080, 80 s | Both features: invite by name, together through portals, party frames, Go to, shared kills (+10% XP for each extra member); Warden Pell's board, three dailies for your level, the weekly bounty and bonus chest, the free daily reroll, Bounty Marks and the Mark Exchange, party kills counting for everyone's bounties |
+| `lumerus-parties-short.mp4` | 1080×1920 Short, 41 s | Parties only |
+| `lumerus-bounties-short.mp4` | 1080×1920 Short, 34 s | The Bounty Board only |
+
+Render them by name: `python3 promo/build.py parties-bounties parties-short bounties-short`.
+
+**Before posting**, check that PR #27 is live on play.lumerus.app: the videos say both features are "in the game now". Also check the claims still hold: +10% XP for each extra member, three dailies with the first reroll free, one weekly bounty, a bonus chest for all three, and Bounty Marks spent at the Mark Exchange.
+
+**When to post.** The long video first, then the party Short and the bounty Short a day or two apart.
+
+**The footage** shows rayen and Duskie in a party in Solhaven, Emberfall and Frostmere Reach, and Warden Pell's board. Unlike the earlier videos it keeps the HUD, because the party frames and the bounty panel are the subject. It was recorded from the whole page with a Chrome DevTools screencast at 60 fps and resampled to 30. The `box:` crops in `build.py` enlarge one panel over a blurred copy of the shot. No login screen, shop or payment page is shown, and the Mark Exchange prices are in Bounty Marks, not money.
+
+---
+
 ## How the footage was made
 
 All footage was recorded from a local build off the game canvas, with no HUD, no login screen and no shop or payment pages. The fights were filmed with the Bladewarden in the Yulekeeper set, on a copy of the dev database. The game ran in headless Chrome on the GPU at a steady 60 fps and was recorded at 30 fps. A hidden browser tab throttles the game to a few frames a second, which made the first Mage footage stutter. The ball drop was filmed on a rehearsal clock.
