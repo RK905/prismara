@@ -1043,6 +1043,7 @@ const LEATHER = 0x9a6238;
 const GEAR_LOOKS: Record<string, GearLook> = {
   leather_cap: { kind: "cap", main: LEATHER, trim: 0x6a4124 },
   meadow_hood: { kind: "hood", main: 0x5fae5a, trim: 0xe8d27a },
+  hunter_hat: { kind: "cap", main: 0x3a3550, trim: 0xffc23f, gem: 0xffc23f },
   prism_helm: { kind: "helm", main: 0xa9b4d2, trim: GOLD, gem: 0x8f7bff, crest: "fin", metal: true },
   ember_helm: { kind: "helm", main: 0x54434a, trim: 0xff8a3c, gem: 0xff5a2a, crest: "horns", metal: true },
   frost_helm: { kind: "helm", main: 0x8fc0e2, trim: 0xffffff, gem: 0x4ab8ff, crest: "wings", metal: true },

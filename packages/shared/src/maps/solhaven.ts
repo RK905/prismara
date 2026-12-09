@@ -120,6 +120,14 @@ export function buildSolhaven(): MapDef {
   fillBox(map, 54, 2, 28, 54, 4, 28, 4);
   fillBox(map, 52, 3, 28, 53, 4, 28, 9);
 
+  // Bounty board (south side of the west road): two posts, a pinned board, and Warden Pell in front
+  fillBox(map, 20, 2, 27, 20, 5, 27, 4);
+  fillBox(map, 24, 2, 27, 24, 5, 27, 4);
+  fillBox(map, 21, 3, 27, 23, 5, 27, 9);
+  setVoxel(map, 21, 4, 27, 7); // notices pinned to it
+  setVoxel(map, 23, 3, 27, 15);
+  fillBox(map, 20, 6, 27, 24, 6, 27, 8); // little roof
+
   // Homestead gate (west end): a timber arch between hedges
   fillBox(map, 7, 2, 29, 8, 5, 30, 4);
   fillBox(map, 7, 2, 34, 8, 5, 35, 4);
@@ -278,6 +286,14 @@ export function buildSolhaven(): MapDef {
         "Ore in, ingots out. That's the whole secret.",
         "Copper veins dot Sunveil Meadows. Bring me three ore for every bar you want.",
       ],
+    },
+    {
+      id: "pell",
+      name: "Warden Pell",
+      role: "bounty",
+      // in front of the bounty board on the west road
+      position: { x: 22.5, y: 2, z: 28.6 },
+      dialogue: ["New bounties every morning. Do the work, take the pay.", "Three a day, one big one a week. Friends help: a party's kills count for everyone."],
     },
     {
       id: "selene",

@@ -704,7 +704,23 @@ export class World {
       useStore.getState().pushChat({ channel: "system", from: "Party", text: `${msg.from} invited you. Press P to accept.`, at: Date.now() });
       (this as any)._pendingParty = true;
     });
-    room.onMessage("party_update", (msg) => useStore.getState().setParty(msg.members || []));
+    room.onMessage("party_update", (msg) => {
+      useStore.getState().setParty(msg.party ?? null);
+      // joined some party: any invite still on screen is answered
+      if (msg.party) {
+        useStore.getState().setPartyInvite(null);
+        (this as any)._pendingParty = false;
+      }
+    });
+    room.onMessage("bounty_board", () => useStore.getState().setBountyOpen(true));
+    room.onMessage("bounty_done", (msg: { label: string }) => {
+      useStore.getState().showToast(`Bounty complete: ${msg.label}. Claim it from Warden Pell.`);
+      useStore.getState().pushChat({ channel: "system", from: "Bounty", text: `${msg.label}: done. Hand it in at the board in Solhaven.`, at: Date.now() });
+    });
+    room.onMessage("party_ask", (msg) => {
+      useStore.getState().setPartyAsk({ ...msg, at: Date.now() });
+      useStore.getState().showToast(`${msg.from} wants to join your party. Open Party (O) to invite them.`);
+    });
     room.onMessage("guild", (msg) => useStore.getState().setGuild(msg.guild ?? null));
     room.onMessage("guild_invite", (msg: { guildName: string; from: string }) => {
       useStore.getState().setGuildInvite(msg);
@@ -901,7 +917,7 @@ export class World {
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : n.role === "yule" ? "Yulekeeper" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "bounty" ? "Bounty Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : n.role === "yule" ? "Yulekeeper" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -2137,7 +2153,12 @@ export class World {
     state?.mobs?.forEach((m: any) => m.alive && m.near && dot(m.x, m.z, m.isBoss ? "#c06bff" : "#ff5d73", m.isBoss ? 4.5 : 2.6));
     state?.portals?.forEach((p: any) => dot(p.x, p.z, "#7ad8ff", 4));
     state?.npcs?.forEach((n: any) => dot(n.x, n.z, "#ffd23f", 3.5));
-    state?.players?.forEach((p: any, id: string) => id !== this.localId && p.near && dot(p.x, p.z, "#7dffb0", 2.6));
+    const myParty = state?.players?.get(this.localId)?.partyId;
+    state?.players?.forEach((p: any, id: string) => {
+      if (id === this.localId || !p.near) return;
+      const mate = !!myParty && p.partyId === myParty;
+      dot(p.x, p.z, mate ? "#5aa8ff" : "#7dffb0", mate ? 3.6 : 2.6);
+    });
     ctx.restore();
 
     // player arrow (always points up in a camera-aligned map)
