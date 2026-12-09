@@ -11,6 +11,8 @@ export interface Appearance {
 export interface InventorySlot {
   itemId: string;
   qty: number;
+  /** Enchant level of a piece of gear. It belongs to the item and goes wherever it goes. */
+  enchant?: number;
 }
 
 export interface Equipment {
