@@ -113,6 +113,7 @@ import { PartyFrames } from "./PartyFrames";
 import { Bounties } from "./Bounties";
 import type { ClientMessage } from "@lumerus/shared";
 import { PhotoMode } from "./PhotoMode";
+import { AchievementBanner, Achievements } from "./Achievements";
 import { Tutorial, tutorialWanted } from "./Tutorial";
 import { CashShop, Countdown, GemIcon } from "./CashShop";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
@@ -227,7 +228,7 @@ function ItemTip({
   );
 }
 
-const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor", "map", "cash", "bounty"] as const;
+const PANELS = ["inv", "quests", "skills", "party", "guild", "music", "tailor", "map", "cash", "bounty", "achieve"] as const;
 type Panel = (typeof PANELS)[number];
 
 function closeNpcWindows() {
@@ -303,8 +304,8 @@ export function GameView() {
       if (open) closeNpcWindows();
       return open ? name : cur === name ? null : cur;
     });
-  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap, showCash, showBounty] = PANELS.map((name) => panel === name);
-  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap, setShowCash, setShowBounty] = useMemo(() => PANELS.map(toggler), []);
+  const [showInv, showQuests, showSkills, showParty, showGuild, showMusic, showTailor, showMap, showCash, showBounty, showAchieve] = PANELS.map((name) => panel === name);
+  const [setShowInv, setShowQuests, setShowSkills, setShowParty, setShowGuild, setShowMusic, setShowTailor, setShowMap, setShowCash, setShowBounty, setShowAchieve] = useMemo(() => PANELS.map(toggler), []);
   // Warden Pell opens the board through the store, like the other NPC windows
   const bountyOpen = useStore((s) => s.bountyOpen);
   useEffect(() => {
@@ -317,8 +318,26 @@ export function GameView() {
   /** Photo mode: HUD hidden, camera free. */
   const [photo, setPhoto] = useState(false);
   /** The guided first steps, for new characters. */
-  const [tutorial, setTutorial] = useState(false);
+  /** Null until the character is in and it's known whether they get the tutorial. */
+  const [tutorial, setTutorial] = useState<boolean | null>(null);
   const tutorialChecked = useRef(false);
+  /** A login reward waiting: a badge on the gems, and the shop opens by itself once a day. */
+  const dailyReady = useStore((s) => s.cash.calendar.next !== null);
+  const calendarDay = useStore((s) => s.cash.calendar.lastDay);
+  useEffect(() => {
+    // a brand-new player is busy with the tutorial; the badge on the gems is enough for them
+    if (!dailyReady || tutorial !== false) return;
+    const key = `lumerus.calendarShown.${characterId}`;
+    const today = String(Math.floor(Date.now() / 86_400_000));
+    if (localStorage.getItem(key) === today) return;
+    // a moment after arriving, and not over a window the player already has open
+    const id = setTimeout(() => {
+      localStorage.setItem(key, today);
+      setPanel((cur) => cur ?? "cash");
+    }, 2500);
+    return () => clearTimeout(id);
+  }, [dailyReady, calendarDay, characterId, tutorial]);
+
   // a click anywhere else, or Escape, puts the menu away
   useEffect(() => {
     if (!menuOpen) return;
@@ -476,6 +495,7 @@ export function GameView() {
         setShowMusic(false);
       }
       if (e.code === "KeyT") setShowTailor((v) => !v);
+      if (e.code === "KeyY") setShowAchieve((v) => !v);
       // P also accepts a party invite, so it only opens photo mode when none is waiting
       if (e.code === "KeyP" && !useStore.getState().partyInvite) {
         setPanel(null);
@@ -672,6 +692,7 @@ export function GameView() {
               <i className="shard-gem" /> {shards.toLocaleString()}
               <button className="pf-gems" onClick={() => setShowCash((v) => !v)} title="Cash shop">
                 <GemIcon size={13} /> {cashGems.toLocaleString()} <b>+</b>
+                {dailyReady && <span className="menu-badge">!</span>}
               </button>
             </div>
             <div className="pf-bars">
@@ -825,6 +846,13 @@ export function GameView() {
           </button>
           <button className={`menu-btn cash-btn ${showCash ? "on" : ""}`} onClick={() => setShowCash((v) => !v)} title="Cash shop" data-label="Shop">
             <GemIcon size={22} />
+            {dailyReady && <span className="menu-badge">!</span>}
+          </button>
+          <button className={`menu-btn ${showAchieve ? "on" : ""}`} onClick={() => setShowAchieve((v) => !v)} title="Achievements (Y)" data-label="Titles">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
+              <path d="M6.500 3h11v5.500a5.500 5.500 0 0 1-11 0zM6.500 4.500H3c0 4 1.500 6 4.500 6.300M17.500 4.500H21c0 4-1.500 6-4.500 6.300M10 14h4l.800 4h-5.600zM7 19.500h10V22H7z" stroke="#fff" strokeWidth="1.200" strokeLinejoin="round" />
+            </svg>
+            <Hint k="Y" />
           </button>
           <button className={`menu-btn controls-btn ${showKeys ? "on" : ""}`} onClick={() => setShowKeys((v) => !v)} title="Controls (H)" data-label="Controls">
             <span className="q">?</span>
@@ -2067,6 +2095,8 @@ export function GameView() {
         {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
         {showCash && <CashShop send={sendToWorld} tryOn={(ids) => worldRef.current?.setTryOn(ids)} onClose={() => setShowCash(false)} />}
         {showBounty && <Bounties send={sendToWorld} onClose={() => setShowBounty(false)} />}
+        {showAchieve && <Achievements send={sendToWorld} level={vitals.level} onClose={() => setShowAchieve(false)} />}
+        <AchievementBanner onOpen={() => setShowAchieve(true)} />
         {showMap && <WorldMap here={mapId} subtitles={MAP_SUBTITLES} gearScore={gearScore(equipment, progress.enchants)} onClose={() => setShowMap(false)} />}
 
         {/* ── what F will place ────────────────────────── */}

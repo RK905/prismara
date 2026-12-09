@@ -39,6 +39,8 @@ export interface CharacterLook {
   outfit: number;
   name?: string;
   title?: string;
+  /** Achievement title, drawn under the name. */
+  honor?: string;
   /** Equipped weapon item id. Empty string = unarmed; undefined = the class default. */
   weapon?: string;
   /** Equipped armour item ids; empty or missing = nothing worn in that slot. */
@@ -1473,7 +1475,7 @@ export function createCharacterMesh(opts: CharacterLook): THREE.Group {
   root.add(shadow);
 
   if (opts.name) {
-    const tag = makeNameTag(opts.name, { style: opts.tagStyle ?? "player", title: opts.title });
+    const tag = makeNameTag(opts.name, { style: opts.tagStyle ?? "player", title: opts.title, honor: opts.honor });
     tag.position.y = opts.title ? 1.92 : 1.8;
     root.add(tag);
   }
@@ -1782,7 +1784,7 @@ export const TAG_LAYER = 1;
 
 export function makeNameTag(
   name: string,
-  opts: { style: TagStyle; title?: string; level?: number; hpBar?: boolean }
+  opts: { style: TagStyle; title?: string; honor?: string; level?: number; hpBar?: boolean }
 ): THREE.Sprite {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
@@ -1797,7 +1799,8 @@ export function makeNameTag(
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
-    let y = opts.title ? 62 : 80;
+    // guild above the name, achievement title below it
+    let y = opts.title ? 62 : opts.honor ? 58 : 80;
     if (opts.title) {
       ctx.font = `800 30px "M PLUS Rounded 1c", Nunito, sans-serif`;
       ctx.lineWidth = 8;
@@ -1813,6 +1816,19 @@ export function makeNameTag(
     ctx.strokeText(label, 256, y);
     ctx.fillStyle = colors.fill;
     ctx.fillText(label, 256, y);
+    if (opts.honor) {
+      const hy = y + 40;
+      ctx.font = `800 28px "M PLUS Rounded 1c", Nunito, sans-serif`;
+      const text = `✦ ${opts.honor} ✦`;
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = "#3a1d5c";
+      ctx.strokeText(text, 256, hy);
+      const g = ctx.createLinearGradient(0, hy - 14, 0, hy + 14);
+      g.addColorStop(0, "#fff2a8");
+      g.addColorStop(1, "#ffb347");
+      ctx.fillStyle = g;
+      ctx.fillText(text, 256, hy);
+    }
     if (opts.hpBar) {
       y += 42;
       const w = opts.style === "boss" ? 300 : 200;

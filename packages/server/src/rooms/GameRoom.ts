@@ -1,7 +1,12 @@
 import { Room, type Client } from "@colyseus/core";
 import {
+  ACHIEVEMENT_LIST,
+  ACHIEVEMENTS,
   BUNDLES,
   COSMETICS,
+  achievementValue,
+  killStats,
+  type StatKey,
   YULE_NPC_ID,
   addNanHolly,
   addYuleMobs,
@@ -18,7 +23,7 @@ import {
   type Worn,
 } from "@lumerus/shared";
 import { tally } from "../stats.js";
-import { accountShop, buyListing, shopState } from "../shop/store.js";
+import { accountShop, buyListing, claimCalendar, shopState, type AccountShop } from "../shop/store.js";
 import { worldNow } from "../clock.js";
 import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
@@ -203,6 +208,8 @@ import { NodeState,
 } from "./schema.js";
 
 interface InternalPlayer {
+  /** When stats were last sent to the client; kills are frequent, so the count goes out in batches. */
+  statsSentAt?: number;
   sessionId: string;
   characterId: string;
   userId: string;
@@ -514,6 +521,7 @@ export class GameRoom extends Room<WorldState> {
             return false;
           }
           this.clients.find((c) => c.sessionId === sid)?.send("progress", i.progress);
+          this.bumpStats(sid, ["raid"]);
           return true;
         },
         lock: () => void this.lock(),
@@ -593,10 +601,10 @@ export class GameRoom extends Room<WorldState> {
   /** The hold each session has on its character, from the door until it has left and saved. */
   private claims = new Map<string, Claim>();
 
-  async onJoin(client: Client, options: { fromMapId?: string } | undefined, auth?: { userId: string; character: any; shop?: { gems: number; owned: string[] } }) {
+  async onJoin(client: Client, options: { fromMapId?: string } | undefined, auth?: { userId: string; character: any; shop?: AccountShop }) {
     try {
       if (!auth?.character) throw new Error("Unauthorized join");
-      this.enter(client, options, auth.character, auth.shop ?? { gems: 0, owned: [] });
+      this.enter(client, options, auth.character, auth.shop ?? { gems: 0, owned: [], calendar: { claimed: 0, lastDay: -1, next: null, resetIn: 0 } });
       this.claims.get(client.sessionId)?.joined();
     } catch (err) {
       this.claims.get(client.sessionId)?.release();
@@ -605,7 +613,7 @@ export class GameRoom extends Room<WorldState> {
     }
   }
 
-  private enter(client: Client, options: { fromMapId?: string } | undefined, character: any, shop: { gems: number; owned: string[] }) {
+  private enter(client: Client, options: { fromMapId?: string } | undefined, character: any, shop: AccountShop) {
     const appearance = parseJson<Appearance>(character.appearance, {
       skin: 0,
       hair: 0,
@@ -658,6 +666,7 @@ export class GameRoom extends Room<WorldState> {
     player.eyes = appearance.eyes;
     player.outfit = appearance.outfit;
     this.showGear(player, equipment, progress.worn, shop.owned);
+    player.honor = progress.title ? ACHIEVEMENTS[progress.title]?.title ?? "" : "";
     this.state.players.set(client.sessionId, player);
 
     this.internals.set(client.sessionId, {
@@ -695,6 +704,8 @@ export class GameRoom extends Room<WorldState> {
       client.send("quests", { state: quests });
       client.send("progress", progress);
       client.send("cashshop", shopState(shop, progress.worn));
+      // milestones reached before achievements existed (a level, quests done) unlock on arrival
+      this.checkAchievements(client.sessionId);
       for (const [sid, perf] of this.performances) {
         if (sid !== client.sessionId) client.send("perform", { ...perf.msg, sessionId: sid, elapsed: Date.now() - perf.startedAt });
       }
@@ -937,6 +948,12 @@ export class GameRoom extends Room<WorldState> {
         break;
       case "cash_sync":
         void this.syncCash(client, player, internal);
+        break;
+      case "calendar_claim":
+        void this.handleCalendarClaim(client, player, internal);
+        break;
+      case "title_set":
+        this.handleTitleSet(client, player, internal, msg.id);
         break;
       case "cash_buy":
         void this.handleCashBuy(client, player, internal, msg.id);
@@ -1307,6 +1324,7 @@ export class GameRoom extends Room<WorldState> {
       const c = this.clients.find((c) => c.sessionId === sid);
       if (c) this.questEvent(c, "kill", mi.type);
       this.bountyEvent(sid, "kill", mi.type);
+      this.bumpStats(sid, killStats(mi.type, mob.isBoss, !!this.raid));
     }
     const cores = coreTotals(internal.progress.cores);
     if (cores.healOnKill && !killer.dead) killer.hp = Math.min(killer.maxHp, Math.round(killer.hp + killer.maxHp * cores.healOnKill));
@@ -1343,6 +1361,7 @@ export class GameRoom extends Room<WorldState> {
       player.maxHp = stats.maxHp + this.equipHpBonus(internal);
       player.hp = player.maxHp;
       this.broadcast("levelup", { sessionId, level: player.level });
+      this.checkAchievements(sessionId);
     }
   }
 
@@ -1439,6 +1458,7 @@ export class GameRoom extends Room<WorldState> {
       if (def.kind === "collect") this.takeItems(internal, def.target, def.count);
       st.claimed.push(def.id);
       say(`Bounty claimed: ${def.label}`);
+      this.bumpStats(client.sessionId, ["bounty"]);
       this.payBounty(client, player, internal, { xpPct: BOUNTY_XP_PCT, shards: BOUNTY_SHARDS[def.tier], marks: BOUNTY_MARKS[def.tier] });
     } else if (msg.type === "bounty_chest") {
       if (st.chestClaimed || !st.picks.every((id) => st.claimed.includes(id))) return say("Finish all of today's bounties first.");
@@ -1537,6 +1557,7 @@ export class GameRoom extends Room<WorldState> {
       else this.spawnDrop(it.itemId, it.qty, player.x, player.y, player.z);
     }
     this.grantXp(client.sessionId, player, internal, q.rewards.xp);
+    this.checkAchievements(client.sessionId);
     client.send("inventory", { inventory: internal.inventory, equipment: internal.equipment, shards: player.shards });
     client.send("quests", { state: internal.quests, completed: q.id });
     void this.persistPlayer(client.sessionId);
@@ -1797,6 +1818,7 @@ export class GameRoom extends Room<WorldState> {
       this.nodeRespawn.set(g.nodeId, now + type.respawnMs);
       internal.progress.gather.count = this.gatheredToday(internal) + 1;
       this.bountyEvent(client.sessionId, "gather");
+      this.bumpStats(client.sessionId, ["gather"]);
       this.grantProfessionXp(client, internal, type.profession, type.xp);
       this.sendBag(client, player, internal);
       client.send("progress", internal.progress);
@@ -1877,6 +1899,92 @@ export class GameRoom extends Room<WorldState> {
     player.aura = worn.aura && owned.includes(worn.aura) ? worn.aura : "";
   }
 
+  /* ---------------------------------------------------------- achievements */
+
+  /** Count something toward achievements, and unlock any that it completes. */
+  private bumpStats(sessionId: string, keys: StatKey[], n = 1) {
+    const internal = this.internals.get(sessionId);
+    if (!internal) return;
+    for (const k of keys) internal.progress.stats[k] = (internal.progress.stats[k] ?? 0) + n;
+    if (this.checkAchievements(sessionId)) return;
+    // nothing unlocked: the new counts go out now and then, not on every kill
+    const now = Date.now();
+    if (now - (internal.statsSentAt ?? 0) > 5000) {
+      internal.statsSentAt = now;
+      this.clients.find((c) => c.sessionId === sessionId)?.send("progress", internal.progress);
+    }
+  }
+
+  /** Unlock every achievement now reached. Pays its shards and announces it. True if any unlocked. */
+  private checkAchievements(sessionId: string): boolean {
+    const internal = this.internals.get(sessionId);
+    const player = this.state.players.get(sessionId);
+    if (!internal || !player) return false;
+    const pr = internal.progress;
+    const quests = Object.values(internal.quests).filter((q) => q.status === "done").length;
+    const fresh = ACHIEVEMENT_LIST.filter((d) => !pr.achievements.includes(d.id) && achievementValue(d, pr.stats, { level: player.level, quests }) >= d.goal);
+    if (!fresh.length) return false;
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    for (const d of fresh) {
+      pr.achievements.push(d.id);
+      player.shards += d.shards;
+      client?.send("achievement", { id: d.id });
+    }
+    internal.statsSentAt = Date.now();
+    client?.send("progress", pr);
+    if (client) this.sendBag(client, player, internal);
+    void this.persistPlayer(sessionId);
+    return true;
+  }
+
+  private handleTitleSet(client: Client, player: PlayerState, internal: InternalPlayer, id: string | null) {
+    if (id !== null && (typeof id !== "string" || !ACHIEVEMENTS[id] || !internal.progress.achievements.includes(id))) return;
+    internal.progress.title = id;
+    player.honor = id ? ACHIEVEMENTS[id].title : "";
+    client.send("progress", internal.progress);
+    void this.persistPlayer(client.sessionId);
+  }
+
+  /* ------------------------------------------------------- login calendar */
+
+  private async handleCalendarClaim(client: Client, player: PlayerState, internal: InternalPlayer) {
+    if (internal.buying) return;
+    internal.buying = true;
+    try {
+      const got = await claimCalendar(internal.userId);
+      if (!this.internals.has(client.sessionId)) return;
+      if (typeof got === "string") {
+        client.send("notice", { text: got });
+        return;
+      }
+      const { reward, cosmetic } = got;
+      const parts: string[] = [];
+      const shards = (reward.shards ?? 0) + (reward.cosmetic && !cosmetic ? reward.fallbackShards ?? 0 : 0);
+      if (shards) {
+        player.shards += shards;
+        parts.push(`${shards} shards`);
+      }
+      for (const it of reward.items ?? []) {
+        // rewards never vanish: what doesn't fit lands at the player's feet
+        if (this.addItem(internal, it.itemId, it.qty)) client.send("loot", { itemId: it.itemId, qty: it.qty });
+        else this.spawnDrop(it.itemId, it.qty, player.x, player.y, player.z);
+        parts.push(`${it.qty} × ${ITEMS[it.itemId]?.name ?? it.itemId}`);
+      }
+      if (reward.gems) parts.push(`${reward.gems} Prism Gems`);
+      if (cosmetic) parts.push(COSMETICS[cosmetic]?.name ?? cosmetic);
+      client.send("calendar_claimed", { day: got.day, text: parts.join(", "), cosmetic });
+      this.bumpStats(client.sessionId, ["calendar"]);
+      this.sendBag(client, player, internal);
+      void this.persistPlayer(client.sessionId);
+      await this.syncCash(client, player, internal);
+    } catch (err) {
+      console.error("calendar claim failed", err);
+      client.send("notice", { text: "The reward could not be claimed. Try again." });
+    } finally {
+      internal.buying = false;
+    }
+  }
+
   /** Re-read the account's gems and cosmetics, and tell the client where it stands. */
   private async syncCash(client: Client, player: PlayerState, internal: InternalPlayer) {
     const shop = await accountShop(internal.userId);
@@ -1910,7 +2018,7 @@ export class GameRoom extends Room<WorldState> {
     internal.progress.worn[kind] = id;
     if (kind === "mount" && player.mount && MOUNTS[player.mount]?.itemId === "") player.mount = "";
     this.showGear(player, internal.equipment, internal.progress.worn, internal.cosmetics);
-    client.send("cashshop", shopState({ gems: internal.gems, owned: internal.cosmetics }, internal.progress.worn));
+    void this.syncCash(client, player, internal);
   }
 
   private stowRod(sessionId: string) {
@@ -1955,6 +2063,7 @@ export class GameRoom extends Room<WorldState> {
     tally("fishCaught");
     internal.progress.fish.count = this.caughtToday(internal) + 1;
     this.bountyEvent(client.sessionId, "fish");
+    this.bumpStats(client.sessionId, ["fish"]);
     this.grantProfessionXp(client, internal, "fishing", c.xp);
     this.grantXp(client.sessionId, player, internal, FISH_CHARACTER_XP);
     this.sendBag(client, player, internal);

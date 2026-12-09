@@ -1,3 +1,4 @@
+import { ACHIEVEMENTS, type StatKey } from "../achievements/defs.js";
 import type { ClassId } from "../constants.js";
 import { CLASSES, type SkillDef } from "../classes/defs.js";
 import { ITEMS, type EquipSlot, type ItemDef } from "../items/defs.js";
@@ -10,7 +11,6 @@ import { normalizeBounties, type BountyState } from "../bounties/defs.js";
 export interface CharacterProgress {
   /** Extra ranks bought per skill id (0 = base rank 1). */
   skillRanks: Record<string, number>;
-  /** Enchant level per equipment slot. It belongs to the slot, so it carries over when gear is swapped. */
   /** Enchant level of the item equipped in each slot. Unequipping moves it onto the item in the bag. */
   enchants: Partial<Record<EquipSlot, number>>;
   /** Mount ids the character has learned. */
@@ -43,6 +43,12 @@ export interface CharacterProgress {
   bounties: BountyState;
   /** Bounty Marks, paid by bounties and spent at the Mark Exchange. */
   marks: number;
+  /** Running counts for achievements: monsters slain, fish caught and so on. */
+  stats: Partial<Record<StatKey, number>>;
+  /** Achievement ids reached. Kept, so a title stays earned. */
+  achievements: string[];
+  /** The achievement whose title is worn under the name, or null. */
+  title: string | null;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -71,6 +77,9 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
     sigils: Math.max(0, Math.floor(raw?.sigils ?? 0)),
     bounties: normalizeBounties(raw?.bounties),
     marks: Math.max(0, Math.floor(raw?.marks ?? 0)),
+    stats: Object.fromEntries(Object.entries(raw?.stats ?? {}).filter(([, n]) => Number.isFinite(n) && (n as number) > 0).map(([k, n]) => [k, Math.floor(n as number)])),
+    achievements: (raw?.achievements ?? []).filter((id) => typeof id === "string" && !!ACHIEVEMENTS[id]),
+    title: typeof raw?.title === "string" && ACHIEVEMENTS[raw.title] && raw.achievements?.includes(raw.title) ? raw.title : null,
   };
 }
 
@@ -296,6 +305,15 @@ export const MOUNTS: Record<string, MountDef> = {
     accent: 0xfff3e0,
     itemId: "fox_whistle",
     description: "A quick-footed fox that answers a silver whistle.",
+  },
+  moonlit_fox: {
+    id: "moonlit_fox",
+    name: "Moonlit Fox",
+    speedMul: 1.6,
+    color: 0x3b4a9e,
+    accent: 0xe4ecff,
+    itemId: "",
+    description: "A night-blue fox with a silver tail, for 28 days of login rewards.",
   },
   reindeer: {
     id: "reindeer",
