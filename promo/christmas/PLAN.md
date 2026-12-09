@@ -219,6 +219,25 @@ The fights were filmed at level 20 in the Prism gear, on a copy of the dev datab
 
 ---
 
+## Dev log (evergreen)
+
+Rayen, the developer, speaking in the ElevenLabs voice used in the other videos (the voice says "Ryan", the captions spell "Rayen"): what Lumerus is, how it is built and why. The why is three things: an MMO should be one click away, it should be fair (the shop sells looks, never power), and it is built with the players. It doesn't name other games or the tools used to write the code.
+
+| Video | Size | What it covers |
+|-------|------|----------------|
+| `lumerus-devlog.mp4` | 1920×1080, about 3 min | Everything below, in three sections: What, How, Why |
+| `lumerus-devlog-what.mp4` | 1080×1920 Short | Classes, combat, dungeons and the raid, life skills, no download |
+| `lumerus-devlog-how.mp4` | 1080×1920 Short | Three.js and toon shaders, the server has the final say, songs played in your browser |
+| `lumerus-devlog-why.mp4` | 1080×1920 Short | One click away, fair shop, built with you; asks what to add next |
+
+Render them by name: `python3 promo/build.py devlog devlog-what devlog-how devlog-why`.
+
+**When to post.** The long video first, then one Short every two or three days in the order what, how, why. The "why" Short asks for ideas, so reply to its comments the way you would for the community Short.
+
+**The technical claims**, checked against the code when the script was written: TypeScript throughout; Three.js with custom `ShaderMaterial` toon shading; a Colyseus server that decides combat, loot and inventory; rules shared from `packages/shared`; one room per map, `ROOM_CAPACITY` 64; songs are short note strings played by each client with the Web Audio API; keyboard, gamepad and touch input; enchanting to +10 on weapons and chest armour; a 10-player raid. Change the script if any of these change before posting.
+
+---
+
 ## How the footage was made
 
 All footage was recorded from a local build off the game canvas, with no HUD, no login screen and no shop or payment pages. The fights were filmed with the Bladewarden in the Yulekeeper set, on a copy of the dev database. The game ran in headless Chrome on the GPU at a steady 60 fps and was recorded at 30 fps. A hidden browser tab throttles the game to a few frames a second, which made the first Mage footage stutter. The ball drop was filmed on a rehearsal clock.

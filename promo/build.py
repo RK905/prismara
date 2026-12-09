@@ -2,7 +2,8 @@
 """Cut the promo videos from promo/raw clips, promo/audio voice lines and the music bed.
 
     python3 promo/build.py [trailer|reel1|reel2|reel3|xmas-trailer|xmas-short1|xmas-short2|xmas-short3|community|xmas-trailer-thumb
-                            |class-<bladewarden|embermage|pathfinder|duskblade>[-short] ...]
+                            |class-<bladewarden|embermage|pathfinder|duskblade>[-short]
+                            |devlog|devlog-what|devlog-how|devlog-why ...]
                                                                 (no names: every video and thumbnail)
 
 Name the videos you want: with no names every video is cut again, and the ones already posted change.
@@ -272,6 +273,107 @@ def speech(line):
     return float(out) - 0.2
 
 
+# Dev log: Rayen on what Lumerus is, how it is built and why, as one long video and three Shorts. A beat is one
+# voice line, the words on screen while it plays (one caption, or a list shown in turn) and the footage under it:
+# (clip, start[, zoom]) pieces that share the line's length equally. A beat with no line is a pause for that many
+# seconds; "big" words sit in the middle of the frame, as a section title. Nothing in it names other games or tools
+# beyond the game's own stack. The older raid and meadow fight clips (boss_a, raid_boss*, raid_trash, meadow_fight)
+# and yule_nan repeat frames, so they stay out of it; ny_drop only before 34s, ahead of the "2027" sign.
+def B(line, words, *clips, big=False):
+    return (line, words, clips, None, big)
+
+
+def PAUSE(secs, words, *clips):
+    return (None, words, clips, secs, True)
+
+
+ME = "Rayen  •  developer of Lumerus"
+DEVLOG = [
+    B("dl01", ME, ("town_orbit", 0.5), ("meadow_run", 0.5)),
+    B("dl02", "What  •  How  •  Why", ("frost_run", 0.3), ("ember_run", 0.3)),
+    PAUSE(2.0, "What I'm building", ("bw_s2", 0.3)),
+    B("dl03", "A cozy voxel MMO", ("bw_s1", 0.3), ("frost_fight", 0.3), ("ember_fight", 0.3)),
+    B("dl04", ["Bladewarden", "Embermage", "Pathfinder", "Duskblade"],
+      ("bw_intro", 0.6), ("em_intro", 0.6), ("pf_intro", 0.6), ("db_intro", 0.6)),
+    B("dl05", "Solhaven", ("xmas_aerial", 3.5)),
+    B("dl06", ["Sunveil Meadows", "Emberfall Ridge", "Frostmere Reach"], ("meadow_run", 3.6), ("ember_run", 2.9), ("frost_run", 2.9)),
+    B("dl22", ["Party finder", "Guilds and guild halls"], ("xmas_walk", 0.5), ("ny_orbit", 0.5)),
+    B("dl07", "Dungeons and a 10-player raid", ("raid_enter", 1.0), ("boss_b", 4.0)),
+    B("dl23", ["Gear up", "Enchant to +10"], ("yule_gear", 2.6), ("frost_fight", 3.5)),
+    B("dl08", ["Fishing", "Mining", "Mounts"], ("fish", 1.5), ("mine", 0.3), ("mount", 0.5)),
+    B("dl09", ["Christmas in Solhaven", "A free quest line", "A New Year's countdown"],
+      ("xmas_aerial", 0.3), ("yule_ginger", 0.2), ("ny_fireworks", 2.6)),
+    PAUSE(2.5, None, ("yule_coal", 0.5)),
+    B("dl10", "How it's built", ("boss_b", 1.0), big=True),
+    B("dl11", ["TypeScript", "Three.js", "Custom toon shaders"], ("xmas_tree", 0.5), ("yule_tinsel", 1.0), ("pf_show", 5.0)),
+    B("dl12", ["A Colyseus server", "The server has the final say", "No cheating your way\nto a better sword"],
+      ("ny_drop", 5.0), ("pf_show", 9.0), ("ny_drop", 15.0)),
+    B("dl24", "Every map is its own room:\nup to 64 players", ("xmas_walk", 3.6), ("xmas_reindeer", 0.3)),
+    B("dl13", "Same rules, same code", ("bw_show", 1.0), ("em_show", 1.0)),
+    B("dl14", ["A song is a line of notes", "Your browser plays it"], ("ny_drop", 10.0), ("ny_crane", 0.5), ("ny_orbit", 3.6)),
+    B("dl15", ["Keyboard  •  Gamepad  •  Touch", "Laptop or phone"], ("pf_show", 1.0), ("db_show", 1.0)),
+    PAUSE(2.5, None, ("ny_crane", 4.0)),
+    B("dl16", "Why", ("ny_drop", 25.0), big=True),
+    B("dl17", ["One click away", "No launcher. No giant download."], ("bw_show", 6.0), ("em_show", 6.0)),
+    B("dl18", ["The shop sells looks, never power", "No paid auto-farming"], ("xmas_santa", 0.5), ("yule_coal", 3.5)),
+    B("dl19", ["Built with you", "Updates every few days"], ("db_show", 6.0), ("yule_slime", 0.3)),
+    B("dl20", "What should I add next?\nTell me in the comments", ("ny_drop", 28.0)),
+]
+# Rayen plays the Bladewarden "rayen": the name card is always on that character
+ME_TALL = "Rayen\ndeveloper of Lumerus"
+FIT = "fit:1.7"  # a fight in a Short: most of the width, so nothing is cut off at the sides
+DEVLOG_WHAT = [
+    B("sa1", "An MMO in a\nbrowser tab", ("town_orbit", 1.0)),
+    B("sa2", "4 classes\nReal-time combat", ("bw_show", 4.4, FIT), ("db_show", 2.0, FIT)),
+    B("sa3", "Dungeons and a\n10-player raid", ("raid_enter", 1.2), ("boss_b", 6.0)),
+    B("sa4", ["Fishing", "Mining", "Mounts"], ("fish", 1.5), ("mine", 0.3), ("mount", 0.5)),
+    B("sa5", "No download.\nJust a link.", ("meadow_run", 0.5)),
+    B("sa6", ME_TALL, ("bw_intro", 0.1, FIT), ("bw_s1", 0.3, FIT)),
+]
+DEVLOG_HOW = [
+    B("sb1", "How do you fit an MMO\nin a browser tab?", ("town_orbit", 1.0)),
+    B("sb2", "Three.js +\ncustom toon shaders", ("xmas_tree", 0.5), ("meadow_run", 0.5)),
+    B("sb3", "The server has\nthe final say", ("ember_fight", 0.5, FIT)),
+    B("sb4", "Songs aren't streamed:\nyour browser plays them", ("ny_crane", 0.5), ("xmas_walk", 0.5)),
+    B("sa6", ME_TALL, ("bw_intro", 0.1, FIT), ("bw_s2", 0.3, FIT)),
+]
+DEVLOG_WHY = [
+    B("sc1", "Why build an MMO\nwith no download?", ("xmas_aerial", 0.3)),
+    B("sc2", "One click away", ("meadow_run", 0.5), ("frost_run", 0.3)),
+    B("sc3", "The shop sells looks,\nnever power", ("xmas_santa", 0.5, FIT), ("xmas_reindeer", 0.3, FIT)),
+    B("sc4", ["Built with you", "What should I\nadd next?"], ("ny_drop", 20.0), ("yule_tinsel", 1.0)),
+    B("sa6", ME_TALL, ("bw_intro", 0.1, FIT), ("bw_s1", 0.3, FIT)),
+]
+
+
+def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
+    """A video cut to its voice lines: see DEVLOG. `last` is spoken over the end card, then the
+    like / comment / subscribe line if `last` does not ask for it itself."""
+    w, h = (1080, 1920) if tall else (1920, 1080)
+    size, y = (84, TALL_CAPTION_Y) if tall else (64, 0.80)
+    shots, voice, overlays, t = [], [], [], 0.0
+    for line, words, clips, secs, big in beats:
+        # whole frames, so the cut never drifts off the voice over a long video
+        piece = round((secs or speech(line) + 0.35) / len(clips) * FPS) / FPS
+        if line:
+            voice.append((line, round(t + 0.15, 2)))
+        for clip, start, *zoom in clips:
+            shots.append((clip, start, piece, None, zoom[0] if zoom else 1))
+        dur = piece * len(clips)
+        if words:
+            words = words if isinstance(words, list) else [words]
+            each = dur / len(words)
+            for i, wd in enumerate(words):
+                overlays.append((wd, round(t + i * each, 2), round(each, 2), (150 if tall else 130) if big else size,
+                                 0.40 if big else y))
+        t += dur
+    voice.append((last, round(t + 0.3, 2)))
+    if last != "dl21":
+        voice.append(("cta", round(t + 0.3 + speech(last) + 0.4, 2)))
+    return {"size": (w, h), "shots": shots, "end": end, "tagline": tagline, "voice": voice, "cta": True,
+            "overlays": overlays, "music_gain": 0.4, "music_from": music_from, "music_loop": loop}
+
+
 VIDEOS = {
     "trailer": TRAILER,
     "reel1": REEL1,
@@ -284,6 +386,10 @@ VIDEOS = {
     "community": COMMUNITY,
     **{f"class-{c}": (lambda c=c: class_video(c, False)) for c in CLASSES},
     **{f"class-{c}-short": (lambda c=c: class_video(c, True)) for c in CLASSES},
+    "devlog": lambda: sequence(DEVLOG, False, ("meadow_run", 0.3, 10.0), "dl21", "Dev log  •  Built with players", loop=True),
+    "devlog-what": lambda: sequence(DEVLOG_WHAT, True, ("town_orbit", 2.0, 9.0), "sa6", "Dev log: what I'm building", 4),
+    "devlog-how": lambda: sequence(DEVLOG_HOW, True, ("town_orbit", 2.0, 9.0), "sa6", "Dev log: how it's built", 20),
+    "devlog-why": lambda: sequence(DEVLOG_WHY, True, ("town_orbit", 2.0, 9.0), "sa6", "Dev log: why", 36),
 }
 # the trailer's YouTube thumbnail: (clip, second, headline, badge)
 THUMBS = {"xmas-trailer-thumb": ("xmas_aerial", 4.5, "Christmas\nin Lumerus", "FREE EVENT")}
@@ -351,7 +457,9 @@ def cut(name, i, shot, w, h):
         fade = f"if(lt(t,0.25),t/0.25,if(gt(t,{secs - 0.2}),({secs}-t)/0.2,1))"
         y = rest[1] if len(rest) > 1 else TALL_CAPTION_Y if tall else 0.80
         vf += text(caption, size, int(h * y), fade)
-    run(["-i", os.path.join(RAW, clip + ".webm"), "-vf", ",".join(vf), "-an",
+    # exactly its length in frames: a trim can land a frame either side, and over many shots that drifts off the voice
+    vf.append("tpad=stop_mode=clone:stop_duration=0.1")
+    run(["-i", os.path.join(RAW, clip + ".webm"), "-vf", ",".join(vf), "-an", "-frames:v", str(round(secs * FPS)),
          "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-r", str(FPS), out])
     return out
 
@@ -422,7 +530,14 @@ def build(name):
     run(["-f", "concat", "-safe", "0", "-i", listing, "-vf", ",".join(vf or ["null"]), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", silent])
 
     # voice lines at their marks, music underneath and ducked while the voice is speaking
-    ins = ["-i", silent, "-ss", str(v["music_from"]), "-i", os.path.join(AUDIO, v.get("music", "bed.mp3"))]
+    music = os.path.join(AUDIO, v.get("music", "bed.mp3"))
+    if v.get("music_loop"):
+        # a video longer than the bed: three copies of it, each crossfaded into the next
+        looped = os.path.join(TMP, f"{name}_bed.mp3")
+        run(["-i", music, "-i", music, "-i", music, "-filter_complex",
+             "[0:a][1:a]acrossfade=d=3[ab];[ab][2:a]acrossfade=d=3[a]", "-map", "[a]", "-b:a", "192k", looped])
+        music = looped
+    ins = ["-i", silent, "-ss", str(v["music_from"]), "-i", music]
     graph = []
     for i, (line, at) in enumerate(v["voice"]):
         ins += ["-i", os.path.join(AUDIO, line + ".mp3")]
