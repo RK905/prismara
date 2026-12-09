@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { BUNDLES, COSMETICS, GEM_NAME, GEM_PACKS, bundlePrice, onSale, type ClientMessage, type CosmeticDef, type CosmeticKind } from "@lumerus/shared";
 import { startGemCheckout } from "../net/api";
+import { Calendar } from "./Calendar";
 import { LegalLink } from "./legal";
 import { useStore } from "./store";
 
@@ -38,6 +39,38 @@ function Art({ id }: { id: string }) {
         <circle cx="39" cy="32" r="2" fill="#24183a" />
       </svg>
     );
+  if (id === "firefly_ring")
+    return (
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <ellipse cx="32" cy="38" rx="22" ry="8" fill="none" stroke="#ffe27a" strokeWidth="2" strokeDasharray="4 5" />
+        {[
+          [12, 36, 4],
+          [24, 46, 3.200],
+          [42, 45, 4.200],
+          [52, 35, 3],
+          [32, 22, 5],
+          [20, 20, 2.600],
+          [46, 18, 3.400],
+        ].map(([x, y, r]) => (
+          <g key={`${x}${y}`}>
+            <circle cx={x} cy={y} r={r * 2.200} fill="#fff6a0" opacity="0.35" />
+            <circle cx={x} cy={y} r={r} fill="#fff6a0" {...ink} strokeWidth="1.400" />
+          </g>
+        ))}
+      </svg>
+    );
+  if (id === "moonlit_fox")
+    return (
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M44 40c10 0 14-10 10-18-2 8-8 10-12 10z" fill="#e4ecff" {...ink} />
+        <path d="M16 12l6 12h20l6-12-10 8H26z" fill="#3b4a9e" {...ink} />
+        <path d="M16 24h32l-4 16c-2 8-22 8-24 0z" fill="#3b4a9e" {...ink} />
+        <path d="M26 40c2 6 10 6 12 0l-6-6z" fill="#e4ecff" {...ink} />
+        <circle cx="26" cy="30" r="2.200" fill="#fff" />
+        <circle cx="38" cy="30" r="2.200" fill="#fff" />
+        <path d="M50 8a6 6 0 1 0 6 8 5 5 0 0 1-6-8z" fill="#ffe27a" {...ink} strokeWidth="1.600" />
+      </svg>
+    );
   if (id === "snowfall")
     return (
       <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -71,13 +104,14 @@ function Price({ gems }: { gems: number }) {
   );
 }
 
-type Tab = "shop" | "yours" | "gems";
+type Tab = "daily" | "shop" | "yours" | "gems";
 
 export function CashShop({ send, tryOn, onClose }: { send: (msg: ClientMessage) => void; tryOn: (ids: string[] | null) => void; onClose: () => void }) {
   const cash = useStore((s) => s.cash);
   const offset = useStore((s) => s.season.offset);
   const token = useStore((s) => s.token);
-  const [tab, setTab] = useState<Tab>("shop");
+  // with a reward waiting, the shop opens on the calendar
+  const [tab, setTab] = useState<Tab>(() => (useStore.getState().cash.calendar.next !== null ? "daily" : "shop"));
   /** The buyer asks for the gems at once; required before checkout (EU/UK right to cancel). */
   const [instant, setInstant] = useState(false);
   /** Listing waiting for its second click: buying takes two, so a stray tap never spends gems. */
@@ -217,12 +251,15 @@ export function CashShop({ send, tryOn, onClose }: { send: (msg: ClientMessage) 
         </button>
       </div>
       <div className="cash-tabs">
-        {(["shop", "yours", "gems"] as const).map((t) => (
+        {(["daily", "shop", "yours", "gems"] as const).map((t) => (
           <button key={t} className={tab === t ? "on" : ""} onClick={() => (setTab(t), setConfirm(null))}>
-            {t === "shop" ? "Shop" : t === "yours" ? `Yours (${owned.length})` : "Get gems"}
+            {t === "daily" ? "Daily" : t === "shop" ? "Shop" : t === "yours" ? `Yours (${owned.length})` : "Get gems"}
+            {t === "daily" && cash.calendar.next !== null && <span className="menu-badge">!</span>}
           </button>
         ))}
       </div>
+
+      {tab === "daily" && <Calendar send={send} art={(id) => <Art id={id} />} />}
 
       {tab === "shop" && (
         <>

@@ -106,6 +106,9 @@ interface AppState {
   pushLoot: (l: { name: string; qty: number; rarity: string }) => void;
   showBanner: (mapId: MapId) => void;
   showToast: (text: string) => void;
+  /** The achievement just unlocked, for the banner. */
+  achievementPop: { id: string; at: number } | null;
+  showAchievement: (id: string) => void;
   setAuth: (token: string, email: string) => void;
   setCharacters: (chars: AppState["characters"]) => void;
   setScreen: (s: AppState["screen"]) => void;
@@ -151,7 +154,7 @@ export const useStore = create<AppState>((set) => ({
   setShop: (shop) => set({ shop }),
   quests: {},
   setQuests: (quests) => set({ quests }),
-  cash: { gems: 0, owned: [], worn: { ...NOTHING_WORN }, payments: false },
+  cash: { gems: 0, owned: [], worn: { ...NOTHING_WORN }, payments: false, calendar: { claimed: 0, lastDay: -1, next: null, resetIn: 0 } },
   setCash: (cash) => set({ cash }),
   season: { theme: "", dropAt: 0, offset: 0 },
   setSeason: (season) => set({ season }),
@@ -191,6 +194,8 @@ export const useStore = create<AppState>((set) => ({
   pushLoot: (l) => set((s) => ({ loot: [...s.loot.slice(-5), { ...l, id: (s.loot.at(-1)?.id ?? 0) + 1, at: Date.now() }] })),
   showBanner: (mapId) => set({ banner: { mapId, at: Date.now() } }),
   showToast: (text) => set({ toast: { text, at: Date.now() } }),
+  achievementPop: null,
+  showAchievement: (id) => set({ achievementPop: { id, at: Date.now() } }),
   setAuth: (token, email) => {
     localStorage.setItem("lumerus_token", token);
     localStorage.setItem("lumerus_email", email);

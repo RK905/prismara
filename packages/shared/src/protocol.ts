@@ -65,6 +65,10 @@ export type ClientMessage =
   | { type: "channel"; channel: number }
   | { type: "mount"; mountId: string | null }
   | { type: "cash_sync" }
+  /** Take today's login calendar reward. */
+  | { type: "calendar_claim" }
+  /** Wear an earned achievement's title under the name, or none. */
+  | { type: "title_set"; id: string | null }
   | { type: "cash_buy"; id: string }
   | { type: "cash_wear"; kind: "outfit" | "mount" | "aura"; id: string | null }
   | { type: "lfg_post"; activity: string; note: string }

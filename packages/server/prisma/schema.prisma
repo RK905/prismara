@@ -17,6 +17,8 @@ model User {
   gems         Int         @default(0)
   /// JSON list of cosmetic ids the account owns.
   cosmetics    String      @default("[]")
+  /// JSON: login calendar progress, { claimed, lastDay }. Account-wide, like the cosmetics.
+  calendar     String      @default("{}")
   purchases    Purchase[]
   /// Set when the password changes; login tokens issued before it stop working.
   passwordChangedAt DateTime?

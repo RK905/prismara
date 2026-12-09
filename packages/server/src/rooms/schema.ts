@@ -39,6 +39,8 @@ export class PlayerState extends Schema {
   aura: string = "";
   /** Guild name shown under the nameplate; empty when guildless. */
   guild: string = "";
+  /** Achievement title worn under the name; empty for none. */
+  honor: string = "";
 }
 defineTypes(PlayerState, {
   id: "string",
@@ -67,6 +69,7 @@ defineTypes(PlayerState, {
   mount: "string",
   aura: "string",
   guild: "string",
+  honor: "string",
 });
 
 /** x, y, z and hp are not synced fields: like player positions they go out in `pos` messages to clients in view. */

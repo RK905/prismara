@@ -1,4 +1,5 @@
 import { christmasSaleEnds, seasonPhase } from "../season.js";
+import type { CalendarView } from "../calendar/defs.js";
 
 /** Bought with real money, spent in the cash shop. Cosmetics only: nothing here changes combat. */
 export const GEM_NAME = "Prism Gems";
@@ -35,9 +36,28 @@ export interface CosmeticDef {
   outfit?: { head: string; chest: string; legs: string };
   /** Mount: the id in MOUNTS. */
   mountId?: string;
+  /** Not sold: earned from the login calendar. Shown in "Yours" once owned. */
+  reward?: "calendar";
 }
 
 export const COSMETICS: Record<string, CosmeticDef> = {
+  firefly_ring: {
+    id: "firefly_ring",
+    name: "Firefly Ring",
+    kind: "aura",
+    gems: 0,
+    description: "Little lights that circle you lazily. Day 7 of the login calendar.",
+    reward: "calendar",
+  },
+  moonlit_fox: {
+    id: "moonlit_fox",
+    name: "Moonlit Fox",
+    kind: "mount",
+    gems: 0,
+    description: "A night-blue fox with a silver tail. Day 28 of the login calendar.",
+    reward: "calendar",
+    mountId: "moonlit_fox",
+  },
   santa_suit: {
     id: "santa_suit",
     name: "Santa Suit",
@@ -95,7 +115,8 @@ export interface Worn {
 export const NOTHING_WORN: Worn = { outfit: null, mount: null, aura: null };
 
 /** Is a seasonal listing still in the shop at `ms`? */
-export function onSale(def: { season?: "christmas" }, ms: number): boolean {
+export function onSale(def: { season?: "christmas"; reward?: string }, ms: number): boolean {
+  if (def.reward) return false;
   if (!def.season) return true;
   const phase = seasonPhase(ms);
   return (phase === "christmas" || phase === "countdown") && ms < christmasSaleEnds(ms);
@@ -115,4 +136,6 @@ export interface CashShopState {
   worn: Worn;
   /** False until the server has payment keys: the shop shows, buying gems does not. */
   payments: boolean;
+  /** The account's login calendar. */
+  calendar: CalendarView;
 }

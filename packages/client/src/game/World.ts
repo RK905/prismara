@@ -52,6 +52,7 @@ import {
   type ClientMessage,
   type MapDef,
   type MapId,
+  ACHIEVEMENTS,
   COSMETICS,
   type CashShopState,
   type SeasonTheme,
@@ -715,6 +716,16 @@ export class World {
       }
     });
     room.onMessage("bounty_board", () => useStore.getState().setBountyOpen(true));
+    room.onMessage("achievement", (msg: { id: string }) => {
+      const d = ACHIEVEMENTS[msg.id];
+      if (!d) return;
+      useStore.getState().showAchievement(d.id);
+      useStore.getState().pushChat({ channel: "system", from: "Achievement", text: `${d.title}: ${d.description}. +${d.shards} shards, and a new title to wear.`, at: Date.now() });
+    });
+    room.onMessage("calendar_claimed", (msg: { day: number; text: string }) => {
+      useStore.getState().showToast(`Day ${msg.day} reward: ${msg.text}`);
+      useStore.getState().pushChat({ channel: "system", from: "Daily reward", text: `Day ${msg.day}: ${msg.text}`, at: Date.now() });
+    });
     room.onMessage("bounty_done", (msg: { label: string }) => {
       useStore.getState().showToast(`Bounty complete: ${msg.label}. Claim it from Warden Pell.`);
       useStore.getState().pushChat({ channel: "system", from: "Bounty", text: `${msg.label}: done. Hand it in at the board in Solhaven.`, at: Date.now() });
@@ -782,7 +793,7 @@ export class World {
       const o = id === this.localId ? this.tryOn?.outfit : undefined;
       const dress = { weapon: p.weapon ?? "", head: o?.head ?? p.head ?? "", chest: o?.chest ?? p.chest ?? "", legs: o?.legs ?? p.legs ?? "" };
       const gear = `${dress.weapon}|${dress.head}|${dress.chest}|${dress.legs}`;
-      if (mesh && (mesh.userData.gear !== gear || mesh.userData.guild !== (p.guild ?? ""))) {
+      if (mesh && (mesh.userData.gear !== gear || mesh.userData.guild !== (p.guild ?? "") || mesh.userData.honor !== (p.honor ?? ""))) {
         this.entityGroup.remove(mesh);
         this.playerMeshes.delete(id);
         mesh = undefined;
@@ -798,10 +809,12 @@ export class World {
           outfit: p.outfit,
           name: p.name,
           title: p.guild || undefined,
+          honor: p.honor || undefined,
           tagStyle: id === this.localId ? "self" : "player",
         });
         mesh.userData.gear = gear;
         mesh.userData.guild = p.guild ?? "";
+        mesh.userData.honor = p.honor ?? "";
         this.playerMeshes.set(id, mesh);
         this.entityGroup.add(mesh);
         mesh.position.set(p.x, p.y, p.z);
