@@ -65,6 +65,7 @@ import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
 import { coarsePointer, Input, type PadAction } from "./input";
 import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, disposeMobFlash, makeNameTag, setMobFlash, setShirtDesign, triggerAttack, type AttackStyle } from "./characters";
+import { animateMobRig, type MobRig } from "./mobModels";
 import { BORDER, buildTerrain, disposeGroup, setWinterTown, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
 import { spriteTexture } from "./textures";
 
@@ -1075,11 +1076,28 @@ export class World {
       mesh.position.lerp(target, k);
       const body = mesh.userData.body as THREE.Object3D | undefined;
       if (!body) continue;
-      const hop = dying !== undefined ? 0 : Math.abs(Math.sin(t * 6 + mesh.id)) * (dx * dx + dz * dz > 0.0004 ? 0.18 : 0.04);
       const lunge = (mesh.userData.lunge as number) ?? 0;
       if (lunge > 0) mesh.userData.lunge = lunge - dt;
+      const rig = mesh.userData.rig as MobRig | undefined;
+      const walking = dx * dx + dz * dz > 0.0004;
+      // eased, so limbs don't snap still the moment it stops
+      const moving = (mesh.userData.moving = THREE.MathUtils.lerp((mesh.userData.moving as number) ?? 0, walking && dying === undefined ? 1 : 0, Math.min(1, dt * 8)));
+      const gait = rig?.gait ?? "hop";
+      const tp = t + mesh.id;
+      // slimes and hares bounce; walkers bob on each step; bugs barely; floaters drift up and down
+      const hop =
+        dying !== undefined
+          ? 0
+          : gait === "hop"
+            ? Math.abs(Math.sin(tp * 6)) * (walking ? 0.18 : 0.04)
+            : gait === "walk"
+              ? Math.abs(Math.sin(tp * 9)) * 0.05 * moving + Math.sin(tp * 2) * 0.008
+              : gait === "scuttle"
+                ? Math.abs(Math.sin(tp * 16)) * 0.015 * moving
+                : 0.06 + Math.sin(tp * 2.4) * 0.07;
+      if (rig && dying === undefined) animateMobRig(rig, tp, moving, lunge > 0 ? 1 - lunge / 0.32 : 0);
       const bs = mesh.userData.bodyScale as number;
-      let sy = 1 - hop * 0.6;
+      let sy = gait === "float" ? 1 : 1 - hop * 0.6;
       let sxz = 1;
       let tiltX = 0;
       let tiltZ = 0;
