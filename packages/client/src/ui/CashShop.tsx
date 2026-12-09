@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { BUNDLES, COSMETICS, GEM_NAME, GEM_PACKS, bundlePrice, onSale, type ClientMessage, type CosmeticDef, type CosmeticKind } from "@lumerus/shared";
 import { startGemCheckout } from "../net/api";
 import { LegalLink } from "./legal";
@@ -73,7 +73,7 @@ function Price({ gems }: { gems: number }) {
 
 type Tab = "shop" | "yours" | "gems";
 
-export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void; onClose: () => void }) {
+export function CashShop({ send, tryOn, onClose }: { send: (msg: ClientMessage) => void; tryOn: (ids: string[] | null) => void; onClose: () => void }) {
   const cash = useStore((s) => s.cash);
   const offset = useStore((s) => s.season.offset);
   const token = useStore((s) => s.token);
@@ -84,6 +84,37 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  /** What is being tried on: a cosmetic or a bundle id. Shown on your own character only. */
+  const [trying, setTrying] = useState<string | null>(null);
+  /** Shop shrunk to a small bar while trying on, so the character can be seen. */
+  const [fitting, setFitting] = useState(false);
+  const toggleTry = (id: string, items: string[]) => {
+    const next = trying === id ? null : id;
+    setTrying(next);
+    setFitting(!!next);
+    tryOn(next ? items : null);
+  };
+  // bought it: off comes the preview, and over to Yours where it can be worn for real
+  useEffect(() => {
+    if (!trying) return;
+    const items = BUNDLES[trying]?.items ?? [trying];
+    if (items.every((id) => cash.owned.includes(id))) {
+      setTrying(null);
+      setFitting(false);
+      tryOn(null);
+      setTab("yours");
+    }
+  }, [cash.owned, trying, tryOn]);
+  // closing the shop, or leaving the shop tab, takes it off again
+  const tryOnRef = useRef(tryOn);
+  tryOnRef.current = tryOn;
+  useEffect(() => () => tryOnRef.current(null), []);
+  useEffect(() => {
+    if (tab !== "shop" && trying) {
+      setTrying(null);
+      tryOn(null);
+    }
+  }, [tab, trying, tryOn]);
   const now = Date.now() + offset;
 
   // gems bought in the payment tab land on the account: ask again whenever this window is looked at
@@ -126,13 +157,18 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
   const card = (c: CosmeticDef) => {
     const has = cash.owned.includes(c.id);
     return (
-      <div key={c.id} className={`cash-card ${has ? "owned" : ""}`}>
+      <div key={c.id} className={`cash-card ${has ? "owned" : ""} ${trying === c.id ? "trying" : ""}`}>
         <div className="cash-art">
           <Art id={c.id} />
         </div>
         <span className="cash-kind">{KIND_LABEL[c.kind]}</span>
         <b>{c.name}</b>
         <small>{c.description}</small>
+        {!has && (
+          <button className={`shop-buy cash-try ${trying === c.id ? "on" : ""}`} onClick={() => toggleTry(c.id, [c.id])}>
+            {trying === c.id ? "Take it off" : "Try on"}
+          </button>
+        )}
         {has ? (
           <span className="cash-have">Owned</span>
         ) : (
@@ -143,6 +179,31 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
       </div>
     );
   };
+
+  if (trying && fitting) {
+    const c = COSMETICS[trying];
+    const b = BUNDLES[trying];
+    const price = c ? c.gems : bundlePrice(b, cash.owned);
+    return (
+      <div className="cash-fitting" onPointerDown={(e) => e.stopPropagation()}>
+        <div>
+          <b>Trying on {c?.name ?? b?.name}</b>
+          <small>Only you can see it. Drag to turn the camera.</small>
+        </div>
+        <div className="cash-fitting-buttons">
+          <button className={`shop-buy main ${confirm === trying ? "sure" : ""}`} onClick={() => buy(trying, price)}>
+            {confirm === trying ? "Tap again to buy" : <Price gems={price} />}
+          </button>
+          <button className="shop-buy" onClick={() => toggleTry(trying, [])}>
+            Take it off
+          </button>
+          <button className="shop-buy" onClick={() => setFitting(false)}>
+            Back to shop
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bag-window cash-window" onPointerDown={(e) => e.stopPropagation()}>
@@ -181,13 +242,23 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
                 {all ? (
                   <span className="cash-have">Owned</span>
                 ) : (
-                  <button className={`shop-buy main ${confirm === b.id ? "sure" : ""}`} onClick={() => buy(b.id, price)}>
-                    {confirm === b.id ? "Tap again to buy" : <Price gems={price} />}
-                  </button>
+                  <div className="cash-bundle-buy">
+                    <button className={`shop-buy cash-try ${trying === b.id ? "on" : ""}`} onClick={() => toggleTry(b.id, b.items)}>
+                      {trying === b.id ? "Take it off" : "Try it all on"}
+                    </button>
+                    <button className={`shop-buy main ${confirm === b.id ? "sure" : ""}`} onClick={() => buy(b.id, price)}>
+                      {confirm === b.id ? "Tap again to buy" : <Price gems={price} />}
+                    </button>
+                  </div>
                 )}
               </div>
             );
           })}
+          {trying && (
+            <p className="cash-trying">
+              Trying on {COSMETICS[trying]?.name ?? BUNDLES[trying]?.name}. Only you can see it. Turn the camera to look all round.
+            </p>
+          )}
           {listings.length ? <div className="cash-grid">{listings.map(card)}</div> : <p className="cash-note">Nothing on the shelves right now. New things arrive with each season.</p>}
           <p className="cash-note">Cosmetics change how you look, never how hard you hit. They belong to your account, so every character can wear them.</p>
         </>
