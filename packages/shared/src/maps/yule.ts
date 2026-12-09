@@ -1,5 +1,6 @@
 import { highestSolidY, getVoxel, type MapDef } from "./builder.js";
 import { mobStats } from "./mobs.js";
+import { SOLHAVEN_SPOTS } from "./solhaven.js";
 
 /** Nan Holly's id, so an open town can send her home when the Yule window closes. */
 export const YULE_NPC_ID = "nan_holly";
@@ -57,7 +58,7 @@ export function addNanHolly(map: MapDef) {
     id: YULE_NPC_ID,
     name: "Nan Holly",
     role: "yule",
-    position: { x: 25.5, y: 2, z: 37.5 },
+    position: { x: SOLHAVEN_SPOTS.nanHolly.x, y: 2, z: SOLHAVEN_SPOTS.nanHolly.z },
     dialogue: [
       "Merry Yule, dear! Mind the tree, I've only just got the star to stay put.",
       "Somebody's been making off with the town's presents. I'd go myself, but my knees aren't what they were.",

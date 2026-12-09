@@ -1,5 +1,6 @@
 import { hasHerald, seasonTheme, type SeasonPhase } from "../season.js";
 import { fillBox, getVoxel, setVoxel, type MapDef } from "./builder.js";
+import { SOLHAVEN_SPOTS } from "./solhaven.js";
 
 const GRASS = 1;
 const STONE = 3;
@@ -110,43 +111,24 @@ export function decorateSolhaven(map: MapDef, phase: SeasonPhase, newYear: numbe
   if (!theme) return;
   winterGround(map);
 
+  const S = SOLHAVEN_SPOTS;
+  const g = S.guildFront;
   if (theme === "christmas") {
-    christmasTree(map, 25, 43);
-    for (const z of [10, 22]) {
-      candyCane(map, 29, z);
-      candyCane(map, 34, z);
-    }
-    for (const x of [22, 44, 52]) candyCane(map, x, 35);
-    snowman(map, 20, 26);
-    snowman(map, 38, 20);
-    snowman(map, 50, 38);
+    christmasTree(map, S.tree.x, S.tree.z);
+    for (const [x, z] of S.roadside) candyCane(map, x, z);
+    for (const [x, z] of S.snowmen) snowman(map, x, z);
     // a garland of lights along the Guild Hall's front, and a wreath over its door
-    for (let x = 24; x <= 40; x++) if (x < 30 || x > 33) setVoxel(map, x, 8, 47, [RED, LAMP, GOLD, LEAVES][x % 4]);
-    fillBox(map, 30, 9, 47, 33, 9, 47, LEAVES);
-    setVoxel(map, 31, 9, 47, RED);
+    for (let x = g.x0 + 1; x < g.x1; x++) if (x < g.doorX0 || x > g.doorX1) setVoxel(map, x, 8, g.z - 1, [RED, LAMP, GOLD, LEAVES][x % 4]);
+    fillBox(map, g.doorX0, 9, g.z - 1, g.doorX1, 9, g.z - 1, LEAVES);
+    setVoxel(map, (g.doorX0 + g.doorX1) >> 1, 9, g.z - 1, RED);
     // bows on the three gates
-    setVoxel(map, 31, 9, 3, RED);
-    setVoxel(map, 32, 9, 3, RED);
-    setVoxel(map, 8, 8, 32, RED);
-    setVoxel(map, 56, 9, 31, RED);
+    for (const [x, y, z] of S.gateBows) setVoxel(map, x, y, z, RED);
   } else {
     // New Year: the year in lights over the Guild Hall, gold and crystal along the roads
-    writeNumber(map, String(newYear), 39, 16, 48, LAMP);
-    fillBox(map, 24, 11, 48, 40, 11, 48, GOLD);
-    for (const z of [10, 22]) {
-      for (const x of [29, 34]) {
-        fillBox(map, x, 2, z, x, 4, z, STONE);
-        setVoxel(map, x, 5, z, GOLD);
-        setVoxel(map, x, 6, z, GLOW);
-      }
-    }
-    for (const [x, z] of [
-      [22, 35],
-      [44, 35],
-      [52, 35],
-      [25, 43],
-      [38, 43],
-    ] as const) {
+    const mid = (g.x0 + g.x1) >> 1;
+    writeNumber(map, String(newYear), mid + 7, 16, g.z, LAMP);
+    fillBox(map, mid - 8, 11, g.z, mid + 8, 11, g.z, GOLD);
+    for (const [x, z] of S.roadside) {
       fillBox(map, x, 2, z, x, 3, z, GOLD);
       setVoxel(map, x, 4, z, CRYSTAL);
       setVoxel(map, x, 5, z, LAMP);
@@ -155,13 +137,13 @@ export function decorateSolhaven(map: MapDef, phase: SeasonPhase, newYear: numbe
 
   if (hasHerald(phase)) {
     // the Herald's lantern stand, beside the spawn point
-    setVoxel(map, 36, 2, 39, GOLD);
-    setVoxel(map, 36, 3, 39, GLOW);
+    setVoxel(map, S.heraldLantern.x, 2, S.heraldLantern.z, GOLD);
+    setVoxel(map, S.heraldLantern.x, 3, S.heraldLantern.z, GLOW);
     map.npcs.push({
       id: "herald",
       name: "Tolly the Midnight Herald",
       role: "herald",
-      position: { x: 34.5, y: 2, z: 39.5 },
+      position: { x: S.herald.x, y: 2, z: S.herald.z },
       dialogue: [`The year is nearly out! Midnight Plaza is open, and the crystal ball drops at midnight Eastern to ring in ${newYear}.`],
     });
   }
