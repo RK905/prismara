@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BUNDLES, COSMETICS, GEM_NAME, GEM_PACKS, bundlePrice, onSale, type ClientMessage, type CosmeticDef, type CosmeticKind } from "@lumerus/shared";
 import { startGemCheckout } from "../net/api";
+import { LegalLink } from "./legal";
 import { useStore } from "./store";
 
 export function GemIcon({ size = 16 }: { size?: number }) {
@@ -77,6 +78,8 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
   const offset = useStore((s) => s.season.offset);
   const token = useStore((s) => s.token);
   const [tab, setTab] = useState<Tab>("shop");
+  /** The buyer asks for the gems at once; required before checkout (EU/UK right to cancel). */
+  const [instant, setInstant] = useState(false);
   /** Listing waiting for its second click: buying takes two, so a stray tap never spends gems. */
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -218,7 +221,7 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
         <>
           <div className="cash-packs">
             {GEM_PACKS.map((p) => (
-              <button key={p.id} className="cash-pack" disabled={!cash.payments || busy !== null} onClick={() => void checkout(p.id)}>
+              <button key={p.id} className="cash-pack" disabled={!cash.payments || !instant || busy !== null} onClick={() => void checkout(p.id)}>
                 {p.tag && <i>{p.tag}</i>}
                 <GemIcon size={30} />
                 <b>{p.gems.toLocaleString("en-US")}</b>
@@ -227,6 +230,15 @@ export function CashShop({ send, onClose }: { send: (msg: ClientMessage) => void
               </button>
             ))}
           </div>
+          {cash.payments && (
+            <label className="agree cash-agree">
+              <input type="checkbox" checked={instant} onChange={(e) => setInstant(e.target.checked)} />
+              <span>
+                Deliver my gems right away. I understand that once they arrive the purchase is final and I can no longer cancel it. See the{" "}
+                <LegalLink to="refunds">Refund Policy</LegalLink>.
+              </span>
+            </label>
+          )}
           {error && <p className="cash-note bad">{error}</p>}
           <p className="cash-note">
             {cash.payments

@@ -9,11 +9,12 @@ export class SessionExpired extends Error {
   }
 }
 
-export async function register(email: string, password: string) {
+/** `agreed`: the player is 13 or older and accepts the Terms and Privacy Policy. */
+export async function register(email: string, password: string, agreed: boolean) {
   const res = await fetch(`${API}/api/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, agreed }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Register failed");
@@ -134,14 +135,44 @@ export async function fetchChannels(mapId: string) {
   return ((await res.json()) as { channels: ChannelInfo[] }).channels;
 }
 
-/** Open a Stripe Checkout page for a gem pack. Returns the page's address. */
+/**
+ * Open a Stripe Checkout page for a gem pack. Returns the page's address. The player must have asked
+ * for the gems at once, which ends the EU/UK right to cancel once they arrive.
+ */
 export async function startGemCheckout(token: string, packId: string): Promise<string> {
   const res = await fetch(`${API}/api/shop/checkout`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ packId }),
+    body: JSON.stringify({ packId, instantDelivery: true }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.url) throw new Error(data.error || "The payment page did not open. Try again.");
   return data.url as string;
+}
+
+/** Ask for a password reset email. Always answers the same way, account or not. */
+export async function requestPasswordReset(email: string): Promise<string> {
+  const res = await fetch(`${API}/api/auth/forgot`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "That didn't go through. Try again.");
+  return data.message as string;
+}
+
+/** The secret from a reset link was refused: too old, or used already. */
+export class ResetLinkExpired extends Error {}
+
+/** Set a new password with the secret from the email. Signs in on success. */
+export async function resetPassword(token: string, password: string) {
+  const res = await fetch(`${API}/api/auth/reset`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw data.expired ? new ResetLinkExpired(data.error) : new Error(data.error || "That didn't go through. Try again.");
+  return data as { token: string; user: { id: string; email: string } };
 }

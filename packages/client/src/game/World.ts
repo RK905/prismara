@@ -55,12 +55,16 @@ import {
   COSMETICS,
   type CashShopState,
   type SeasonTheme,
+  BODY_BLOCK_HEIGHT,
+  mobRadius,
+  PLAYER_BODY_RADIUS,
+  pushOutOf,
 } from "@lumerus/shared";
 import { gameServerUrl, loadDesignImage } from "../net/api";
 import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
 import { coarsePointer, Input, type PadAction } from "./input";
-import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, makeNameTag, setShirtDesign, triggerAttack, type AttackStyle } from "./characters";
+import { animateCharacter, animateMount, createCharacterMesh, createMobMesh, createMountMesh, disposeMobFlash, makeNameTag, setMobFlash, setShirtDesign, triggerAttack, type AttackStyle } from "./characters";
 import { BORDER, buildTerrain, disposeGroup, setWinterTown, terrainUniforms, type Biome, type TerrainHandle } from "./terrain";
 import { spriteTexture } from "./textures";
 
@@ -116,6 +120,24 @@ const rideHeight = (mountId: string) => (MOUNTS[mountId]?.model === "reindeer" ?
 
 /** Half-width of the player for wall collision. Must stay above the camera's side probes. */
 const BODY_RADIUS = 0.3;
+/** How long a killed mob stays up to be knocked flat. */
+const DEATH_POP = 0.42;
+
+/** A mob's flinch from the last hit it took. */
+interface MobHit {
+  age: number;
+  strength: number;
+  /** Away from the attacker, in world space. */
+  dirX: number;
+  dirZ: number;
+  /** Hit-stop left: the mob hangs still. */
+  stop: number;
+  flashFor: number;
+  flashA: number;
+  r: number;
+  g: number;
+  b: number;
+}
 
 /**
  * Runs before bloom and replaces any pixel that is not a real colour. Bloom blurs the picture at
@@ -209,6 +231,11 @@ export class World {
   targetUntil = 0;
   shake = 0;
   camPitch = 0.62;
+  /** A bump from a mob throwing us back: velocity that fades over `dur` seconds. */
+  private knock: { vx: number; vz: number; t: number; dur: number } | null = null;
+  /** Red at the screen's edges after we are hit, fading out. */
+  private hurt = 0;
+  private hurtEl: HTMLDivElement | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private minimapCanvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.lowSpec, powerPreference: "high-performance" });
@@ -530,14 +557,23 @@ export class World {
     room.onMessage(
       "combat",
       (msg: { events: { targetId: string; damage: number; crit: boolean }[]; casterId: string; skillId: string; x?: number; y?: number; z?: number }) => {
-        for (const e of msg.events) {
+        const from = msg.casterId === this.localId ? this.localPos : this.playerMeshes.get(msg.casterId)?.position;
+        let big = false;
+        for (const e of msg.events as { targetId: string; damage: number; crit: boolean; kill?: boolean }[]) {
           this.spawnDamageNumber(e.targetId, e.damage, e.crit, e.targetId === this.localId);
           if (msg.casterId === this.localId && this.mobMeshes.has(e.targetId)) {
             this.targetId = e.targetId;
             this.targetUntil = performance.now() + 6000;
+            if (e.crit || e.kill) big = true;
           }
-          this.hitFlash(e.targetId);
+          this.hitFlash(e.targetId, from ?? null, e.crit, !!e.kill, msg.casterId === this.localId);
+          if (e.targetId === this.localId) {
+            const maxHp = (room.state as any).players?.get(this.localId)?.maxHp || 100;
+            this.hurt = Math.max(this.hurt, Math.min(1, 0.45 + (e.damage / maxHp) * 4));
+          }
         }
+        // our own crits and finishing blows kick the camera a little
+        if (big) this.shake = Math.max(this.shake, 0.14);
         if (msg.x != null) this.spawnSkillFx(msg.skillId, msg.x, msg.y || 1, msg.z || 0);
         // other players' attacks (ours already played the instant we pressed the key)
         const caster = this.playerMeshes.get(msg.casterId);
@@ -619,6 +655,18 @@ export class World {
       this.syncFromState();
     });
 
+    room.onMessage("knockback", (msg: { x: number; z: number; ms: number }) => {
+      const dur = Math.max(0.08, msg.ms / 1000);
+      // linear fade: the distance covered is half the starting speed times the time
+      this.knock = { vx: (msg.x * 2) / dur, vz: (msg.z * 2) / dur, t: dur, dur };
+      if (this.onGround) {
+        this.velocity.y = 4.2;
+        this.onGround = false;
+      }
+      this.shake = Math.max(this.shake, 0.28);
+      this.hurt = 1;
+    });
+
     room.onMessage("telegraph", (msg) => this.spawnTelegraph(msg));
     useStore.getState().setRaid(null);
     room.onMessage("raid", (msg: RaidStatus) => useStore.getState().setRaid(msg));
@@ -656,7 +704,23 @@ export class World {
       useStore.getState().pushChat({ channel: "system", from: "Party", text: `${msg.from} invited you. Press P to accept.`, at: Date.now() });
       (this as any)._pendingParty = true;
     });
-    room.onMessage("party_update", (msg) => useStore.getState().setParty(msg.members || []));
+    room.onMessage("party_update", (msg) => {
+      useStore.getState().setParty(msg.party ?? null);
+      // joined some party: any invite still on screen is answered
+      if (msg.party) {
+        useStore.getState().setPartyInvite(null);
+        (this as any)._pendingParty = false;
+      }
+    });
+    room.onMessage("bounty_board", () => useStore.getState().setBountyOpen(true));
+    room.onMessage("bounty_done", (msg: { label: string }) => {
+      useStore.getState().showToast(`Bounty complete: ${msg.label}. Claim it from Warden Pell.`);
+      useStore.getState().pushChat({ channel: "system", from: "Bounty", text: `${msg.label}: done. Hand it in at the board in Solhaven.`, at: Date.now() });
+    });
+    room.onMessage("party_ask", (msg) => {
+      useStore.getState().setPartyAsk({ ...msg, at: Date.now() });
+      useStore.getState().showToast(`${msg.from} wants to join your party. Open Party (O) to invite them.`);
+    });
     room.onMessage("guild", (msg) => useStore.getState().setGuild(msg.guild ?? null));
     room.onMessage("guild_invite", (msg: { guildName: string; from: string }) => {
       useStore.getState().setGuildInvite(msg);
@@ -775,6 +839,8 @@ export class World {
       if (!mesh) {
         mesh = createMobMesh(m.type, m.isBoss, m.isElite);
         mesh.position.set(m.x, m.y, m.z);
+        // already dead when first seen: no death to play
+        if (!m.alive) mesh.visible = false;
         const tag = makeNameTag(mobName(m.type), { style: m.isBoss ? "boss" : "mob", level: m.level, hpBar: true });
         tag.position.y = mesh.userData.tagY ?? (m.isBoss ? 3.3 : m.type === "sunveil_brute" ? 1.9 : 1.35) * (m.isElite ? 1.25 : 1);
         mesh.add(tag);
@@ -782,7 +848,14 @@ export class World {
         this.mobMeshes.set(id, mesh);
         this.entityGroup.add(mesh);
       }
-      mesh.visible = !!m.alive;
+      if (m.alive) {
+        mesh.visible = true;
+        mesh.userData.dying = undefined;
+      } else if (mesh.visible && mesh.userData.dying === undefined && !mesh.userData.gone) {
+        // killed: stay up long enough to be knocked flat, then go
+        mesh.userData.dying = DEATH_POP;
+      } else if (mesh.userData.dying === undefined) mesh.visible = false;
+      if (m.alive) mesh.userData.gone = false;
       mesh.userData.target = new THREE.Vector3(m.x, m.y, m.z);
       const frac = m.maxHp ? m.hp / m.maxHp : 1;
       if (mesh.userData.hpFrac !== frac) {
@@ -844,7 +917,7 @@ export class World {
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : n.role === "yule" ? "Yulekeeper" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "bounty" ? "Bounty Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : n.role === "yule" ? "Yulekeeper" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -893,6 +966,7 @@ export class World {
     this.updateEntities(dt, t);
     this.updateCamera(dt);
     this.updateFloaters(dt);
+    this.updateHurt(dt);
     this.updateAmbient(t);
     this.festive.update(dt, t, this.localPos, Date.now() + this.clockOffset);
     if (this.frame % 2 === 0) this.drawMinimap();
@@ -987,25 +1061,80 @@ export class World {
     }
     for (const mesh of this.mobMeshes.values()) {
       if (!mesh.visible || !mesh.userData.target) continue;
+      const hit = mesh.userData.hit as MobHit | undefined;
+      // hit-stop: for a blink after a heavy blow the mob hangs where it was struck
+      if (hit && hit.stop > 0) {
+        hit.stop -= dt;
+        continue;
+      }
       const target = mesh.userData.target as THREE.Vector3;
       const dx = target.x - mesh.position.x;
       const dz = target.z - mesh.position.z;
-      if (dx * dx + dz * dz > 0.0004) mesh.rotation.y = lerpAngle(mesh.rotation.y, Math.atan2(dx, dz), k);
+      const dying = mesh.userData.dying as number | undefined;
+      if (dying === undefined && dx * dx + dz * dz > 0.0004) mesh.rotation.y = lerpAngle(mesh.rotation.y, Math.atan2(dx, dz), k);
       mesh.position.lerp(target, k);
       const body = mesh.userData.body as THREE.Object3D | undefined;
-      if (body) {
-        const hop = Math.abs(Math.sin(t * 6 + mesh.id)) * (dx * dx + dz * dz > 0.0004 ? 0.18 : 0.04);
-        const lunge = (mesh.userData.lunge as number) ?? 0;
-        if (lunge > 0) mesh.userData.lunge = lunge - dt;
-        body.position.z = lunge > 0 ? Math.sin((lunge / 0.32) * Math.PI) * 0.7 : 0;
-        body.position.y = mesh.userData.bodyY + hop;
-        body.scale.y = mesh.userData.bodyScale * (1 - hop * 0.6);
+      if (!body) continue;
+      const hop = dying !== undefined ? 0 : Math.abs(Math.sin(t * 6 + mesh.id)) * (dx * dx + dz * dz > 0.0004 ? 0.18 : 0.04);
+      const lunge = (mesh.userData.lunge as number) ?? 0;
+      if (lunge > 0) mesh.userData.lunge = lunge - dt;
+      const bs = mesh.userData.bodyScale as number;
+      let sy = 1 - hop * 0.6;
+      let sxz = 1;
+      let tiltX = 0;
+      let tiltZ = 0;
+      let offX = 0;
+      let offZ = lunge > 0 ? Math.sin((lunge / 0.32) * Math.PI) * 0.7 : 0;
+      if (hit) {
+        hit.age += dt;
+        // a struck spring: snaps in, wobbles once or twice, settles
+        const e = Math.exp(-hit.age * 9) * Math.cos(hit.age * 26);
+        const st = hit.strength;
+        sy *= 1 - 0.32 * st * e;
+        sxz = 1 + 0.2 * st * e;
+        // lean away from whoever hit it, in the mob's own frame
+        const c = Math.cos(mesh.rotation.y);
+        const sn = Math.sin(mesh.rotation.y);
+        const lx = hit.dirX * c - hit.dirZ * sn;
+        const lz = hit.dirX * sn + hit.dirZ * c;
+        // the lean is a smooth throw back and recovery, not the wobble, so it reads at any frame rate
+        const lean = 0.55 * st * Math.exp(-hit.age * 6) * (1 - Math.exp(-hit.age * 50));
+        tiltX = lz * lean;
+        tiltZ = -lx * lean;
+        const shove = 0.22 * st * Math.exp(-hit.age * 7);
+        offX += lx * shove;
+        offZ += lz * shove;
+        // white for a plain hit, gold for a crit, a hard red on the blow that kills
+        const f = Math.max(0, 1 - hit.age / hit.flashFor);
+        setMobFlash(mesh, hit.r, hit.g, hit.b, Math.pow(f, 1.5) * hit.flashA);
+        if (hit.age > 0.7) {
+          setMobFlash(mesh, 0, 0, 0, 0);
+          mesh.userData.hit = undefined;
+        }
       }
-      const flash = mesh.userData.flash as number | undefined;
-      if (flash && flash > 0) {
-        mesh.userData.flash = flash - dt;
-        mesh.scale.setScalar(1 + flash * 0.4);
-      } else mesh.scale.setScalar(1);
+      if (dying !== undefined) {
+        // knocked flat: tips over backwards and squashes into the ground, then pops away
+        const d = 1 - Math.max(0, dying) / DEATH_POP;
+        tiltX -= d * 1.1;
+        sy *= 1 - d * 0.55;
+        sxz *= 1 + d * 0.25;
+        mesh.userData.dying = dying - dt;
+        mesh.scale.setScalar(d > 0.75 ? Math.max(0.01, 1 - (d - 0.75) * 4) : 1);
+        if (dying - dt <= 0) {
+          mesh.visible = false;
+          mesh.scale.setScalar(1);
+          mesh.userData.dying = undefined;
+          mesh.userData.gone = true;
+          mesh.userData.hit = undefined;
+          setMobFlash(mesh, 0, 0, 0, 0);
+        }
+      }
+      body.position.x = offX;
+      body.position.z = offZ;
+      body.position.y = mesh.userData.bodyY * (dying !== undefined ? sy : 1) + hop;
+      body.scale.set(bs * sxz, bs * sy, bs * sxz);
+      body.rotation.x = tiltX;
+      body.rotation.z = tiltZ;
     }
     const work = useStore.getState().work;
     this.updateFishing(work, t);
@@ -1109,6 +1238,14 @@ export class World {
 
     this.velocity.x = move.x;
     this.velocity.z = move.z;
+    if (this.knock) {
+      // a bump throws us back over input; it fades out over its duration
+      const f = Math.max(0, this.knock.t / this.knock.dur);
+      this.velocity.x = move.x * (1 - f) + this.knock.vx * f;
+      this.velocity.z = move.z * (1 - f) + this.knock.vz * f;
+      this.knock.t -= dt;
+      if (this.knock.t <= 0) this.knock = null;
+    }
     this.velocity.y -= GRAVITY * dt;
     if (move.lengthSq() > 0.01) this.facing = Math.atan2(move.x, move.z);
 
@@ -1138,6 +1275,21 @@ export class World {
       next.z = cz;
       this.velocity.z = 0;
     }
+    // mobs are solid, as the server has them: slide round them, never through
+    state.mobs?.forEach((m: any) => {
+      if (!m.alive || !m.near || Math.abs(m.y - next.y) > BODY_BLOCK_HEIGHT) return;
+      const minD = mobRadius(m.type, m.isBoss, m.isElite) + PLAYER_BODY_RADIUS;
+      if (Math.abs(next.x - m.x) > minD + 1 || Math.abs(next.z - m.z) > minD + 1) return;
+      const out = pushOutOf(next.x, next.z, m.x, m.z, minD, cx, cz);
+      if (out.x === next.x && out.z === next.z) return;
+      if (solid(out.x, out.z)) {
+        next.x = cx;
+        next.z = cz;
+      } else {
+        next.x = out.x;
+        next.z = out.z;
+      }
+    });
     const foot = Math.floor(next.y - 0.05);
     if (this.velocity.y <= 0 && isSolidAt(this.map, next.x, foot, next.z)) {
       next.y = foot + 1.01;
@@ -1740,9 +1892,50 @@ export class World {
     step();
   }
 
-  private hitFlash(id: string) {
+  /** A mob flinches from a hit: flash, squash, a lean and a shove away from `from`. Crits and kills hit harder. */
+  private hitFlash(id: string, from: THREE.Vector3 | null, crit = false, kill = false, ours = false) {
     const mob = this.mobMeshes.get(id);
-    if (mob) mob.userData.flash = 0.15;
+    if (!mob) return;
+    let dirX = -Math.sin(mob.rotation.y);
+    let dirZ = -Math.cos(mob.rotation.y);
+    if (from) {
+      const fx = mob.position.x - from.x;
+      const fz = mob.position.z - from.z;
+      const l = Math.hypot(fx, fz);
+      if (l > 1e-3) {
+        dirX = fx / l;
+        dirZ = fz / l;
+      }
+    }
+    // bosses are too heavy to be thrown about, but they still flash
+    const boss = (mob.userData.bodyScale as number) >= 2;
+    const hit: MobHit = {
+      age: 0,
+      strength: (kill ? 1.6 : crit ? 1.3 : 1) * (boss ? 0.4 : 1),
+      dirX,
+      dirZ,
+      stop: ours && (crit || kill) ? (kill ? 0.09 : 0.06) : 0,
+      flashFor: kill ? 0.32 : crit ? 0.26 : 0.2,
+      flashA: kill ? 0.85 : crit ? 0.8 : 0.7,
+      r: 1,
+      g: kill ? 0.25 : crit ? 0.86 : 1,
+      b: kill ? 0.25 : crit ? 0.45 : 1,
+    };
+    mob.userData.hit = hit;
+  }
+
+  /** Red at the edges of the screen after we take a hit. */
+  private updateHurt(dt: number) {
+    if (this.hurt <= 0 && !this.hurtEl) return;
+    if (!this.hurtEl) {
+      const el = document.createElement("div");
+      el.style.cssText =
+        "position:absolute;inset:0;pointer-events:none;z-index:1;opacity:0;background:radial-gradient(ellipse at center, rgba(255,40,70,0) 50%, rgba(214,18,52,0.6) 100%);";
+      this.canvas.parentElement?.appendChild(el);
+      this.hurtEl = el;
+    }
+    this.hurt = Math.max(0, this.hurt - dt * 2.2);
+    this.hurtEl.style.opacity = (this.hurt * this.hurt).toFixed(3);
   }
 
   private spawnDamageNumber(targetId: string, damage: number, crit: boolean, onSelf: boolean) {
@@ -1960,7 +2153,12 @@ export class World {
     state?.mobs?.forEach((m: any) => m.alive && m.near && dot(m.x, m.z, m.isBoss ? "#c06bff" : "#ff5d73", m.isBoss ? 4.5 : 2.6));
     state?.portals?.forEach((p: any) => dot(p.x, p.z, "#7ad8ff", 4));
     state?.npcs?.forEach((n: any) => dot(n.x, n.z, "#ffd23f", 3.5));
-    state?.players?.forEach((p: any, id: string) => id !== this.localId && p.near && dot(p.x, p.z, "#7dffb0", 2.6));
+    const myParty = state?.players?.get(this.localId)?.partyId;
+    state?.players?.forEach((p: any, id: string) => {
+      if (id === this.localId || !p.near) return;
+      const mate = !!myParty && p.partyId === myParty;
+      dot(p.x, p.z, mate ? "#5aa8ff" : "#7dffb0", mate ? 3.6 : 2.6);
+    });
     ctx.restore();
 
     // player arrow (always points up in a camera-aligned map)
@@ -1986,7 +2184,10 @@ export class World {
   private clearEntities() {
     this.festive.clearAuras();
     for (const m of this.playerMeshes.values()) this.entityGroup.remove(m);
-    for (const m of this.mobMeshes.values()) this.entityGroup.remove(m);
+    for (const m of this.mobMeshes.values()) {
+      this.entityGroup.remove(m);
+      disposeMobFlash(m);
+    }
     for (const m of this.dropMeshes.values()) this.entityGroup.remove(m);
     for (const m of this.nodeMeshes.values()) this.entityGroup.remove(m);
     this.nodeMeshes.clear();

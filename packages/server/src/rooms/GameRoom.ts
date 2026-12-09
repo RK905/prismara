@@ -22,6 +22,20 @@ import { accountShop, buyListing, shopState } from "../shop/store.js";
 import { worldNow } from "../clock.js";
 import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
+  partyAccept,
+  partyAsk,
+  partyChat,
+  partyDecline,
+  partyIdOf,
+  partyInvite,
+  partyKick,
+  partyLeave,
+  partyMemberPresence,
+  partyOnJoin,
+  partyOnLeave,
+  partyPromote,
+} from "../parties.js";
+import {
   applyHousingBlueprint,
   MAP_LABELS,
   gearGateStatus,
@@ -100,7 +114,24 @@ import {
   HP_REGEN_PER_SEC,
   ITEMS,
   MAX_EP,
-  MAX_PARTY_SIZE,
+  PARTY_SHARE_RANGE,
+  PARTY_LOOT_LOCK_MS,
+  PARTY_GOTO_COOLDOWN_MS,
+  PARTY_GOTO_COMBAT_MS,
+  partyShare,
+  BOUNTIES,
+  WEEKLY_BOUNTIES,
+  BOUNTY_SHOP,
+  BOUNTY_XP_PCT,
+  BOUNTY_SHARDS,
+  BOUNTY_MARKS,
+  BOUNTY_CHEST,
+  WEEKLY_REWARD,
+  freshBounties,
+  bountyMatches,
+  bountyProgress,
+  rerollBounty,
+  rerollCost,
   MAX_SP,
   MOB_DROPS,
   PLAYER_HEIGHT,
@@ -140,11 +171,25 @@ import {
   coreBuyBlocker,
   coreTotals,
   isRaidMap,
+  mobRadius,
+  pushOutOf,
+  PLAYER_BODY_RADIUS,
+  BODY_BLOCK_HEIGHT,
+  CONTACT_REACH,
+  CONTACT_DAMAGE_MUL,
+  CONTACT_ELITE_MUL,
+  CONTACT_BOSS_MUL,
+  CONTACT_INVULN_MS,
+  KNOCKBACK_DISTANCE,
+  KNOCKBACK_MS,
+  MOB_HIT_PUSH,
+  MOB_CRIT_PUSH,
+  MOB_STAGGER_MS,
 } from "@lumerus/shared";
 import { prisma } from "../db.js";
 import { RAID_TEST_SIZE, RaidDirector, raidLockedOut } from "./raid.js";
 import { PositionSync, inEarshot } from "./interest.js";
-import { verifyToken } from "../auth/routes.js";
+import { liveSession } from "../auth/routes.js";
 import { claimCharacter, type Claim } from "../sessions.js";
 import type { Prisma } from "@prisma/client";
 import { NodeState,
@@ -184,12 +229,17 @@ interface InternalPlayer {
   /** The tail of this character's queue of saves. */
   saveChain: Promise<void>;
   guardUntil: number;
+  /** A bump from a mob cannot land again before this. */
+  contactUntil?: number;
+  /** While a knockback plays out the client moves faster than it could walk. */
+  knockUntil?: number;
   /** share of damage the active guard soaks, from the ranked skill */
   guardBlock?: number;
-  partyId: string;
   /** A cash shop purchase is under way: one at a time. */
   buying?: boolean;
-  pendingInvite?: string;
+  /** Last time this player took damage, and last "go to" a party member. */
+  hurtAt?: number;
+  gotoAt?: number;
   /** A vein being worked: finishes at `doneAt` unless the player moves off or is interrupted. */
   gathering?: { nodeId: string; doneAt: number; x: number; z: number };
   /** A forge batch in progress, one item every CRAFT_MS. */
@@ -222,6 +272,10 @@ interface InternalMob {
   aiTimer: number;
   /** False while no player is anywhere near: the mob does nothing and nobody is told about it. */
   awake?: boolean;
+  /** Body radius on the ground, for blocking and contact. */
+  radius: number;
+  /** Reeling from a hit: no chasing and no swinging until then. */
+  staggerUntil?: number;
 }
 
 /** Party finder listings, shared by every map room in this server process. */
@@ -283,7 +337,8 @@ export class GameRoom extends Room<WorldState> {
   private mapId!: MapId;
   private internals = new Map<string, InternalPlayer>();
   private mobInternals = new Map<string, InternalMob>();
-  private parties = new Map<string, Set<string>>();
+  /** Drops from a party's kill: only that party may pick them up until `until`. */
+  private dropLocks = new Map<string, { partyId: string; until: number }>();
   private dropSeq = 0;
   private housingOwnerId: string | null = null;
   /** Guild hall only: the guild level the plot was laid out for, and the template edits are diffed against. */
@@ -477,6 +532,13 @@ export class GameRoom extends Room<WorldState> {
 
     this.simulationInterval = setInterval(() => this.tick(), TICK_MS);
     this.saveInterval = setInterval(() => this.saveDue(), 1000);
+    // a player online across midnight UTC gets a fresh bounty board without having to do anything
+    this.clock.setInterval(() => {
+      this.internals.forEach((internal, sid) => {
+        const player = this.state.players.get(sid);
+        if (player && this.rollBounties(internal, player)) this.clients.find((c) => c.sessionId === sid)?.send("progress", internal.progress);
+      });
+    }, 30_000);
 
     this.setSeatReservationTime(20);
   }
@@ -485,7 +547,7 @@ export class GameRoom extends Room<WorldState> {
     if (!options?.token || !options?.characterId) throw new Error("Missing auth");
     // a channel that is out of range, or sent for a private instance, would open a stray copy of the map
     if (options.channel !== undefined && options.channel !== this.channel) throw new Error("No such channel");
-    const payload = verifyToken(options.token);
+    const payload = await liveSession(options.token);
     if (!payload) throw new Error("Invalid token");
     const owned = await prisma.character.findFirst({ where: { id: options.characterId, userId: payload.userId }, select: { id: true } });
     if (!owned) throw new Error("Character not found");
@@ -615,7 +677,6 @@ export class GameRoom extends Room<WorldState> {
       saving: false,
       saveChain: Promise.resolve(),
       guardUntil: 0,
-      partyId: "",
       seq: 0,
       vx: 0,
       vz: 0,
@@ -648,8 +709,17 @@ export class GameRoom extends Room<WorldState> {
     // guild tag, roster and any waiting invite; guild traffic follows the player across maps
     const joined = this.internals.get(client.sessionId);
     if (joined) this.ensureAssistantNpc(joined);
+    if (joined) this.rollBounties(joined, player); // before the progress goes out, so the board is today's
     if (joined) joined.savedKey = this.saveKey(player, joined); // nothing to write until something changes
     void guildOnJoin(character.id, client, player, this.mapId).catch((err) => console.error("guild join failed", err));
+    // the party follows the character from room to room
+    partyOnJoin(character.id, {
+      client,
+      player,
+      mapId: this.mapId,
+      channel: this.channel,
+      reachable: !this.housingOwnerId && !isRaidMap(this.mapId),
+    });
 
     // keep a party finder listing pointing at where the player actually is
     const listing = lfgBoard.get(character.id);
@@ -668,7 +738,7 @@ export class GameRoom extends Room<WorldState> {
     try {
       if (internal && player) {
         await this.persistPlayer(client.sessionId);
-        if (internal.partyId) this.leaveParty(client.sessionId);
+        partyOnLeave(internal.characterId, client);
         this.stopPerformance(client.sessionId, internal, false);
         guildOnLeave(internal.characterId, client);
         this.pushChat("system", "System", `${player.name} left`, player);
@@ -720,6 +790,7 @@ export class GameRoom extends Room<WorldState> {
       deadAt: 0,
       targetId: null,
       aiTimer: 0,
+      radius: mobRadius(spawn.type, !!spawn.isBoss, !!spawn.isElite),
     });
   }
 
@@ -802,13 +873,35 @@ export class GameRoom extends Room<WorldState> {
         void this.handleChannel(client, player, msg.channel);
         break;
       case "party_invite":
-        this.handlePartyInvite(client.sessionId, player, msg.targetName);
+        partyInvite(internal.characterId, msg.targetName);
         break;
       case "party_accept":
-        this.handlePartyAccept(client.sessionId);
+        partyAccept(internal.characterId);
         break;
       case "party_leave":
-        this.leaveParty(client.sessionId);
+        partyLeave(internal.characterId);
+        break;
+      case "party_decline":
+        partyDecline(internal.characterId);
+        break;
+      case "party_kick":
+        partyKick(internal.characterId, String(msg.characterId));
+        break;
+      case "party_promote":
+        partyPromote(internal.characterId, String(msg.characterId));
+        break;
+      case "party_ask":
+        partyAsk(internal.characterId, String(msg.characterId));
+        break;
+      case "bounty_claim":
+      case "bounty_reroll":
+      case "bounty_chest":
+      case "bounty_weekly":
+      case "bounty_buy":
+        this.handleBounty(client, player, internal, msg);
+        break;
+      case "party_goto":
+        this.handlePartyGoto(client, player, internal, String(msg.characterId));
         break;
       case "quest_accept":
         this.handleQuestAccept(client, player, internal, msg.questId);
@@ -886,9 +979,6 @@ export class GameRoom extends Room<WorldState> {
       case "lfg_list":
         client.send("lfg", { listings: lfgListings() });
         break;
-      case "party_decline":
-        internal.pendingInvite = undefined;
-        break;
       case "respawn":
         if (!player.dead) break;
         if (this.raid && !this.raid.canRespawn()) client.send("notice", { text: "You stay down until the Seraph falls or the raid does." });
@@ -917,7 +1007,8 @@ export class GameRoom extends Room<WorldState> {
     const dx = msg.x - player.x;
     const dz = msg.z - player.z;
     const distXZ = Math.sqrt(dx * dx + dz * dz);
-    const maxStep = PLAYER_SPEED * (MOUNTS[player.mount]?.speedMul ?? 1) * (TICK_MS / 1000) * 3.5;
+    const knocked = (internal.knockUntil ?? 0) > Date.now();
+    const maxStep = PLAYER_SPEED * (MOUNTS[player.mount]?.speedMul ?? 1) * (TICK_MS / 1000) * 3.5 * (knocked ? 1.8 : 1);
     let nx = msg.x;
     let nz = msg.z;
     if (distXZ > maxStep) {
@@ -934,6 +1025,19 @@ export class GameRoom extends Room<WorldState> {
     if (isSolidAt(this.map, nx, feetY + 0.5, nz) || isSolidAt(this.map, nx, feetY + 1.2, nz)) {
       nx = player.x;
       nz = player.z;
+    }
+
+    // Mobs are solid: walking into one slides round it instead of through it
+    const blocked = this.pushOutOfMobs(player.x, player.y, player.z, nx, nz, msg.y);
+    if (blocked.x !== nx || blocked.z !== nz) {
+      const fy = Math.floor(player.y);
+      if (!isSolidAt(this.map, blocked.x, fy + 0.5, blocked.z) && !isSolidAt(this.map, blocked.x, fy + 1.2, blocked.z)) {
+        nx = blocked.x;
+        nz = blocked.z;
+      } else {
+        nx = player.x;
+        nz = player.z;
+      }
     }
 
     // Ground snap
@@ -1040,7 +1144,7 @@ export class GameRoom extends Room<WorldState> {
     const coreMul = 1 + (cores.skillPct[skillIndex] ?? 0) + cores.allPct;
 
     // Hit mobs in range/radius
-    const events: { sourceId: string; targetId: string; damage: number; crit: boolean; skillId: string }[] = [];
+    const events: { sourceId: string; targetId: string; damage: number; crit: boolean; skillId: string; kill?: boolean }[] = [];
     this.state.mobs.forEach((mob, mobId) => {
       if (!mob.alive) return;
       const dPlayer = dist(player.x, player.y, player.z, mob.x, mob.y, mob.z);
@@ -1060,9 +1164,19 @@ export class GameRoom extends Room<WorldState> {
       if (crit && cores.epOnCrit) player.ep = Math.min(MAX_EP, player.ep + cores.epOnCrit);
       this.raid?.noteDamage(sessionId, Math.min(damage, mob.hp));
       mob.hp = Math.max(0, mob.hp - damage);
-      events.push({ sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id });
+      const kill = mob.hp <= 0;
+      events.push(kill ? { sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id, kill } : { sourceId: sessionId, targetId: mobId, damage, crit, skillId: skill.id });
       mi.targetId = sessionId;
-      if (mob.hp <= 0) this.killMob(mobId, sessionId);
+      if (kill) this.killMob(mobId, sessionId);
+      else if (!mob.isBoss) {
+        // the hit lands: the mob reels back from whoever struck it
+        const ax = mob.x - player.x;
+        const az = mob.z - player.z;
+        const al = Math.hypot(ax, az) || 1;
+        const push = crit ? MOB_CRIT_PUSH : MOB_HIT_PUSH;
+        this.moveMob(mob, (ax / al) * push, (az / al) * push);
+        mi.staggerUntil = Date.now() + MOB_STAGGER_MS * (crit ? 1.6 : 1);
+      }
     });
 
     this.broadcastNear(player.x, player.z, "combat", { events, casterId: sessionId, skillId: skill.id, x: origin.x, y: origin.y, z: origin.z });
@@ -1100,8 +1214,37 @@ export class GameRoom extends Room<WorldState> {
     return true;
   }
 
+  /** Where a player stepping from (fromX, fromZ) to (nx, nz) ends up once no living mob is overlapped. */
+  private pushOutOfMobs(fromX: number, fromY: number, fromZ: number, nx: number, nz: number, y: number): { x: number; z: number } {
+    let x = nx;
+    let z = nz;
+    this.state.mobs.forEach((mob, mobId) => {
+      if (!mob.alive || Math.abs(mob.y - y) > BODY_BLOCK_HEIGHT) return;
+      const mi = this.mobInternals.get(mobId);
+      if (!mi) return;
+      const minD = mi.radius + PLAYER_BODY_RADIUS;
+      if (Math.abs(x - mob.x) > minD + 2 || Math.abs(z - mob.z) > minD + 2) return;
+      const out = pushOutOf(x, z, mob.x, mob.z, minD, fromX, fromZ);
+      x = out.x;
+      z = out.z;
+    });
+    return { x, z };
+  }
+
+  /** True when a mob of this radius standing at (x, z) would be inside a living player it was not already inside. */
+  private mobBlockedByPlayer(radius: number, fromX: number, fromZ: number, x: number, y: number, z: number): boolean {
+    const minD = radius + PLAYER_BODY_RADIUS - 0.05;
+    let blocked = false;
+    this.state.players.forEach((p) => {
+      if (blocked || p.dead || Math.abs(p.y - y) > BODY_BLOCK_HEIGHT) return;
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < minD && d < Math.hypot(p.x - fromX, p.z - fromZ)) blocked = true;
+    });
+    return blocked;
+  }
+
   /** Move a mob by (dx, dz) unless a wall is in the way; slides along it when one axis is free. */
-  private moveMob(mob: { x: number; y: number; z: number }, dx: number, dz: number) {
+  private moveMob(mob: { x: number; y: number; z: number }, dx: number, dz: number, radius = 0) {
     for (const [sx, sz] of [
       [dx, dz],
       [dx, 0],
@@ -1113,6 +1256,8 @@ export class GameRoom extends Room<WorldState> {
       const ny = this.groundY(nx, nz, mob.y);
       // walls and ledges taller than one block stop it; so does a low ceiling
       if (ny - mob.y > 1.01 || isSolidAt(this.map, nx, ny + 0.5, nz)) continue;
+      // players are solid too
+      if (radius > 0 && this.mobBlockedByPlayer(radius, mob.x, mob.z, nx, ny, nz)) continue;
       mob.x = nx;
       mob.y = ny;
       mob.z = nz;
@@ -1144,21 +1289,44 @@ export class GameRoom extends Room<WorldState> {
     mi.targetId = null;
     tally("monstersSlain");
 
-    // XP + shards
-    killer.shards += mi.shards;
-    this.grantXp(killerSessionId, killer, internal, mi.xp);
-    const killerClient = this.clients.find((c) => c.sessionId === killerSessionId);
-    if (killerClient) this.questEvent(killerClient, "kill", mi.type);
+    // XP, shards and quest credit: shared with party members close by, with a bonus for grouping
+    const sharers = this.killSharers(killerSessionId, mob);
+    const xp = partyShare(mi.xp, sharers.length);
+    const shards = partyShare(mi.shards, sharers.length);
+    for (const sid of sharers) {
+      const p = this.state.players.get(sid);
+      const pi = this.internals.get(sid);
+      if (!p || !pi) continue;
+      p.shards += shards;
+      this.grantXp(sid, p, pi, xp);
+      const c = this.clients.find((c) => c.sessionId === sid);
+      if (c) this.questEvent(c, "kill", mi.type);
+      this.bountyEvent(sid, "kill", mi.type);
+    }
     const cores = coreTotals(internal.progress.cores);
     if (cores.healOnKill && !killer.dead) killer.hp = Math.min(killer.maxHp, Math.round(killer.hp + killer.maxHp * cores.healOnKill));
     if (cores.spOnKill) killer.sp = Math.min(MAX_SP, killer.sp + cores.spOnKill);
 
-    // Drops
+    // Drops: a party's kill is the party's loot for a little while
+    const partyId = partyIdOf(internal.characterId);
     for (const drop of rollDrops(mi.type)) {
-      this.spawnDrop(drop.itemId, drop.qty, mob.x, mob.y, mob.z);
+      const id = this.spawnDrop(drop.itemId, drop.qty, mob.x, mob.y, mob.z);
+      if (partyId) this.dropLocks.set(id, { partyId, until: Date.now() + PARTY_LOOT_LOCK_MS });
     }
 
     this.broadcast("mob_death", { mobId, x: mob.x, y: mob.y, z: mob.z });
+  }
+
+  /** Who shares a kill: the killer, plus their party members in this room who are alive and close to the mob. */
+  private killSharers(killerSessionId: string, mob: { x: number; y: number; z: number }): string[] {
+    const killer = this.state.players.get(killerSessionId);
+    if (!killer?.partyId) return [killerSessionId];
+    const out = [killerSessionId];
+    this.state.players.forEach((p, sid) => {
+      if (sid === killerSessionId || p.partyId !== killer.partyId || p.dead) return;
+      if (dist(p.x, p.y, p.z, mob.x, mob.y, mob.z) <= PARTY_SHARE_RANGE) out.push(sid);
+    });
+    return out;
   }
 
   private grantXp(sessionId: string, player: PlayerState, internal: InternalPlayer, xp: number) {
@@ -1193,6 +1361,121 @@ export class GameRoom extends Room<WorldState> {
       });
     }
     if (changed) client.send("quests", { state: internal.quests });
+  }
+
+  /* --------------------------------------------------------------- bounties */
+
+  /** Turn the character's board over to today (and this week). True if anything changed. */
+  private rollBounties(internal: InternalPlayer, player: PlayerState): boolean {
+    const before = internal.progress.bounties;
+    const after = freshBounties(before, worldNow(), player.level, internal.characterId);
+    if (after === before) return false;
+    internal.progress.bounties = after;
+    return true;
+  }
+
+  /** A kill, a catch or a vein: move on any bounty it counts for. Party-shared kills come here for each sharer. */
+  private bountyEvent(sessionId: string, kind: "kill" | "fish" | "gather", mobType = "") {
+    const internal = this.internals.get(sessionId);
+    const player = this.state.players.get(sessionId);
+    if (!internal || !player) return;
+    const rolled = this.rollBounties(internal, player);
+    const st = internal.progress.bounties;
+    const finished: string[] = [];
+    let changed = rolled;
+    for (const id of st.picks) {
+      const def = BOUNTIES[id];
+      if (!def || def.kind === "collect" || st.claimed.includes(id) || !bountyMatches(def, kind, mobType, this.mapId)) continue;
+      const now = st.progress[id] ?? 0;
+      if (now >= def.count) continue;
+      st.progress[id] = now + 1;
+      changed = true;
+      if (now + 1 >= def.count) finished.push(def.label);
+    }
+    const weekly = WEEKLY_BOUNTIES[st.weeklyId];
+    if (weekly && !st.weeklyClaimed && weekly.kind !== "collect" && st.weeklyProgress < weekly.count && bountyMatches(weekly, kind, mobType, this.mapId)) {
+      st.weeklyProgress += 1;
+      changed = true;
+      if (st.weeklyProgress >= weekly.count) finished.push(weekly.label);
+    }
+    if (!changed) return;
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    client?.send("progress", internal.progress);
+    for (const label of finished) client?.send("bounty_done", { label });
+  }
+
+  /** XP as a share of the next level, so a bounty is worth the same effort at every level. */
+  private payBounty(client: Client, player: PlayerState, internal: InternalPlayer, reward: { xpPct: number; shards?: number; marks: number; enchantCharges?: number }) {
+    const xp = Math.max(1, Math.round(xpToNext(player.level) * reward.xpPct));
+    player.shards += reward.shards ?? 0;
+    internal.progress.marks += reward.marks;
+    if (reward.enchantCharges) internal.progress.enchantCharges = Math.min(30, internal.progress.enchantCharges + reward.enchantCharges);
+    this.grantXp(client.sessionId, player, internal, xp);
+    const parts = [`+${xp} XP`, reward.shards ? `+${reward.shards} shards` : "", `+${reward.marks} Bounty Marks`, reward.enchantCharges ? `+${reward.enchantCharges} enchant charges` : ""];
+    client.send("notice", { text: parts.filter(Boolean).join(" · ") });
+  }
+
+  private handleBounty(
+    client: Client,
+    player: PlayerState,
+    internal: InternalPlayer,
+    msg: Extract<ClientMessage, { type: "bounty_claim" | "bounty_reroll" | "bounty_chest" | "bounty_weekly" | "bounty_buy" }>
+  ) {
+    const say = (text: string) => client.send("notice", { text });
+    this.rollBounties(internal, player);
+    const st = internal.progress.bounties;
+    // rerolling works anywhere; paying out and the shop are at the board
+    if (msg.type !== "bounty_reroll" && !this.nearNpc(player, "pell")) return say("Hand in bounties to Warden Pell at the board in Solhaven.");
+
+    if (msg.type === "bounty_claim") {
+      const def = BOUNTIES[msg.id];
+      if (!def || !st.picks.includes(def.id) || st.claimed.includes(def.id)) return;
+      if (bountyProgress(def, st, internal.inventory) < def.count) return say("That bounty isn't finished yet.");
+      if (def.kind === "collect") this.takeItems(internal, def.target, def.count);
+      st.claimed.push(def.id);
+      say(`Bounty claimed: ${def.label}`);
+      this.payBounty(client, player, internal, { xpPct: BOUNTY_XP_PCT, shards: BOUNTY_SHARDS[def.tier], marks: BOUNTY_MARKS[def.tier] });
+    } else if (msg.type === "bounty_chest") {
+      if (st.chestClaimed || !st.picks.every((id) => st.claimed.includes(id))) return say("Finish all of today's bounties first.");
+      st.chestClaimed = true;
+      say("Daily bounty chest opened!");
+      this.payBounty(client, player, internal, BOUNTY_CHEST);
+    } else if (msg.type === "bounty_weekly") {
+      const def = WEEKLY_BOUNTIES[st.weeklyId];
+      if (!def || st.weeklyClaimed) return;
+      if (bountyProgress(def, st, internal.inventory, true) < def.count) return say("The weekly bounty isn't finished yet.");
+      st.weeklyClaimed = true;
+      say(`Weekly bounty claimed: ${def.label}`);
+      this.payBounty(client, player, internal, WEEKLY_REWARD);
+    } else if (msg.type === "bounty_reroll") {
+      const slot = Number(msg.slot);
+      if (!Number.isInteger(slot) || slot < 0 || slot >= st.picks.length) return;
+      const old = st.picks[slot];
+      if (st.claimed.includes(old)) return say("That bounty is already done for today.");
+      const cost = rerollCost(st.rerolls.reduce((n, r) => n + (r ?? 0), 0));
+      if (player.shards < cost) return say(`Another reroll costs ${cost} shards.`);
+      const next = rerollBounty(internal.characterId, st.day, player.level, st.picks, slot, (st.rerolls[slot] ?? 0) + 1);
+      if (!next) return say("There's nothing else on the board for you today.");
+      player.shards -= cost;
+      st.rerolls[slot] = (st.rerolls[slot] ?? 0) + 1;
+      delete st.progress[old];
+      st.picks[slot] = next.id;
+      say(cost ? `New bounty: ${next.label} (-${cost} shards)` : `New bounty: ${next.label}`);
+    } else {
+      const entry = BOUNTY_SHOP.find((e) => e.id === msg.entryId);
+      if (!entry) return;
+      if (internal.progress.marks < entry.marks) return say(`You need ${entry.marks} Bounty Marks.`);
+      if (entry.charges) {
+        if (internal.progress.enchantCharges + entry.charges > 30) return say("You can't bank any more enchant charges.");
+        internal.progress.enchantCharges += entry.charges;
+      } else if (!entry.itemId || !this.addItem(internal, entry.itemId, entry.qty)) return say("Your bag is full");
+      internal.progress.marks -= entry.marks;
+      say(`Bought ${entry.label}`);
+      if (entry.itemId) client.send("loot", { itemId: entry.itemId, qty: entry.qty });
+    }
+    this.sendBag(client, player, internal);
+    client.send("progress", internal.progress);
+    void this.persistPlayer(client.sessionId);
   }
 
   /** Take a seasonal NPC out of a live room, from the map and from every client's view. */
@@ -1507,6 +1790,7 @@ export class GameRoom extends Room<WorldState> {
       node.ready = false;
       this.nodeRespawn.set(g.nodeId, now + type.respawnMs);
       internal.progress.gather.count = this.gatheredToday(internal) + 1;
+      this.bountyEvent(client.sessionId, "gather");
       this.grantProfessionXp(client, internal, type.profession, type.xp);
       this.sendBag(client, player, internal);
       client.send("progress", internal.progress);
@@ -1664,6 +1948,7 @@ export class GameRoom extends Room<WorldState> {
     }
     tally("fishCaught");
     internal.progress.fish.count = this.caughtToday(internal) + 1;
+    this.bountyEvent(client.sessionId, "fish");
     this.grantProfessionXp(client, internal, "fishing", c.xp);
     this.grantXp(client.sessionId, player, internal, FISH_CHARACTER_XP);
     this.sendBag(client, player, internal);
@@ -1768,7 +2053,11 @@ export class GameRoom extends Room<WorldState> {
     d.y = y;
     d.z = z + (Math.random() - 0.5);
     this.state.drops.set(id, d);
-    setTimeout(() => this.state.drops.delete(id), 60000);
+    setTimeout(() => {
+      this.state.drops.delete(id);
+      this.dropLocks.delete(id);
+    }, 60000);
+    return id;
   }
 
   private equipHpBonus(internal: InternalPlayer): number {
@@ -1802,17 +2091,8 @@ export class GameRoom extends Room<WorldState> {
       return;
     }
     if (msg.channel === "party") {
-      if (!internal.partyId) return;
-      const members = this.parties.get(internal.partyId);
-      if (!members) return;
-      for (const sid of members) {
-        this.clients.find((c) => c.sessionId === sid)?.send("chat", {
-          channel: "party",
-          from: player.name,
-          text,
-          at: Date.now(),
-        });
-      }
+      if (!partyChat(internal.characterId, player.name, text))
+        this.clients.find((c) => c.sessionId === sessionId)?.send("notice", { text: "You are not in a party" });
       return;
     }
     this.pushChat("global", player.name, text);
@@ -1835,6 +2115,14 @@ export class GameRoom extends Room<WorldState> {
       // the owner gets the order window; a visitor gets a polite brush-off
       if (internal && internal.characterId === this.housingOwnerId) client.send("assistant", { hasStation: this.hasStation() });
       else client.send("npc_dialogue", { id: npc.id, name: npc.name, role: npc.role, lines: ["Sorry, I only take orders from the owner of the house."] });
+      return;
+    }
+    if (npc.role === "bounty") {
+      if (internal) {
+        const player = this.state.players.get(client.sessionId);
+        if (player && this.rollBounties(internal, player)) client.send("progress", internal.progress);
+      }
+      client.send("bounty_board", {});
       return;
     }
     if (npc.role === "herald") {
@@ -1867,6 +2155,15 @@ export class GameRoom extends Room<WorldState> {
     const drop = this.state.drops.get(dropId);
     if (!drop) return;
     if (dist(player.x, player.y, player.z, drop.x, drop.y, drop.z) > 3) return;
+    const lock = this.dropLocks.get(dropId);
+    if (lock && Date.now() < lock.until && player.partyId !== lock.partyId) {
+      const now = Date.now();
+      if (now - (internal.bagFullAt ?? 0) > 4000) {
+        internal.bagFullAt = now;
+        client.send("notice", { text: "That belongs to another party for a few more seconds." });
+      }
+      return;
+    }
     // leave it on the ground rather than destroying it when there's no room
     if (!this.addItem(internal, drop.itemId, drop.qty)) {
       const now = Date.now();
@@ -1877,6 +2174,7 @@ export class GameRoom extends Room<WorldState> {
       return;
     }
     this.state.drops.delete(dropId);
+    this.dropLocks.delete(dropId);
     client.send("loot", { itemId: drop.itemId, qty: drop.qty });
     client.send("inventory", {
       inventory: internal.inventory,
@@ -2338,6 +2636,27 @@ export class GameRoom extends Room<WorldState> {
     go();
   }
 
+  /** Travel to a party member's map (and channel). Not into a home or the raid, not mid-fight, and not past a hard gear gate. */
+  private handlePartyGoto(client: Client, player: PlayerState, internal: InternalPlayer, memberId: string) {
+    const say = (text: string) => client.send("notice", { text });
+    const there = partyMemberPresence(internal.characterId, memberId);
+    if (!there) return say("They aren't online, or aren't in your party.");
+    if (player.dead) return say("You can't travel while you are down.");
+    const now = Date.now();
+    if (now - (internal.hurtAt ?? 0) < PARTY_GOTO_COMBAT_MS) return say("You can't travel in the middle of a fight.");
+    const wait = PARTY_GOTO_COOLDOWN_MS - (now - (internal.gotoAt ?? 0));
+    if (wait > 0) return say(`You can travel to your party again in ${Math.ceil(wait / 1000)}s.`);
+    if (!there.reachable) return say(`${there.player.name} is somewhere you can't follow right now.`);
+    if (there.mapId === this.mapId && there.channel === this.channel) return say(`${there.player.name} is already here.`);
+    const target = there.mapId as MapId;
+    const gate = gearGateStatus(target, gearScore(internal.equipment, internal.progress.enchants));
+    if (gate?.hard) return say(`${MAP_LABELS[target]} needs gear score ${gate.score}.`);
+    internal.gotoAt = now;
+    void this.persistPlayer(client.sessionId).then(() =>
+      client.send("transfer", { mapId: target, channel: clampChannel(target, there.channel ?? this.channel ?? 1), atSpawn: true })
+    );
+  }
+
   /** A channel switch is a transfer to another copy of this map. The save goes first so the new room finds you where you stand. */
   private async handleChannel(client: Client, player: PlayerState, raw: number) {
     const channel = clampChannel(this.mapId, raw);
@@ -2388,87 +2707,6 @@ export class GameRoom extends Room<WorldState> {
     cores.slots[slot] = coreId ?? null;
     client.send("progress", internal.progress);
     void this.persistPlayer(client.sessionId);
-  }
-
-  private handlePartyInvite(sessionId: string, player: PlayerState, targetName: string) {
-    let targetSid: string | null = null;
-    this.state.players.forEach((p, sid) => {
-      if (p.name.toLowerCase() === targetName.toLowerCase()) targetSid = sid;
-    });
-    const inviter = this.clients.find((c) => c.sessionId === sessionId);
-    if (!targetSid || targetSid === sessionId) {
-      inviter?.send("notice", { text: targetSid ? "You can't invite yourself" : `${targetName} isn't in this area` });
-      return;
-    }
-    const targetInternal = this.internals.get(targetSid);
-    if (!targetInternal) return;
-    inviter?.send("notice", { text: `Invited ${targetName} to your party` });
-    targetInternal.pendingInvite = sessionId;
-    this.clients
-      .find((c) => c.sessionId === targetSid)
-      ?.send("party_invite", { from: player.name, fromId: sessionId });
-  }
-
-  private handlePartyAccept(sessionId: string) {
-    const internal = this.internals.get(sessionId);
-    const player = this.state.players.get(sessionId);
-    if (!internal?.pendingInvite || !player) return;
-    const leaderSid = internal.pendingInvite;
-    const leaderInternal = this.internals.get(leaderSid);
-    const leader = this.state.players.get(leaderSid);
-    if (!leaderInternal || !leader) return;
-
-    let partyId = leaderInternal.partyId;
-    if (!partyId) {
-      partyId = `party_${leaderSid}`;
-      this.parties.set(partyId, new Set([leaderSid]));
-      leaderInternal.partyId = partyId;
-      leader.partyId = partyId;
-    }
-    const members = this.parties.get(partyId)!;
-    if (members.size >= MAX_PARTY_SIZE) return;
-    if (internal.partyId) this.leaveParty(sessionId);
-    members.add(sessionId);
-    internal.partyId = partyId;
-    player.partyId = partyId;
-    internal.pendingInvite = undefined;
-    this.sendPartyUpdate(partyId, members);
-  }
-
-  /** Tell a party's members (and nobody else in the room) who is in it. */
-  private sendPartyUpdate(partyId: string, members: Iterable<string>) {
-    const sids = [...members];
-    const names = sids.map((sid) => this.state.players.get(sid)?.name).filter(Boolean);
-    for (const c of this.clients) {
-      if (sids.includes(c.sessionId)) c.send("party_update", { partyId, members: names });
-    }
-  }
-
-  private leaveParty(sessionId: string) {
-    const internal = this.internals.get(sessionId);
-    const player = this.state.players.get(sessionId);
-    if (!internal?.partyId) return;
-    const partyId = internal.partyId;
-    const members = this.parties.get(partyId);
-    members?.delete(sessionId);
-    const clear = (sid: string) =>
-      this.clients.find((c) => c.sessionId === sid)?.send("party_update", { partyId: "", members: [] });
-    if (members && members.size <= 1) {
-      // a party of one is no party: disband it
-      for (const sid of members) {
-        const mi = this.internals.get(sid);
-        const mp = this.state.players.get(sid);
-        if (mi) mi.partyId = "";
-        if (mp) mp.partyId = "";
-        clear(sid);
-      }
-      this.parties.delete(partyId);
-    } else if (members) {
-      this.sendPartyUpdate(partyId, members);
-    }
-    internal.partyId = "";
-    if (player) player.partyId = "";
-    clear(sessionId);
   }
 
   private respawnPlayer(player: PlayerState, internal: InternalPlayer) {
@@ -2608,16 +2846,18 @@ export class GameRoom extends Room<WorldState> {
         }
       });
 
+      const staggered = (mi.staggerUntil ?? 0) > now;
       if (nearestSid && nearestD < aggro) {
         mi.targetId = nearestSid;
+        this.checkContact(mob, mi, mobId, eachNear, now);
         // Move toward
         // the Seraph plants its feet while it winds up
-        if (nearestD > 1.6 && !(this.raid && mob.telegraph)) {
+        if (nearestD > 1.6 && !staggered && !(this.raid && mob.telegraph)) {
           const dx = nearestX - mob.x;
           const dz = nearestZ - mob.z;
           const len = Math.sqrt(dx * dx + dz * dz) || 1;
           const speed = mob.isBoss ? 3.2 : 2.6;
-          this.moveMob(mob, (dx / len) * speed * dt, (dz / len) * speed * dt);
+          this.moveMob(mob, (dx / len) * speed * dt, (dz / len) * speed * dt, mi.radius);
         }
 
         // Boss telegraphs. The raid boss is scripted by the raid, not by this roll.
@@ -2658,7 +2898,7 @@ export class GameRoom extends Room<WorldState> {
 
         // Basic attack, never through a wall
         const canReach = nearestD < 2.2 && this.lineOfSight(mob.x, mob.y, mob.z, nearestX, nearestY, nearestZ);
-        if (!canReach) {
+        if (!canReach || staggered) {
           // out of reach or blocked: keep the swing ready
         } else if (!mob.isBoss && nearestD < 1.8 && mi.attackCd <= 0) {
           this.damagePlayer(nearestSid, mi.atk, mobId);
@@ -2677,11 +2917,49 @@ export class GameRoom extends Room<WorldState> {
           const ang = Math.random() * Math.PI * 2;
           const tx = mi.home.x + Math.cos(ang) * mi.wander * Math.random();
           const tz = mi.home.z + Math.sin(ang) * mi.wander * Math.random();
-          this.moveMob(mob, (tx - mob.x) * 0.15, (tz - mob.z) * 0.15);
+          this.moveMob(mob, (tx - mob.x) * 0.15, (tz - mob.z) * 0.15, mi.radius);
         }
       }
 
       mi.attackCd = Math.max(0, mi.attackCd - dt);
+    });
+  }
+
+  /**
+   * Bumping into a hostile mob hurts: a share of its attack, more from elites and bosses, then a
+   * shove away from it and a moment in which no other bump can land. Towns never hurt, and the
+   * raid boss never does (every point of its damage is one a player could have dodged).
+   */
+  private checkContact(
+    mob: MobState,
+    mi: InternalMob,
+    mobId: string,
+    eachNear: (x: number, z: number, r: number, cb: (p: { sid: string; x: number; y: number; z: number }) => void) => void,
+    now: number,
+  ) {
+    if (this.map.safeZone || (mob.isBoss && this.raid)) return;
+    const reach = mi.radius + PLAYER_BODY_RADIUS + CONTACT_REACH;
+    eachNear(mob.x, mob.z, reach, (p) => {
+      if (Math.abs(p.y - mob.y) > BODY_BLOCK_HEIGHT) return;
+      const dx = p.x - mob.x;
+      const dz = p.z - mob.z;
+      const d = Math.hypot(dx, dz);
+      if (d > reach) return;
+      const player = this.state.players.get(p.sid);
+      const internal = this.internals.get(p.sid);
+      if (!player || !internal || player.dead || (internal.contactUntil ?? 0) > now) return;
+      internal.contactUntil = now + CONTACT_INVULN_MS;
+      internal.knockUntil = now + KNOCKBACK_MS + 400;
+      const mul = CONTACT_DAMAGE_MUL * (mob.isElite ? CONTACT_ELITE_MUL : 1) * (mob.isBoss ? CONTACT_BOSS_MUL : 1);
+      this.damagePlayer(p.sid, mi.atk * mul, mobId);
+      // the swing is spent on the bump: no second hit straight after
+      mi.attackCd = Math.max(mi.attackCd, 0.8);
+      const len = d || 1;
+      const kx = d ? dx / len : Math.sin(player.yaw + Math.PI);
+      const kz = d ? dz / len : Math.cos(player.yaw + Math.PI);
+      this.clients
+        .find((c) => c.sessionId === p.sid)
+        ?.send("knockback", { x: kx * KNOCKBACK_DISTANCE * (mob.isBoss || mob.isElite ? 1.3 : 1), z: kz * KNOCKBACK_DISTANCE * (mob.isBoss || mob.isElite ? 1.3 : 1), ms: KNOCKBACK_MS, mobId });
     });
   }
 
@@ -2695,6 +2973,7 @@ export class GameRoom extends Room<WorldState> {
     dmg *= 1 - buffTotals(internal.progress.buffs, Date.now()).guardPct;
     dmg *= 1 - coreTotals(internal.progress.cores).takenPct;
     this.stopWork(this.clients.find((c) => c.sessionId === sessionId), internal, "Interrupted: you took a hit");
+    internal.hurtAt = Date.now();
     dmg = Math.max(1, Math.round(dmg * (100 / (100 + internal.defBonus * 5))));
     player.hp = Math.max(0, player.hp - dmg);
     player.anim = 3;

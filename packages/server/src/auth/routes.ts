@@ -19,6 +19,24 @@ const JWT_SECRET = process.env.JWT_SECRET || "lumerus-dev-secret";
 export interface TokenPayload {
   userId: string;
   email: string;
+  /** Issued at, in seconds. Set by the signer. */
+  iat?: number;
+}
+
+/** Shortest new password a reset accepts. */
+export const MIN_RESET_PASSWORD = 8;
+
+/**
+ * A login token that is still good: signed by us, for an account that still exists, and issued
+ * after the account's password last changed (a reset signs out every older session).
+ */
+export async function liveSession(token: string | undefined): Promise<TokenPayload | null> {
+  const payload = token ? verifyToken(token) : null;
+  if (!payload) return null;
+  const user = await prisma.user.findUnique({ where: { id: payload.userId }, select: { passwordChangedAt: true } });
+  if (!user) return null;
+  if (user.passwordChangedAt && (payload.iat ?? 0) * 1000 < user.passwordChangedAt.getTime()) return null;
+  return payload;
 }
 
 export function signToken(payload: TokenPayload): string {
@@ -50,9 +68,8 @@ export const authRouter = Router();
  */
 export async function account(req: Request, res: Response): Promise<TokenPayload | null> {
   const auth = req.headers.authorization;
-  const payload = auth?.startsWith("Bearer ") ? verifyToken(auth.slice(7)) : null;
-  const user = payload ? await prisma.user.findUnique({ where: { id: payload.userId }, select: { id: true } }) : null;
-  if (!payload || !user) {
+  const payload = await liveSession(auth?.startsWith("Bearer ") ? auth.slice(7) : undefined);
+  if (!payload) {
     res.status(401).json({ error: "Your session has expired. Log in again." });
     return null;
   }
@@ -68,13 +85,17 @@ authRouter.post("/register", safe(async (req, res) => {
     res.status(400).json({ error: "Invalid email or password (min 4 chars)" });
     return;
   }
+  if (req.body.agreed !== true) {
+    res.status(400).json({ error: "Confirm you're 13 or older and agree to the Terms and Privacy Policy to create an account." });
+    return;
+  }
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     res.status(409).json({ error: "Email already registered" });
     return;
   }
   const passwordHash = await bcrypt.hash(password, 10);
-  const user = await prisma.user.create({ data: { email, passwordHash } });
+  const user = await prisma.user.create({ data: { email, passwordHash, termsAcceptedAt: new Date() } });
   const token = signToken({ userId: user.id, email: user.email });
   res.json({ token, user: { id: user.id, email: user.email } });
 }));

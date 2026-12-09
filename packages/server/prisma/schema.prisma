@@ -18,6 +18,24 @@ model User {
   /// JSON list of cosmetic ids the account owns.
   cosmetics    String      @default("[]")
   purchases    Purchase[]
+  /// Set when the password changes; login tokens issued before it stop working.
+  passwordChangedAt DateTime?
+  passwordResets    PasswordReset[]
+  /// When the player agreed to the Terms and Privacy Policy and confirmed they are 13 or older, at sign-up.
+  termsAcceptedAt   DateTime?
+}
+
+/// A password reset link. Only a hash of its secret is stored, so the database alone cannot be used to reset anyone.
+model PasswordReset {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }
 
 /// One Stripe Checkout Session for a gem pack. Gems are credited once, when it turns "paid".
@@ -32,6 +50,8 @@ model Purchase {
   status    String   @default("pending") // pending | paid
   createdAt DateTime @default(now())
   paidAt    DateTime?
+  /// When the buyer asked for the gems at once and agreed that this ends the EU/UK 14-day right to cancel.
+  deliveryConsentAt DateTime?
 
   @@index([userId])
 }

@@ -4,6 +4,7 @@ import { ITEMS, type EquipSlot, type ItemDef } from "../items/defs.js";
 import type { AssistantState } from "../professions/assistant.js";
 import { normalizeCores, type CoreState } from "../raid/defs.js";
 import type { Worn } from "../cashshop/defs.js";
+import { normalizeBounties, type BountyState } from "../bounties/defs.js";
 
 /** Long-term character growth beyond level and gear. Stored as one JSON blob per character. */
 export interface CharacterProgress {
@@ -37,6 +38,10 @@ export interface CharacterProgress {
   sigils: number;
   /** Cash shop cosmetics this character has switched on. */
   worn: Worn;
+  /** The bounty board: today's and this week's progress. */
+  bounties: BountyState;
+  /** Bounty Marks, paid by bounties and spent at the Mark Exchange. */
+  marks: number;
 }
 
 export function normalizeProgress(raw: Partial<CharacterProgress> | null | undefined): CharacterProgress {
@@ -63,6 +68,8 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
     enchantCharges: Math.max(0, Math.min(30, Math.floor(raw?.enchantCharges ?? 0))),
     cores: normalizeCores(raw?.cores),
     sigils: Math.max(0, Math.floor(raw?.sigils ?? 0)),
+    bounties: normalizeBounties(raw?.bounties),
+    marks: Math.max(0, Math.floor(raw?.marks ?? 0)),
   };
 }
 

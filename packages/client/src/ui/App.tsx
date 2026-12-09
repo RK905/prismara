@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CLASS_LABELS, MAX_CHARS_PER_ACCOUNT, type ClassId, type Appearance } from "@lumerus/shared";
 import { EYE_COLORS, EYE_SHAPES, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, eyeColorOf, eyeShapeOf } from "../game/characters";
-import { SessionExpired, createCharacter, fetchMe, fetchWorldStats, login, register, type WorldStats } from "../net/api";
+import { ResetLinkExpired, SessionExpired, createCharacter, fetchMe, fetchWorldStats, login, register, requestPasswordReset, resetPassword, type WorldStats } from "../net/api";
 import { useStore } from "./store";
 import { GameView } from "./GameView";
 import { CharacterPreview } from "./CharacterPreview";
 import { Gallery } from "./Gallery";
 import { FullscreenIcon, useFullscreen } from "./fullscreen";
+import { LegalLink, LegalLinks } from "./legal";
 
 export function App() {
   const screen = useStore((s) => s.screen);
@@ -28,18 +29,32 @@ export function App() {
   return <AuthScreen />;
 }
 
+/** The secret in a password reset link, which lives after the # so it never reaches a server log. */
+function resetSecret() {
+  const m = location.hash.match(/^#reset=([A-Za-z0-9_-]+)/);
+  return m ? m[1] : null;
+}
+
 function AuthScreen() {
   const setAuth = useStore((s) => s.setAuth);
-  const [email, setEmail] = useState("hero@lumerus.local");
-  const [password, setPassword] = useState("lumerus");
+  const [view, setView] = useState<"login" | "forgot" | "reset">(() => (resetSecret() ? "reset" : "login"));
+  const [secret] = useState(resetSecret);
+  const [password2, setPassword2] = useState("");
+  const [sent, setSent] = useState("");
+  const [expired, setExpired] = useState(false);
+  const [email, setEmail] = useState(import.meta.env.DEV && !resetSecret() ? "hero@lumerus.local" : "");
+  const [password, setPassword] = useState(import.meta.env.DEV && !resetSecret() ? "lumerus" : "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Needed to create an account, not to log in. */
+  const [agreed, setAgreed] = useState(false);
 
   async function submit(mode: "login" | "register") {
+    if (mode === "register" && !agreed) return setError("Tick the box below to create an account.");
     setBusy(true);
     setError("");
     try {
-      const data = mode === "login" ? await login(email, password) : await register(email, password);
+      const data = mode === "login" ? await login(email, password) : await register(email, password, agreed);
       setAuth(data.token, data.user.email);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed");
@@ -47,6 +62,112 @@ function AuthScreen() {
       setBusy(false);
     }
   }
+
+  /** Leave the reset link behind: drop the secret from the address bar and history. */
+  function forgetLink() {
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  async function sendLink() {
+    setBusy(true);
+    setError("");
+    try {
+      setSent(await requestPasswordReset(email));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNewPassword() {
+    if (!secret) return;
+    if (password !== password2) return setError("The two passwords don't match.");
+    setBusy(true);
+    setError("");
+    try {
+      const data = await resetPassword(secret, password);
+      forgetLink();
+      setAuth(data.token, data.user.email);
+    } catch (e) {
+      if (e instanceof ResetLinkExpired) {
+        forgetLink();
+        setExpired(true);
+      }
+      setError(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const back = () => {
+    forgetLink();
+    setView("login");
+    setError("");
+    setSent("");
+    setExpired(false);
+    setPassword("");
+    setPassword2("");
+  };
+
+  if (view === "reset")
+    return (
+      <AuthFrame>
+        <h2>Choose a new password</h2>
+        {expired ? (
+          <>
+            <div className="error">{error}</div>
+            <button className="btn" onClick={() => (back(), setView("forgot"))}>
+              Send a new link
+            </button>
+          </>
+        ) : (
+          <form onSubmit={(e) => (e.preventDefault(), void saveNewPassword())}>
+            <div className="field">
+              <label>New password</label>
+              <input type="password" autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>Type it again</label>
+              <input type="password" autoComplete="new-password" value={password2} onChange={(e) => setPassword2(e.target.value)} />
+            </div>
+            <p className="auth-note">At least 8 characters. Saving it signs you out everywhere else.</p>
+            {error && <div className="error">{error}</div>}
+            <button className="btn" type="submit" disabled={busy || password.length < 8 || !password2}>
+              Save and log in
+            </button>
+          </form>
+        )}
+        <button className="link-btn" onClick={back}>
+          Back to login
+        </button>
+      </AuthFrame>
+    );
+
+  if (view === "forgot")
+    return (
+      <AuthFrame>
+        <h2>Forgot your password?</h2>
+        {sent ? (
+          <p className="auth-note big">{sent}</p>
+        ) : (
+          <form onSubmit={(e) => (e.preventDefault(), void sendLink())}>
+            <p className="auth-note">Enter the email you signed up with and we'll send you a link to choose a new password.</p>
+            <div className="field">
+              <label>Email</label>
+              <input type="email" autoComplete="email" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            {error && <div className="error">{error}</div>}
+            <button className="btn" type="submit" disabled={busy || !email.includes("@")}>
+              Send reset link
+            </button>
+          </form>
+        )}
+        <button className="link-btn" onClick={back}>
+          Back to login
+        </button>
+      </AuthFrame>
+    );
 
   return (
     <div className="auth-shell">
@@ -74,8 +195,32 @@ function AuthScreen() {
           <button className="btn secondary" disabled={busy} onClick={() => void submit("register")}>
             Create account
           </button>
+          <label className="agree">
+            <input type="checkbox" checked={agreed} onChange={(e) => (setAgreed(e.target.checked), setError(""))} />
+            <span>
+              New here? I'm 13 or older and agree to the <LegalLink to="terms">Terms of Service</LegalLink> and{" "}
+              <LegalLink to="privacy">Privacy Policy</LegalLink>.
+            </span>
+          </label>
+          <button className="link-btn" onClick={() => (setView("forgot"), setError(""), setSent(""))}>
+            Forgot password?
+          </button>
         </div>
         <WorldStatsStrip />
+        <LegalLinks />
+      </div>
+    </div>
+  );
+}
+
+function AuthFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="auth-shell">
+      <div>
+        <h1 className="brand">LUMERUS</h1>
+        <p className="tagline">Cube worlds. Corebound hearts. Adventure in your browser.</p>
+        <div className="panel">{children}</div>
+        <LegalLinks />
       </div>
     </div>
   );
@@ -192,6 +337,7 @@ function CharsScreen() {
             Start
           </button>
         </footer>
+        <LegalLinks className="lobby-legal" />
       </aside>
     </div>
   );
