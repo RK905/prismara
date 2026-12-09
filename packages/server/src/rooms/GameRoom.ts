@@ -104,6 +104,7 @@ import {
   MOUNTS,
   MOUNT_LEVEL,
   enchantBlocker,
+  maxEnchantFor,
   enchantCost,
   gearTotalsEnchanted,
   normalizeProgress,
@@ -612,7 +613,11 @@ export class GameRoom extends Room<WorldState> {
       eyes: 0,
       outfit: 0,
     });
-    const inventory = parseJson<InventorySlot[]>(character.inventory, []);
+    const inventory = parseJson<InventorySlot[]>(character.inventory, []).map((s) => {
+      const ench = Math.floor(Number(s.enchant) || 0);
+      const top = maxEnchantFor(ITEMS[s.itemId]);
+      return ench > 0 && top > 0 ? { itemId: s.itemId, qty: s.qty, enchant: Math.min(ench, top) } : { itemId: s.itemId, qty: s.qty };
+    });
     const equipment = parseJson<Equipment>(character.equipment, {});
     const quests = parseJson<QuestState>(character.quests, {});
     const classId = character.classId as ClassId;
@@ -1560,7 +1565,8 @@ export class GameRoom extends Room<WorldState> {
       return;
     }
     const level = internal.progress.enchants[slot] || 0;
-    const cost = enchantCost(level);
+    const item = ITEMS[internal.equipment[slot] ?? ""];
+    const cost = enchantCost(level, item);
     // charges are spent on this attempt whether it lands or not
     const spend = Math.min(usefulCharges(level, internal.progress.enchantCharges), Math.max(0, Math.floor(Number(rawCharges) || 0)));
     const chance = enchantChance(level, spend);
@@ -1569,11 +1575,11 @@ export class GameRoom extends Room<WorldState> {
     this.takeItems(internal, ENCHANT_DUST, cost.dust);
     internal.progress.enchantCharges -= spend;
     const success = Math.random() * 100 < chance;
-    const label = `${slot[0].toUpperCase()}${slot.slice(1)}`;
+    const label = item?.name ?? `${slot[0].toUpperCase()}${slot.slice(1)}`;
     if (success) {
       internal.progress.enchants[slot] = level + 1;
       this.recalcEquipment(player, internal);
-      client.send("notice", { text: `${label} slot enchanted to +${level + 1}` });
+      client.send("notice", { text: `${label} enchanted to +${level + 1}` });
     } else {
       // a failed attempt never damages or destroys anything; it banks a charge toward a later try
       internal.progress.enchantCharges = Math.min(ENCHANT_CHARGE_CAP, internal.progress.enchantCharges + 1);
@@ -1593,7 +1599,7 @@ export class GameRoom extends Room<WorldState> {
     // the client names the item it means, so a bag that shifted under a click can't cost the wrong one
     if (!slot || slot.itemId !== itemId) return;
     const def = ITEMS[slot.itemId];
-    const dust = dismantleYield(def);
+    const dust = dismantleYield(def, slot.enchant ?? 0);
     if (!dust) return client.send("notice", { text: "That can't be dismantled" });
     const hasDust = internal.inventory.some((s) => s.itemId === ENCHANT_DUST);
     slot.qty -= 1;
@@ -2184,18 +2190,29 @@ export class GameRoom extends Room<WorldState> {
   }
 
   /** Returns false when the bag had no room. */
-  private addItem(internal: InternalPlayer, itemId: string, qty: number): boolean {
+  private addItem(internal: InternalPlayer, itemId: string, qty: number, enchant = 0): boolean {
     const def = ITEMS[itemId];
     if (!def) return false;
     if (def.stackable) {
-      const existing = internal.inventory.find((s) => s.itemId === itemId);
-      if (existing) {
-        existing.qty = Math.min(def.maxStack, existing.qty + qty);
-        return true;
+      // top up stacks that have room first; only what's left over needs a new slot
+      let left = qty;
+      for (const s of internal.inventory) {
+        if (left <= 0) break;
+        if (s.itemId !== itemId || s.qty >= def.maxStack) continue;
+        const put = Math.min(left, def.maxStack - s.qty);
+        s.qty += put;
+        left -= put;
       }
+      while (left > 0) {
+        if (internal.inventory.length >= 40) return false;
+        const put = Math.min(left, def.maxStack);
+        internal.inventory.push({ itemId, qty: put });
+        left -= put;
+      }
+      return true;
     }
     if (internal.inventory.length >= 40) return false;
-    internal.inventory.push({ itemId, qty });
+    internal.inventory.push(enchant > 0 ? { itemId, qty, enchant } : { itemId, qty });
     return true;
   }
 
@@ -2258,9 +2275,13 @@ export class GameRoom extends Room<WorldState> {
       return;
     }
     const prev = internal.equipment[def.slot];
+    const prevEnchant = internal.progress.enchants[def.slot] || 0;
     internal.equipment[def.slot] = item.itemId;
+    if (item.enchant) internal.progress.enchants[def.slot] = item.enchant;
+    // an empty slot enchanted under the old slot rules hands its level to the first item put in it
+    else if (prev || !prevEnchant) delete internal.progress.enchants[def.slot];
     internal.inventory.splice(slot, 1);
-    if (prev) this.addItem(internal, prev, 1);
+    if (prev) this.addItem(internal, prev, 1, prevEnchant);
     this.recalcEquipment(player, internal);
     this.showGear(player, internal.equipment, internal.progress.worn, internal.cosmetics);
     client.send("inventory", {
@@ -2268,6 +2289,7 @@ export class GameRoom extends Room<WorldState> {
       equipment: internal.equipment,
       shards: player.shards,
     });
+    client.send("progress", internal.progress);
   }
 
   private handleUnequip(
@@ -2282,8 +2304,9 @@ export class GameRoom extends Room<WorldState> {
       client.send("notice", { text: "Your bag is full" });
       return;
     }
-    this.addItem(internal, itemId, 1);
+    this.addItem(internal, itemId, 1, internal.progress.enchants[equipSlot] || 0);
     delete internal.equipment[equipSlot];
+    delete internal.progress.enchants[equipSlot];
     this.recalcEquipment(player, internal);
     this.showGear(player, internal.equipment, internal.progress.worn, internal.cosmetics);
     client.send("inventory", {
@@ -2291,6 +2314,7 @@ export class GameRoom extends Room<WorldState> {
       equipment: internal.equipment,
       shards: player.shards,
     });
+    client.send("progress", internal.progress);
   }
 
   private recalcEquipment(player: PlayerState, internal: InternalPlayer) {

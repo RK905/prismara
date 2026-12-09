@@ -1077,6 +1077,16 @@ kbd {
   -webkit-text-stroke: 3px var(--ink);
   paint-order: stroke fill;
 }
+.bag-ench {
+  position: absolute;
+  left: 3px;
+  top: 1px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #ffe27a;
+  -webkit-text-stroke: 3px var(--ink);
+  paint-order: stroke fill;
+}
 .bag-footer { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-weight: 800; font-size: 0.85rem; color: #ffe27a; }
 
 /* ── dialogue ─────────────────────────────────────── */
