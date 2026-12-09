@@ -111,6 +111,8 @@ import { WorldMap } from "./WorldMap";
 import { PartyFrames } from "./PartyFrames";
 import { Bounties } from "./Bounties";
 import type { ClientMessage } from "@lumerus/shared";
+import { PhotoMode } from "./PhotoMode";
+import { Tutorial, tutorialWanted } from "./Tutorial";
 import { CashShop, Countdown, GemIcon } from "./CashShop";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
@@ -291,6 +293,11 @@ export function GameView() {
   }, [bountyOpen, setShowBounty]);
   /** The menu and the chat fold away on small screens; these open them. */
   const [menuOpen, setMenuOpen] = useState(false);
+  /** Photo mode: HUD hidden, camera free. */
+  const [photo, setPhoto] = useState(false);
+  /** The guided first steps, for new characters. */
+  const [tutorial, setTutorial] = useState(false);
+  const tutorialChecked = useRef(false);
   // a click anywhere else, or Escape, puts the menu away
   useEffect(() => {
     if (!menuOpen) return;
@@ -379,7 +386,13 @@ export function GameView() {
     if (import.meta.env.DEV) (window as any).__world = world;
     void world.connect(token, characterId, "solhaven");
     const id = setInterval(() => {
-      setVitals(world.getLocalVitals());
+      const v = world.getLocalVitals();
+      setVitals(v);
+      // once the character is in and its level known, decide whether to coach them
+      if (v.name && !tutorialChecked.current) {
+        tutorialChecked.current = true;
+        setTutorial(tutorialWanted(characterId, v.level));
+      }
       setHud(world.getHudInfo());
     }, 60);
     return () => {
@@ -442,6 +455,12 @@ export function GameView() {
         setShowMusic(false);
       }
       if (e.code === "KeyT") setShowTailor((v) => !v);
+      // P also accepts a party invite, so it only opens photo mode when none is waiting
+      if (e.code === "KeyP" && !useStore.getState().partyInvite) {
+        setPanel(null);
+        setMenuOpen(false);
+        setPhoto((v) => !v);
+      }
       if (e.code === "KeyN") setShowMap((v) => !v);
       if (e.code === "KeyM") {
         setShowMusic((v) => !v);
@@ -599,8 +618,12 @@ export function GameView() {
   const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotalsEnchanted(equipment, progress.enchants) };
 
   return (
-    <div className={`game-root mode-${inputMode} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""}`}>
+    <div className={`game-root mode-${inputMode} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""} ${photo ? "photo-mode" : ""}`}>
       <canvas ref={canvasRef} />
+      {tutorial && !dead && (
+        <Tutorial world={worldRef.current} charId={characterId} touch={inputMode === "touch"} showMap={showMap} showInv={showInv} onClose={() => setTutorial(false)} />
+      )}
+      {photo && <PhotoMode world={worldRef.current} touch={inputMode === "touch"} onExit={() => setPhoto(false)} />}
       {inputMode === "touch" && !dead && (
         <TouchControls
           world={worldRef.current}
@@ -737,6 +760,21 @@ export function GameView() {
               <path d="M8.500 3 4 5.500 1.500 10l3.300 1.800L6 10.200V21h12V10.200l1.200 1.600L22.500 10 20 5.500 15.500 3a3.500 3.500 0 0 1-7 0z" />
             </svg>
             <Hint k="T" />
+          </button>
+          <button
+            className="menu-btn"
+            onClick={() => {
+              setPanel(null);
+              setPhoto(true);
+            }}
+            title="Photo mode (P)"
+            data-label="Photo"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinejoin="round">
+              <path d="M3 8h3.500l2-3h7l2 3H21v11H3z" />
+              <circle cx="12" cy="13" r="3.600" />
+            </svg>
+            <Hint k="P" />
           </button>
           <button
             className={`menu-btn ${showGuild ? "on" : ""}`}
@@ -2002,7 +2040,7 @@ export function GameView() {
           })()}
 
         {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
-        {showCash && <CashShop send={sendToWorld} onClose={() => setShowCash(false)} />}
+        {showCash && <CashShop send={sendToWorld} tryOn={(ids) => worldRef.current?.setTryOn(ids)} onClose={() => setShowCash(false)} />}
         {showBounty && <Bounties send={sendToWorld} onClose={() => setShowBounty(false)} />}
         {showMap && <WorldMap here={mapId} subtitles={MAP_SUBTITLES} gearScore={gearScore(equipment, progress.enchants)} onClose={() => setShowMap(false)} />}
 

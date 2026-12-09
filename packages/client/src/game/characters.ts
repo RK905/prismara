@@ -1777,6 +1777,9 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
  * Floating name label. Outlined text (no box) reads cleaner over a busy world.
  * Mob tags carry a small HP bar; call sprite.userData.setHp(0..1) to update.
  */
+/** Name tags and labels live on their own layer, so photo mode can hide them all at once. */
+export const TAG_LAYER = 1;
+
 export function makeNameTag(
   name: string,
   opts: { style: TagStyle; title?: string; level?: number; hpBar?: boolean }
@@ -1834,6 +1837,7 @@ export function makeNameTag(
   draw(1);
 
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, fog: false }));
+  sprite.layers.set(TAG_LAYER);
   sprite.renderOrder = 10;
   const scale = opts.style === "boss" ? 3.4 : 2.6;
   sprite.scale.set(scale, scale * (160 / 512), 1);
