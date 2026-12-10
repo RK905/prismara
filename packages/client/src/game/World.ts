@@ -688,6 +688,18 @@ export class World {
       this.buildMinimapBase();
     });
 
+    // several blocks at once (a dungeon seal coming down): one rebuild for the lot
+    room.onMessage("voxels", (msg: { changes: { x: number; y: number; z: number; id: number }[] }) => {
+      if (!this.map) return;
+      const s = this.map.size;
+      for (const { x, y, z, id } of msg.changes ?? []) {
+        if (x < 0 || y < 0 || z < 0 || x >= s.x || y >= s.y || z >= s.z) continue;
+        this.map.voxels[y * s.x * s.z + z * s.x + x] = id;
+      }
+      this.rebuildTerrain();
+      this.buildMinimapBase();
+    });
+
     room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string; channel?: number; atSpawn?: boolean }) => {
       const { token: t, selectedCharacterId } = useStore.getState();
       if (!t || !selectedCharacterId) return;

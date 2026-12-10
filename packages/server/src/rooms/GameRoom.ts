@@ -180,6 +180,7 @@ import {
   coreBuyBlocker,
   coreTotals,
   isRaidMap,
+  MOB_NAMES,
   mobRadius,
   pushOutOf,
   PLAYER_BODY_RADIUS,
@@ -289,7 +290,16 @@ interface InternalMob {
   radius: number;
   /** Reeling from a hit: no chasing and no swinging until then. */
   staggerUntil?: number;
+  /** Called in by a dungeon boss: hunts across the whole room, drops nothing, goes when the boss resets. */
+  summoned?: boolean;
+  /** Dungeon boss: last time a living player was in reach, waves of adds already called (bits), and enraged. */
+  engagedAt?: number;
+  wavesDone?: number;
+  enraged?: boolean;
 }
+
+/** A dungeon boss with nobody in reach this long heals to full and starts over. */
+const BOSS_LEASH_MS = 10_000;
 
 /** Party finder listings, shared by every map room in this server process. */
 const lfgBoard = new Map<string, LfgListing>();
@@ -1310,6 +1320,76 @@ export class GameRoom extends Room<WorldState> {
     return y;
   }
 
+  /** Seals whose room is cleared come down: the blocks go, and everyone inside is told. */
+  private openedSeals = new Set<string>();
+  private checkSeals() {
+    const size = this.map.size;
+    for (const seal of this.map.seals ?? []) {
+      if (this.openedSeals.has(seal.id)) continue;
+      if (!seal.mobs.every((id) => this.state.mobs.get(id)?.alive === false)) continue;
+      this.openedSeals.add(seal.id);
+      const changes: { x: number; y: number; z: number; id: number }[] = [];
+      const b = seal.box;
+      for (let y = b.y0; y <= b.y1; y++)
+        for (let z = b.z0; z <= b.z1; z++)
+          for (let x = b.x0; x <= b.x1; x++) {
+            this.map.voxels[y * size.x * size.z + z * size.x + x] = 0;
+            changes.push({ x, y, z, id: 0 });
+          }
+      this.broadcast("voxels", { changes });
+      this.pushChat("system", "System", seal.text);
+    }
+  }
+
+  /**
+   * A dungeon boss's script: waves of adds as its health drops, an enrage near the end, and a reset
+   * to full when nobody has been in reach for a while (a wipe, or a party that walked off).
+   * True when the boss just reset and has nothing more to do this tick.
+   */
+  private bossPhases(mob: MobState, mobId: string, mi: InternalMob, eachNear: (x: number, z: number, r: number, cb: (p: { sid: string }) => void) => void, now: number): boolean {
+    const def = this.map.spawns.find((s) => s.id === mobId);
+    if (!def) return false;
+    let engaged = false;
+    eachNear(mob.x, mob.z, 18, () => (engaged = true));
+    if (engaged || mi.engagedAt === undefined) mi.engagedAt = now;
+
+    if (!engaged && now - mi.engagedAt > BOSS_LEASH_MS && (mob.hp < mob.maxHp || mi.wavesDone)) {
+      mob.hp = mob.maxHp;
+      mob.x = mi.home.x;
+      mob.y = mi.home.y;
+      mob.z = mi.home.z;
+      mob.telegraph = 0;
+      mi.telegraphSkill = 0;
+      mi.targetId = null;
+      mi.wavesDone = 0;
+      mi.enraged = false;
+      for (const wave of def.adds ?? [])
+        for (const add of wave.spawns) {
+          this.state.mobs.delete(add.id);
+          this.mobInternals.delete(add.id);
+        }
+      this.pushChat("system", "System", `The ${MOB_NAMES[mob.type] ?? "boss"} recovers its strength.`);
+      return true;
+    }
+
+    const pct = mob.hp / mob.maxHp;
+    (def.adds ?? []).forEach((wave, i) => {
+      if (pct >= wave.belowPct || ((mi.wavesDone ?? 0) & (1 << i))) return;
+      mi.wavesDone = (mi.wavesDone ?? 0) | (1 << i);
+      for (const add of wave.spawns) {
+        this.spawnMob(add);
+        const ai = this.mobInternals.get(add.id);
+        if (ai) ai.summoned = true;
+      }
+      this.pushChat("system", "System", wave.text);
+    });
+    if (def.enrageBelowPct && !mi.enraged && pct < def.enrageBelowPct) {
+      mi.enraged = true;
+      this.pushChat("system", "System", `The ${MOB_NAMES[mob.type] ?? "boss"} is enraged!`);
+    }
+    return false;
+  }
+
   private killMob(mobId: string, killerSessionId: string) {
     const mob = this.state.mobs.get(mobId);
     const mi = this.mobInternals.get(mobId);
@@ -1322,6 +1402,7 @@ export class GameRoom extends Room<WorldState> {
     mi.deadAt = Date.now();
     mi.targetId = null;
     tally("monstersSlain");
+    this.checkSeals();
 
     // XP, shards and quest credit: shared with party members close by, with a bonus for grouping
     const sharers = this.killSharers(killerSessionId, mob);
@@ -1344,7 +1425,7 @@ export class GameRoom extends Room<WorldState> {
 
     // Drops: a party's kill is the party's loot for a little while
     const partyId = partyIdOf(internal.characterId);
-    for (const drop of rollDrops(mi.type)) {
+    for (const drop of mi.summoned ? [] : rollDrops(mi.type)) {
       const id = this.spawnDrop(drop.itemId, drop.qty, mob.x, mob.y, mob.z);
       if (partyId) this.dropLocks.set(id, { partyId, until: Date.now() + PARTY_LOOT_LOCK_MS });
     }
@@ -2992,6 +3073,9 @@ export class GameRoom extends Room<WorldState> {
         return;
       }
 
+      // a dungeon boss keeps its own clock even while asleep: left alone, it heals and starts over
+      if (mob.isBoss && !this.raid && this.bossPhases(mob, mobId, mi, eachNear, now)) return;
+
       // With nobody in sight the mob sleeps: no wandering, no chasing, nothing to send. Checked twice a second.
       if (mi.awake === undefined || (this.state.tick + mob.nid) % 10 === 0) {
         let someone = false;
@@ -3003,7 +3087,7 @@ export class GameRoom extends Room<WorldState> {
       if (!mi.awake) return;
 
       // Find nearest player within reach
-      const aggro = mob.isBoss ? 18 : 10;
+      const aggro = mob.isBoss ? 18 : mi.summoned ? 40 : 10;
       let nearestSid: string | null = null;
       let nearestD = 999;
       let nearestX = 0;
@@ -3030,7 +3114,7 @@ export class GameRoom extends Room<WorldState> {
           const dx = nearestX - mob.x;
           const dz = nearestZ - mob.z;
           const len = Math.sqrt(dx * dx + dz * dz) || 1;
-          const speed = mob.isBoss ? 3.2 : 2.6;
+          const speed = mob.isBoss ? (mi.enraged ? 3.8 : 3.2) : 2.6;
           this.moveMob(mob, (dx / len) * speed * dt, (dz / len) * speed * dt, mi.radius);
         }
 
@@ -3040,7 +3124,7 @@ export class GameRoom extends Room<WorldState> {
             mob.telegraph = 1 + Math.floor(Math.random() * 3);
             mob.telegraphUntil = now + 1400;
             mi.telegraphSkill = mob.telegraph;
-            mi.attackCd = 2.5;
+            mi.attackCd = mi.enraged ? 1.5 : 2.5;
             this.broadcast("telegraph", {
               mobId,
               kind: mob.telegraph,
@@ -3081,7 +3165,7 @@ export class GameRoom extends Room<WorldState> {
           // the Seraph never swings: with no healers, every point of its damage has to be one a player could have dodged
         } else if (mob.isBoss && nearestD < 2.2 && mi.attackCd <= 0 && !mob.telegraph) {
           this.damagePlayer(nearestSid, mi.atk, mobId);
-          mi.attackCd = 1.6;
+          mi.attackCd = mi.enraged ? 1.2 : 1.6;
         }
       } else {
         // Wander

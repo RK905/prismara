@@ -127,7 +127,7 @@ const MAP_SUBTITLES: Record<string, string> = {
   hollow_prism: "Dungeon · Party of up to 4",
   emberfall: "Field · Recommended Lv 8–14",
   frostmere: "Field · Recommended Lv 14–20",
-  cinder_vault: "Dungeon · Recommended Lv 12+ · Party of up to 4",
+  cinder_vault: "Dungeon · Lv 12–14 · Built for a party of 4",
   glass_cathedral: "Raid · Exactly 10 players · Once a week",
   midnight_plaza: "New Year's Eve · The ball drops at midnight Eastern",
 };
