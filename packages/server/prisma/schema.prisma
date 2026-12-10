@@ -23,6 +23,8 @@ model User {
   /// Set when the password changes; login tokens issued before it stop working.
   passwordChangedAt DateTime?
   passwordResets    PasswordReset[]
+  /// A guest account: made by "Play now", with no email or password yet. Saving it sets both.
+  guest             Boolean   @default(false)
   /// When the player agreed to the Terms and Privacy Policy and confirmed they are 13 or older, at sign-up.
   termsAcceptedAt   DateTime?
   /// This account's invite link code. Made the first time the player opens the Friends tab.

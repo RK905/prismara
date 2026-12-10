@@ -115,6 +115,7 @@ import type { ClientMessage } from "@lumerus/shared";
 import { PhotoMode } from "./PhotoMode";
 import { AchievementBanner, Achievements } from "./Achievements";
 import { Tutorial, tutorialWanted } from "./Tutorial";
+import { SaveAccount } from "./SaveAccount";
 import { CashShop, type CashTab, Countdown, GemIcon } from "./CashShop";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 
@@ -565,6 +566,18 @@ export function GameView() {
     ctx.fill();
   }, [look]);
 
+  /** Guests are nudged to save once the game has its hooks in (level 3), and can at any time from the frame. */
+  const guest = useStore((s) => s.guest);
+  const [savingAccount, setSavingAccount] = useState(false);
+  useEffect(() => {
+    if (!guest || vitals.level !== 3) return;
+    const key = `lumerus.saveNudge.${characterId}`;
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, "1");
+    useStore.getState().showToast("You're playing as a guest. Save your progress so you can't lose it.");
+    useStore.getState().pushChat({ channel: "system", from: "System", text: "Guest accounts live only in this browser. Tap “Save your progress” under your name to add an email.", at: Date.now() });
+  }, [guest, vitals.level, characterId]);
+
   const skills = useMemo(
     () => (CLASSES[vitals.classId]?.skills || []).map((s) => rankedSkill(s, progress.skillRanks[s.id] || 0)),
     [vitals.classId, progress.skillRanks]
@@ -701,6 +714,11 @@ export function GameView() {
                 {dailyReady && <span className="menu-badge">!</span>}
               </button>
             </div>
+            {guest && vitals.level >= 2 && (
+              <button className="pf-save" onClick={() => setSavingAccount(true)} title="Your guest account lives only in this browser">
+                Guest · Save your progress
+              </button>
+            )}
             <div className="pf-bars">
               <span className="hp">
                 <i style={{ width: `${hpPct}%` }} />
@@ -2115,6 +2133,7 @@ export function GameView() {
         {showBounty && <Bounties send={sendToWorld} onClose={() => setShowBounty(false)} />}
         {showAchieve && <Achievements send={sendToWorld} level={vitals.level} onClose={() => setShowAchieve(false)} />}
         <AchievementBanner onOpen={() => setShowAchieve(true)} />
+        {savingAccount && <SaveAccount onClose={() => setSavingAccount(false)} />}
         {showMap && <WorldMap here={mapId} subtitles={MAP_SUBTITLES} gearScore={gearScore(equipment, progress.enchants)} onClose={() => setShowMap(false)} />}
 
         {/* ── what F will place ────────────────────────── */}

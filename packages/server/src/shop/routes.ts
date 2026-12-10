@@ -26,6 +26,9 @@ shopRouter.post(
   safe(async (req, res) => {
     const me = await account(req, res);
     if (!me) return;
+    // a guest's gems would be lost with the browser's storage: save the account first
+    const buyer = await prisma.user.findUnique({ where: { id: me.userId }, select: { guest: true } });
+    if (buyer?.guest) return res.status(403).json({ error: "Save your account with an email first, so your gems can't be lost." });
     if (!stripe || !paymentsReady()) return res.status(503).json({ error: "Buying gems is not switched on yet." });
     const pack = GEM_PACKS.find((p) => p.id === req.body?.packId);
     if (!pack) return res.status(400).json({ error: "No such gem pack" });
