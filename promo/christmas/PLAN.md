@@ -38,11 +38,30 @@ Bring new players to **play.lumerus.app** in December, and turn some of them int
 
 ## Measure
 
+- **The stats page**, https://play.lumerus.app/stats.html (log in to the game first with the admin account): visitors per source, and how many reach Play now, a character, level 3 and the next day. Every link in a post carries a `?ref=` tag, so each site shows up as its own source.
 - New accounts per day
 - Gem purchases in Stripe
 - Views and click-through per video on YouTube
 - Comments, likes and subscribers gained per video (YouTube Studio)
 - Feature ideas from the community Short: tally them in a list after a week
+
+## Tagged links
+
+Use the link for the site you post on, so the stats page can tell them apart. The tag is removed from the address bar once the page has read it.
+
+| Where | Link |
+|-------|------|
+| YouTube (descriptions, pinned comments) | https://play.lumerus.app/?ref=youtube |
+| TikTok (profile link) | https://play.lumerus.app/?ref=tiktok |
+| Instagram (profile link) | https://play.lumerus.app/?ref=instagram |
+| Reddit | https://play.lumerus.app/?ref=reddit |
+| X / Bluesky | https://play.lumerus.app/?ref=x and https://play.lumerus.app/?ref=bluesky |
+| Discord (your server, other servers) | https://play.lumerus.app/?ref=discord |
+| itch.io page | https://play.lumerus.app/?ref=itch |
+
+The QR code on the end cards links to the plain address, so a scan counts as "direct".
+
+Captions for TikTok, Instagram and Reddit are in [CAPTIONS.md](CAPTIONS.md).
 
 ---
 
@@ -52,7 +71,7 @@ Before each post:
 
 - [ ] Everything the video shows is live on play.lumerus.app today. Open the game and check: Nan Holly by the tree and the Yule mobs in Sunveil (trailer, Short 1); the three cosmetics for sale in the cash shop with payments on (trailer, Short 2); the Midnight Herald in Solhaven (Short 3).
 - [ ] Payments are switched on in production before posting anything that shows the cosmetics (trailer, Short 2, the "last chance" reminder).
-- [ ] Title, description and tags pasted from this file. The description carries https://play.lumerus.app, and no prices.
+- [ ] Title, description and tags pasted from this file. The description carries the tagged link for that site (see "Tagged links" below), and no prices.
 - [ ] The trailer gets `lumerus-xmas-trailer-thumb.jpg` as its custom thumbnail. Each Short gets a frame chosen in YouTube's own picker.
 - [ ] Shorts are uploaded as vertical videos under 60 seconds, so YouTube files them as Shorts.
 - [ ] Watch the published video once on a phone: the captions, the end card and the QR code are all clear of YouTube's own buttons.
@@ -82,7 +101,7 @@ Want to dress up? The Santa Suit, a Reindeer mount and your own Personal Snowfal
 
 Then ring in the new year together: the crystal ball drops at midnight Eastern on Midnight Plaza.
 
-Play free: https://play.lumerus.app
+Play free: https://play.lumerus.app/?ref=youtube
 
 Which Christmas outfit are you going for? Tell us in the comments, and subscribe to follow along!
 ```
@@ -101,7 +120,7 @@ Free Christmas event in a browser MMO 🎄 #Shorts
 ```
 Somebody stole the Yule! Beat Jolly Slimes, Gingerbrutes and The Coalheart, and earn the Yulekeeper set in Lumerus's free Christmas quest line. Free, in your browser, no download.
 
-Play: https://play.lumerus.app
+Play: https://play.lumerus.app/?ref=youtube
 What's your class? Tell us in the comments!
 ```
 
@@ -121,7 +140,7 @@ Santa Suit, Reindeer and your own snowfall ❄️ #Shorts
 ```
 Get festive in Lumerus: the Santa Suit, a Reindeer to ride, and a Personal Snowfall that follows you everywhere. In the shop through December 30th, and yours to keep. Cosmetic only.
 
-Play free in your browser: https://play.lumerus.app
+Play free in your browser: https://play.lumerus.app/?ref=youtube
 Santa or reindeer? Tell us in the comments!
 ```
 
@@ -141,7 +160,7 @@ Ring in 2027 together: the New Year's ball drop in Lumerus #Shorts
 ```
 On New Year's Eve, talk to the Midnight Herald in Solhaven and head to Midnight Plaza. The crystal ball drops at midnight Eastern (12:00am ET, January 1st). See you there!
 
-Play free in your browser: https://play.lumerus.app
+Play free in your browser: https://play.lumerus.app/?ref=youtube
 Where are you watching the ball drop from? Tell us in the comments!
 ```
 
@@ -161,7 +180,7 @@ What should we add to Lumerus next? Tell us 👇 #Shorts
 ```
 We're building Lumerus, a free MMO in your browser, together with our players. What should we add next? A new zone, a new class, a tougher boss, or something we haven't thought of? Tell us in the comments!
 
-Play free: https://play.lumerus.app
+Play free: https://play.lumerus.app/?ref=youtube
 ```
 
 **Tags**
@@ -199,7 +218,7 @@ Meet the Bladewarden, the melee tank / DPS of Lumerus: a free MMO you play right
 
 Skills: Core Slash, Prism Cleave, Shatter Smash, Aegis Guard, Ward Dash.
 
-Play free: https://play.lumerus.app
+Play free: https://play.lumerus.app/?ref=youtube
 
 Which class are you playing first? Tell us in the comments, and subscribe for the other classes!
 ```
