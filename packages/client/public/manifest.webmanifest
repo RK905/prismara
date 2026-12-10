@@ -1,0 +1,19 @@
+{
+  "name": "Lumerus",
+  "short_name": "Lumerus",
+  "description": "A free cube-world MMO. Pick a class, fight with friends, fish, build a house and raid.",
+  "id": "/",
+  "start_url": "/?ref=app",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#1d1438",
+  "theme_color": "#1d1438",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

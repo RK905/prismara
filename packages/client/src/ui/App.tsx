@@ -9,6 +9,7 @@ import { Gallery } from "./Gallery";
 import { FullscreenIcon, useFullscreen } from "./fullscreen";
 import { LegalLink, LegalLinks } from "./legal";
 import { SaveAccount } from "./SaveAccount";
+import { InstallButton } from "./install";
 
 /** An invite link (?invite=CODE) is kept until an account is made, and taken out of the address bar. */
 const INVITE_KEY = "lumerus.invite";
@@ -281,6 +282,7 @@ function AuthScreen() {
             Forgot password?
           </button>
         </div>
+        <InstallButton className="link-btn install-btn on-dark" />
         <WorldStatsStrip />
         <LegalLinks />
       </div>
@@ -424,6 +426,7 @@ function CharsScreen() {
             Start
           </button>
         </footer>
+        <InstallButton />
         <LegalLinks className="lobby-legal" />
       </aside>
       {saving && <SaveAccount onClose={() => setSaving(false)} />}
