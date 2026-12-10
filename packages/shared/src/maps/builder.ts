@@ -38,6 +38,22 @@ export interface MobSpawnDef {
   shards: number;
   isBoss?: boolean;
   isElite?: boolean;
+  /** A dungeon boss calls these in once each, when its health first drops below `belowPct` (0..1). */
+  adds?: { belowPct: number; text: string; spawns: MobSpawnDef[] }[];
+  /** Below this share of its health a dungeon boss winds up faster and moves quicker. */
+  enrageBelowPct?: number;
+}
+
+/**
+ * A wall of blocks across a doorway that stays until every mob in `mobs` is dead: a dungeon's
+ * rooms have to be cleared in order. Opened once per instance; a fresh instance starts sealed.
+ */
+export interface SealDef {
+  id: string;
+  mobs: string[];
+  box: { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number };
+  /** Shown to everyone inside when it opens. */
+  text: string;
 }
 
 export interface MapDef {
@@ -53,6 +69,8 @@ export interface MapDef {
   /** Gathering nodes, if the map has any. */
   nodes?: { id: string; type: string; position: Vec3 }[];
   safeZone: boolean;
+  /** Doorways that open as rooms are cleared (dungeons). */
+  seals?: SealDef[];
 }
 
 export function idx(map: MapDef, x: number, y: number, z: number): number {
