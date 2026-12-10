@@ -267,6 +267,19 @@ export function partyMemberPresence(characterId: string, memberId: string): Part
   return online.get(memberId) ?? null;
 }
 
+/** Where an online character is, if they are online. */
+export function presenceOf(characterId: string): PartyPresence | null {
+  return online.get(characterId) ?? null;
+}
+
+/** An online character by name, ignoring case. */
+export function findOnline(name: string): { characterId: string; presence: PartyPresence } | null {
+  const want = String(name ?? "").trim().toLowerCase();
+  if (!want) return null;
+  for (const [characterId, presence] of online) if (presence.player.name.toLowerCase() === want) return { characterId, presence };
+  return null;
+}
+
 /* ------------------------------------------------------------------ tick */
 
 // health bars, levels and locations, at most twice a second and only when something changed;

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { NOTHING_WORN, normalizeProgress, type CashShopState, type SeasonTheme } from "@lumerus/shared";
 import { coarsePointer, type InputMode } from "../game/input";
-import type { QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, PartyInfo, RaidRecap, RaidStatus } from "@lumerus/shared";
+import type { HomeInfo, QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, PartyInfo, RaidRecap, RaidStatus } from "@lumerus/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -91,6 +91,18 @@ interface AppState {
   /** Item chosen to place while building; null means the first placeable thing in the bag. */
   buildItem: string | null;
   setBuildItem: (id: string | null) => void;
+  /** Building with the mouse: a preview block follows the pointer, clicks place and break. */
+  buildMode: boolean;
+  setBuildMode: (on: boolean) => void;
+  /** On a touch screen, taps in build mode break instead of place. */
+  buildErase: boolean;
+  setBuildErase: (on: boolean) => void;
+  /** The Homestead you are in, whose it is and who may come in; null anywhere else. */
+  home: HomeInfo | null;
+  setHome: (h: HomeInfo | null) => void;
+  /** Someone asked you over to their home. */
+  homeInvite: { ownerId: string; from: string } | null;
+  setHomeInvite: (i: { ownerId: string; from: string } | null) => void;
   party: PartyInfo | null;
   /** Someone from the party finder asking to be invited. */
   partyAsk: { from: string; level: number; classId: ClassId; at: number } | null;
@@ -185,6 +197,14 @@ export const useStore = create<AppState>((set) => ({
   setAssistantWin: (assistantWin) => set({ assistantWin }),
   buildItem: null,
   setBuildItem: (buildItem) => set({ buildItem }),
+  buildMode: false,
+  setBuildMode: (buildMode) => set({ buildMode, buildErase: false }),
+  buildErase: false,
+  setBuildErase: (buildErase) => set({ buildErase }),
+  home: null,
+  setHome: (home) => set({ home }),
+  homeInvite: null,
+  setHomeInvite: (homeInvite) => set({ homeInvite }),
   party: null,
   partyAsk: null,
   bountyOpen: false,

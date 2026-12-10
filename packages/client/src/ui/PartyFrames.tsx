@@ -47,6 +47,8 @@ export function PartyFrames({ send, mapId }: { send: (msg: ClientMessage) => voi
                 {away && (
                   <button onClick={() => (send({ type: "party_goto", characterId: m.characterId }), setMenu(null))}>Go to {MAP_LABELS[m.mapId as keyof typeof MAP_LABELS] ?? "them"}</button>
                 )}
+                {m.online && <button onClick={() => (send({ type: "home_invite", targetName: m.name }), setMenu(null))}>Invite to my home</button>}
+                <button onClick={() => (send({ type: "home_visit", ownerId: m.characterId }), setMenu(null))}>Visit their home</button>
                 {leader && <button onClick={() => (send({ type: "party_promote", characterId: m.characterId }), setMenu(null))}>Make leader</button>}
                 {leader && (
                   <button className="bad" onClick={() => (send({ type: "party_kick", characterId: m.characterId }), setMenu(null))}>

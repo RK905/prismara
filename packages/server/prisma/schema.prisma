@@ -89,6 +89,7 @@ model Character {
   inventory    String   // JSON
   equipment    String   // JSON
   housing      String   @default("[]") // JSON block edits
+  homeDoor     String   @default("friends") // who may visit: locked, friends or open
   quests       String   @default("{}") // JSON quest state
   progress     String   @default("{}") // JSON: skill ranks, slot enchants, mounts
   createdAt    DateTime @default(now())
