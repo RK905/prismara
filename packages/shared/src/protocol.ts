@@ -78,6 +78,14 @@ export type ClientMessage =
   | { type: "party_kick"; characterId: string }
   | { type: "party_promote"; characterId: string }
   | { type: "party_goto"; characterId: string }
+  /** Let a friend into your home, wherever they are. */
+  | { type: "home_invite"; targetName: string }
+  /** Go to someone's home: by character id (an invite, a party member) or by name. */
+  | { type: "home_visit"; ownerId?: string; name?: string }
+  /** Owner only: who may come in. */
+  | { type: "home_door"; door: "locked" | "friends" | "open" }
+  /** Owner only: send a visitor back to town. */
+  | { type: "home_kick"; name: string }
   /** Ask a party finder poster to invite you. */
   | { type: "party_ask"; characterId: string }
   | { type: "bounty_claim"; id: string }

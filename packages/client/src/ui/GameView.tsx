@@ -110,6 +110,7 @@ import { useStore } from "./store";
 import { Tailor } from "./Tailor";
 import { WorldMap } from "./WorldMap";
 import { PartyFrames } from "./PartyFrames";
+import { BuildBar, HomeBar } from "./HomePanel";
 import { Bounties } from "./Bounties";
 import type { ClientMessage } from "@lumerus/shared";
 import { PhotoMode } from "./PhotoMode";
@@ -292,6 +293,9 @@ export function GameView() {
   const partyAsk = useStore((s) => s.partyAsk);
   const myCharId = useStore((s) => s.selectedCharacterId);
   const picked = useStore((s) => s.picked);
+  const home = useStore((s) => s.home);
+  const homeInvite = useStore((s) => s.homeInvite);
+  const buildMode = useStore((s) => s.buildMode);
   const inputMode = useStore((s) => s.inputMode);
   const coresNpc = useStore((s) => s.coresNpc);
   const fullscreen = useFullscreen();
@@ -369,7 +373,6 @@ export function GameView() {
   const preview = useRef<Playback | null>(null);
   const station = useStore((s) => s.station);
   const assistantWin = useStore((s) => s.assistantWin);
-  const buildItem = useStore((s) => s.buildItem);
   // a clock for the apprentice's order countdown, running only while there is an order to count down
   const [clock, setClock] = useState(() => Date.now());
   const hasOrder = !!progress.assistant?.job;
@@ -610,7 +613,12 @@ export function GameView() {
 
   function sendChat() {
     const text = chatText.trim();
-    if (text) worldRef.current?.send({ type: "chat", channel, text });
+    const visit = /^\/visit(?:\s+(.+))?$/i.exec(text);
+    if (visit) {
+      // "/visit Name" goes to their home; "/visit" alone goes to yours
+      const name = visit[1]?.trim();
+      worldRef.current?.send(name ? { type: "home_visit", name } : { type: "home_visit", ownerId: myCharId ?? "" });
+    } else if (text) worldRef.current?.send({ type: "chat", channel, text });
     setChatText("");
     chatInput.current?.blur();
   }
@@ -678,7 +686,7 @@ export function GameView() {
   const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotalsEnchanted(equipment, progress.enchants) };
 
   return (
-    <div className={`game-root mode-${inputMode} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""} ${photo ? "photo-mode" : ""}`}>
+    <div className={`game-root mode-${inputMode} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""} ${photo ? "photo-mode" : ""} ${tutorial && !dead ? "tutoring" : ""} ${buildMode ? "building" : ""}`}>
       <canvas ref={canvasRef} />
       {tutorial && !dead && (
         <Tutorial world={worldRef.current} charId={characterId} touch={inputMode === "touch"} showMap={showMap} showInv={showInv} onClose={() => setTutorial(false)} />
@@ -689,7 +697,7 @@ export function GameView() {
           world={worldRef.current}
           canMount={progress.mounts.length > 0}
           mounted={hud.mounted}
-          building={mapId === "housing" || (mapId === "guild_house" && !!guild && guild.me.role !== "member")}
+          building={!buildMode && (!!home?.mine || (mapId === "guild_house" && !!guild && guild.me.role !== "member"))}
         />
       )}
       <div className="hud" onClickCapture={tapToInspect}>
@@ -901,6 +909,26 @@ export function GameView() {
         <div className="hud-stack top">
           {mapId !== "midnight_plaza" && <Countdown mapId={mapId} />}
           <RaidBanner />
+          {mapId === "housing" && <HomeBar world={worldRef.current} send={sendToWorld} me={vitals.name} />}
+          {homeInvite && (
+            <div className="invite-card">
+              <span>
+                <b>{homeInvite.from}</b> invited you to their home
+              </span>
+              <button
+                className="shop-buy main"
+                onClick={() => {
+                  worldRef.current?.send({ type: "home_visit", ownerId: homeInvite.ownerId });
+                  useStore.getState().setHomeInvite(null);
+                }}
+              >
+                Visit
+              </button>
+              <button className="shop-buy" onClick={() => useStore.getState().setHomeInvite(null)}>
+                Not now
+              </button>
+            </div>
+          )}
           {partyInvite && (
             <div className="invite-card">
               <span>
@@ -969,6 +997,28 @@ export function GameView() {
                 Invite to guild
               </button>
             )}
+            <div className="player-card-row">
+              <button
+                className="shop-buy"
+                onClick={() => {
+                  worldRef.current?.send({ type: "home_invite", targetName: picked.name });
+                  useStore.getState().setPicked(null);
+                }}
+              >
+                Invite home
+              </button>
+              {!(mapId === "housing" && home?.ownerName === picked.name) && (
+                <button
+                  className="shop-buy"
+                  onClick={() => {
+                    worldRef.current?.send({ type: "home_visit", name: picked.name });
+                    useStore.getState().setPicked(null);
+                  }}
+                >
+                  Visit home
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -2136,33 +2186,19 @@ export function GameView() {
         {savingAccount && <SaveAccount onClose={() => setSavingAccount(false)} />}
         {showMap && <WorldMap here={mapId} subtitles={MAP_SUBTITLES} gearScore={gearScore(equipment, progress.enchants)} onClose={() => setShowMap(false)} />}
 
-        {/* ── what F will place ────────────────────────── */}
-        {(mapId === "housing" || (mapId === "guild_house" && guild && guild.me.role !== "member")) &&
-          (() => {
-            const placeable = inventory.filter((s) => ITEMS[s.itemId]?.placeBlockId);
-            const chosen = placeable.find((s) => s.itemId === buildItem) ?? placeable[0];
-            return (
-              <button className="build-chip" onClick={() => worldRef.current?.cycleBuildChoice()} title="Change what F places">
-                {chosen ? (
-                  <>
-                    <ItemIcon item={ITEMS[chosen.itemId]} size={20} />
-                    <span>
-                      <small>Placing</small>
-                      <b>
-                        {ITEMS[chosen.itemId]?.name} ×{chosen.qty}
-                      </b>
-                    </span>
-                    {placeable.length > 1 && <Hint k="R" pad="L3" />}
-                  </>
-                ) : (
-                  <span>
-                    <small>Placing</small>
-                    <b>Nothing to place in your bag</b>
-                  </span>
-                )}
-              </button>
-            );
-          })()}
+        {/* ── building: a chip to start, then the build bar ── */}
+        {(home?.mine || (mapId === "guild_house" && guild && guild.me.role !== "member")) &&
+          (buildMode ? (
+            <BuildBar world={worldRef.current} touch={inputMode === "touch"} />
+          ) : (
+            <button className="build-chip" onClick={() => worldRef.current?.setBuildMode(true)} title="Build with the mouse">
+              <span>
+                <small>Homestead</small>
+                <b>Build mode</b>
+              </span>
+              <Hint k="C" />
+            </button>
+          ))}
 
         {/* ── apprentice ───────────────────────────────── */}
         {assistantWin &&

@@ -7,6 +7,8 @@ import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { Client, Room } from "colyseus.js";
 import {
+  BUILD_REACH,
+  type HomeInfo,
   clampChannel,
   CLASSES,
   GRAVITY,
@@ -461,6 +463,9 @@ export class World {
       this.room = null;
     }
     this.clearEntities();
+    useStore.getState().setHome(null);
+    this.setBuildMode(false);
+    this.undoStack = [];
 
     // only the open maps have channels; a private instance must not be sent one
     const channel = clampChannel(mapId, toChannel ?? this.channel);
@@ -704,7 +709,19 @@ export class World {
       const { token: t, selectedCharacterId } = useStore.getState();
       if (!t || !selectedCharacterId) return;
       // arriving through a gate puts you at that gate; a revive puts you at the map's own spawn
-      await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, msg.atSpawn ? undefined : mapId, msg.channel);
+      try {
+        await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, msg.atSpawn ? undefined : mapId, msg.channel);
+      } catch (err) {
+        // the door shut while we were on the way (a home locked, a room gone): land in town, not nowhere
+        const why = err instanceof Error && err.message ? err.message : "You couldn't get there.";
+        useStore.getState().showToast(why);
+        await this.connect(t, selectedCharacterId, "solhaven");
+      }
+    });
+    room.onMessage("home_info", (msg: HomeInfo) => useStore.getState().setHome(msg));
+    room.onMessage("home_invite", (msg: { ownerId: string; from: string }) => {
+      useStore.getState().setHomeInvite(msg);
+      useStore.getState().pushChat({ channel: "system", from: "Home", text: `${msg.from} invited you to their home.`, at: Date.now() });
     });
 
     room.onMessage("progress", (msg) => {
@@ -998,6 +1015,7 @@ export class World {
     this.updateEntities(dt, t);
     this.updateCamera(dt);
     this.updateFloaters(dt);
+    this.updateBuildAim();
     this.updateHurt(dt);
     this.updateAmbient(t);
     this.festive.update(dt, t, this.localPos, Date.now() + this.clockOffset);
@@ -1891,7 +1909,8 @@ export class World {
 
   /** Placeable items in the bag, in bag order. */
   private placeables(): string[] {
-    return useStore.getState().inventory.filter((s) => ITEMS[s.itemId]?.placeBlockId).map((s) => s.itemId);
+    // one entry per kind, however many stacks of it the bag holds
+    return [...new Set(useStore.getState().inventory.filter((s) => ITEMS[s.itemId]?.placeBlockId).map((s) => s.itemId))];
   }
 
   /** What F will place: the chosen item while it lasts, otherwise the first placeable thing. */
@@ -1906,6 +1925,142 @@ export class World {
     if (!list.length) return;
     const at = list.indexOf(this.buildChoice() ?? "");
     useStore.getState().setBuildItem(list[(at + 1) % list.length]);
+  }
+
+  /* ------------------------------------------------------------ build mode */
+
+  /** Where the mouse last was over the view, for aiming in build mode. */
+  private mouse: { x: number; y: number } | null = null;
+  /** The cell a click would fill, and the block it would break. */
+  private aim: { place: { x: number; y: number; z: number } | null; hit: { x: number; y: number; z: number } | null; placeOk: boolean; hitOk: boolean } | null = null;
+  private ghost: THREE.Group | null = null;
+  /** Blocks placed this visit, newest last, for Z to take back. */
+  private undoStack: { x: number; y: number; z: number; id: number }[] = [];
+
+  toggleBuildMode() {
+    this.setBuildMode(!useStore.getState().buildMode);
+  }
+
+  setBuildMode(on: boolean) {
+    if (on && !this.canBuild()) {
+      if (["housing", "guild_house"].includes(useStore.getState().mapId)) useStore.getState().showToast("You can't build here");
+      return;
+    }
+    if (useStore.getState().buildMode !== on) useStore.getState().setBuildMode(on);
+    if (!on) {
+      this.aim = null;
+      if (this.ghost) this.ghost.visible = false;
+    }
+  }
+
+  private solidAt(x: number, y: number, z: number): boolean {
+    const m = this.map;
+    if (!m || x < 0 || y < 0 || z < 0 || x >= m.size.x || y >= m.size.y || z >= m.size.z) return false;
+    return m.voxels[y * m.size.x * m.size.z + z * m.size.x + x] !== 0;
+  }
+
+  /** Walk the voxel grid along the ray under a screen point: the first block hit, and the empty cell in front of it. */
+  aimBuild(clientX: number, clientY: number) {
+    const m = this.map;
+    if (!m) return (this.aim = null);
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const o = ray.ray.origin;
+    const d = ray.ray.direction;
+    let x = Math.floor(o.x), y = Math.floor(o.y), z = Math.floor(o.z);
+    const step = [Math.sign(d.x), Math.sign(d.y), Math.sign(d.z)];
+    const delta = [Math.abs(1 / d.x), Math.abs(1 / d.y), Math.abs(1 / d.z)];
+    const frac = (v: number, s: number) => (s > 0 ? Math.floor(v) + 1 - v : v - Math.floor(v));
+    const tMax = [frac(o.x, step[0]) * delta[0], frac(o.y, step[1]) * delta[1], frac(o.z, step[2]) * delta[2]];
+    let prev: { x: number; y: number; z: number } | null = null;
+    let hit: { x: number; y: number; z: number } | null = null;
+    for (let i = 0; i < 160; i++) {
+      // the camera may sit inside a wall: only count blocks once the ray is out in the open
+      if (prev && this.solidAt(x, y, z)) {
+        hit = { x, y, z };
+        break;
+      }
+      prev = { x, y, z };
+      const axis = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : tMax[1] < tMax[2] ? 1 : 2;
+      if (tMax[axis] > 40) break;
+      if (axis === 0) x += step[0];
+      else if (axis === 1) y += step[1];
+      else z += step[2];
+      tMax[axis] += delta[axis];
+    }
+    if (!hit) return (this.aim = null);
+    const reach = (c: { x: number; y: number; z: number }) => this.localPos.distanceTo(new THREE.Vector3(c.x + 0.5, c.y, c.z + 0.5)) <= BUILD_REACH;
+    const me = { x: Math.floor(this.localPos.x), y: Math.floor(this.localPos.y + 0.01), z: Math.floor(this.localPos.z) };
+    const place = prev;
+    const inside = !!place && place.x >= 1 && place.y >= 1 && place.z >= 1 && place.x < m.size.x - 1 && place.y < m.size.y - 1 && place.z < m.size.z - 1;
+    const onMe = !!place && place.x === me.x && place.z === me.z && place.y >= me.y && place.y <= me.y + 1;
+    this.aim = {
+      place,
+      hit,
+      placeOk: !!place && inside && !onMe && reach(place) && !!this.buildChoice(),
+      hitOk: hit.y > 0 && reach(hit),
+    };
+    return this.aim;
+  }
+
+  /** Each frame in build mode: aim at the mouse and move the preview block there. */
+  private updateBuildAim() {
+    if (!useStore.getState().buildMode) return;
+    if (!this.canBuild()) return this.setBuildMode(false);
+    if (this.mouse && !this.pointers.size) this.aimBuild(this.mouse.x, this.mouse.y);
+    if (!this.ghost) {
+      this.ghost = new THREE.Group();
+      const fill = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.02, 1.02), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.28, depthWrite: false }));
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.04, 1.04, 1.04)), new THREE.LineBasicMaterial({ transparent: true, opacity: 0.95 }));
+      fill.renderOrder = edges.renderOrder = 10;
+      this.ghost.add(fill, edges);
+      this.fxGroup.add(this.ghost);
+    }
+    const erase = useStore.getState().buildErase && this.input.mode === "touch";
+    const cell = erase ? this.aim?.hit : this.aim?.place;
+    if (!cell) {
+      this.ghost.visible = false;
+      return;
+    }
+    const ok = erase ? this.aim!.hitOk : this.aim!.placeOk;
+    const color = erase ? 0xff6b6b : ok ? 0x7dffb0 : 0xff6b6b;
+    for (const child of this.ghost.children) ((child as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(color);
+    ((this.ghost.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = ok ? 0.38 : 0.14;
+    this.ghost.position.set(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5);
+    this.ghost.visible = true;
+  }
+
+  /** Place into, or break, whatever the last aim found. Says why when it can't. */
+  buildAtAim(place: boolean) {
+    const a = this.aim;
+    const say = (t: string) => useStore.getState().showToast(t);
+    if (!a) return;
+    if (place) {
+      const item = this.buildChoice();
+      const blockId = ITEMS[item ?? ""]?.placeBlockId;
+      if (!blockId || !a.place) return say("Nothing to place: buy blocks from Borin in Solhaven");
+      if (!a.placeOk) return say("Too far away. Move closer to build there");
+      this.send({ type: "place_block", ...a.place, blockId });
+      this.undoStack.push({ ...a.place, id: blockId });
+      if (this.undoStack.length > 50) this.undoStack.shift();
+    } else {
+      if (!a.hit || !a.hitOk) return say(a.hit && a.hit.y === 0 ? "The ground can't be broken" : "Too far away. Move closer to break that");
+      this.send({ type: "remove_block", ...a.hit });
+    }
+  }
+
+  /** Take back the last block placed, if it is still there. It goes back in the bag. */
+  undoPlace() {
+    const m = this.map;
+    if (!m) return;
+    // blocks already broken by hand are skipped: undo takes back the newest one still standing
+    for (let last = this.undoStack.pop(); last; last = this.undoStack.pop()) {
+      if (m.voxels[last.y * m.size.x * m.size.z + last.z * m.size.x + last.x] !== last.id) continue;
+      return this.send({ type: "remove_block", x: last.x, y: last.y, z: last.z });
+    }
+    useStore.getState().showToast("Nothing to undo");
   }
 
   tryPlaceOrBreak(place: boolean) {
@@ -2390,9 +2545,17 @@ export class World {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "")) return;
     this.keys.add(e.code);
     if (!e.repeat && !e.metaKey && !e.ctrlKey) this.input.used("kbm");
+    const building = useStore.getState().buildMode;
+    if (e.code === "KeyC" && !e.repeat) this.toggleBuildMode();
+    if (building && e.code === "Escape") this.setBuildMode(false);
+    if (building && e.code === "KeyZ" && !e.repeat) this.undoPlace();
     if (e.code.startsWith("Digit")) {
       const n = Number(e.code.replace("Digit", ""));
-      if (n >= 1 && n <= 5) this.castSkill(n - 1);
+      if (building) {
+        // in build mode the number keys pick from the build bar, and skills rest
+        const pick = this.placeables()[n === 0 ? 9 : n - 1];
+        if (pick) useStore.getState().setBuildItem(pick);
+      } else if (n >= 1 && n <= 5) this.castSkill(n - 1);
     }
     if (e.code === "KeyE" || e.code === "KeyX") this.interactNearest();
     if (e.code === "KeyF") this.tryPlaceOrBreak(true);
@@ -2406,8 +2569,12 @@ export class World {
     if (e.code === "KeyR" && useStore.getState().dead) this.respawn();
   };
 
+  /** Whether you may build where you are: your own home, or your guild's hall as an officer. */
   canBuild() {
-    return ["housing", "guild_house"].includes(useStore.getState().mapId);
+    const st = useStore.getState();
+    if (st.mapId === "housing") return !!st.home?.mine;
+    if (st.mapId === "guild_house") return !!st.guild && st.guild.me.role !== "member";
+    return false;
   }
 
   respawn() {
@@ -2462,7 +2629,7 @@ export class World {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.pinch = 0;
     // one finger or button going down may turn out to be a tap on a player rather than a camera drag
-    this.tap = this.pointers.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now(), moved: 0 } : null;
+    this.tap = this.pointers.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now(), moved: 0, button: e.button } : null;
     this.input.used(e.pointerType === "touch" ? "touch" : "kbm");
     (document.activeElement as HTMLElement | null)?.blur?.();
     try {
@@ -2477,10 +2644,18 @@ export class World {
     const tap = this.tap;
     if (!tap || tap.id !== e.pointerId) return;
     this.tap = null;
-    if (e.type === "pointerup" && tap.moved < 8 && performance.now() - tap.at < 500) this.pickPlayer(tap.x, tap.y);
+    if (e.type !== "pointerup" || tap.moved >= 8 || performance.now() - tap.at >= 500) return;
+    if (useStore.getState().buildMode) {
+      // a click builds: left places, right breaks; on a touch screen the Break toggle decides
+      this.aimBuild(tap.x, tap.y);
+      const erase = tap.button === 2 || (e.pointerType === "touch" && useStore.getState().buildErase);
+      this.buildAtAim(!erase);
+      return;
+    }
+    this.pickPlayer(tap.x, tap.y);
   };
 
-  private tap: { id: number; x: number; y: number; at: number; moved: number } | null = null;
+  private tap: { id: number; x: number; y: number; at: number; moved: number; button: number } | null = null;
 
   /** A click or tap on the view: open the card of the player under it, or close the card. */
   private pickPlayer(clientX: number, clientY: number) {
@@ -2504,6 +2679,7 @@ export class World {
     useStore.getState().setPicked(p ? { name: p.name, level: p.level, classId: p.classId, guild: p.guild ?? "", x: clientX, y: clientY } : null);
   }
   private onPointerMove = (e: PointerEvent) => {
+    if (e.pointerType !== "touch") this.mouse = { x: e.clientX, y: e.clientY };
     const p = this.pointers.get(e.pointerId);
     if (!p) return;
     // our own deltas: movementX is unreliable for touch on some phones

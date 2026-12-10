@@ -42,6 +42,7 @@ import {
   partyOnLeave,
   partyPromote,
 } from "../parties.js";
+import { homeInvite, homeOwner, homeOwnerByName, revokePass, setDoor, tellOwner, visitRefusal } from "../homes.js";
 import {
   applyHousingBlueprint,
   MAP_LABELS,
@@ -126,6 +127,11 @@ import {
   PARTY_LOOT_LOCK_MS,
   PARTY_GOTO_COOLDOWN_MS,
   PARTY_GOTO_COMBAT_MS,
+  BUILD_REACH,
+  HOME_VISIT_COOLDOWN_MS,
+  isHomeDoor,
+  type HomeDoor,
+  type HomeInfo,
   partyShare,
   BOUNTIES,
   WEEKLY_BOUNTIES,
@@ -254,6 +260,9 @@ interface InternalPlayer {
   /** Last time this player took damage, and last "go to" a party member. */
   hurtAt?: number;
   gotoAt?: number;
+  /** Last trip to someone's home, for the cooldown. */
+  homeVisitAt?: number;
+  homeAskAt?: number;
   /** A vein being worked: finishes at `doneAt` unless the player moves off or is interrupted. */
   gathering?: { nodeId: string; doneAt: number; x: number; z: number };
   /** A forge batch in progress, one item every CRAFT_MS. */
@@ -364,6 +373,8 @@ export class GameRoom extends Room<WorldState> {
   private dropLocks = new Map<string, { partyId: string; until: number }>();
   private dropSeq = 0;
   private housingOwnerId: string | null = null;
+  /** In a Homestead: whose it is and who may come in, as told to everyone inside. */
+  private home: { ownerName: string; door: HomeDoor } | null = null;
   /** Guild hall only: the guild level the plot was laid out for, and the template edits are diffed against. */
   private guildPlotLevel = 1;
   private housingTemplate: MapDef | null = null;
@@ -443,6 +454,8 @@ export class GameRoom extends Room<WorldState> {
       this.setMetadata({ mapId: this.mapId, housingOwnerId: this.housingOwnerId });
     } else if (this.mapId === "housing" && this.housingOwnerId) {
       const char = await prisma.character.findUnique({ where: { id: this.housingOwnerId } });
+      if (!char) throw new Error("No such home");
+      this.home = { ownerName: char.name, door: isHomeDoor(char.homeDoor) ? char.homeDoor : "friends" };
       const edits = char ? parseJson<{ x: number; y: number; z: number; id: number }[]>(char.housing, []) : [];
       map = applyHousingBlueprint(getMap("housing"), edits);
       this.setMetadata({ mapId: this.mapId, housingOwnerId: this.housingOwnerId });
@@ -607,6 +620,12 @@ export class GameRoom extends Room<WorldState> {
       const membership = await prisma.guildMember.findUnique({ where: { characterId: character.id } });
       if (!membership || membership.guildId !== this.housingOwnerId) throw new Error("Guild members only");
     }
+    if (this.mapId === "housing") {
+      // the door holds here too, so joining the room directly can't skip the visit check
+      if (!this.housingOwnerId) throw new Error("No such home");
+      const refusal = await visitRefusal(this.housingOwnerId, character.id);
+      if (refusal) throw new Error(refusal);
+    }
     if (this.mapId === "midnight_plaza" && !hasHerald(seasonPhase(worldNow()))) throw new Error("Midnight Plaza is closed");
     const shop = await accountShop(userId);
     this.claims.set(client.sessionId, claim);
@@ -757,6 +776,13 @@ export class GameRoom extends Room<WorldState> {
       channel: this.channel,
       reachable: !this.housingOwnerId && !isRaidMap(this.mapId),
     });
+    if (this.mapId === "housing" && this.home && this.housingOwnerId) {
+      client.send("home_info", this.homeInfo(character.id));
+      if (character.id !== this.housingOwnerId) {
+        tellOwner(this.housingOwnerId, `${player.name} came to visit your home.`);
+        for (const c of this.clients) if (c !== client) c.send("notice", { text: `${player.name} came to visit.` });
+      }
+    }
 
     // keep a party finder listing pointing at where the player actually is
     const listing = lfgBoard.get(character.id);
@@ -940,6 +966,18 @@ export class GameRoom extends Room<WorldState> {
         break;
       case "party_goto":
         this.handlePartyGoto(client, player, internal, String(msg.characterId));
+        break;
+      case "home_invite":
+        client.send("notice", { text: homeInvite(internal.characterId, String(msg.targetName ?? "")) });
+        break;
+      case "home_visit":
+        void this.handleHomeVisit(client, player, internal, msg);
+        break;
+      case "home_door":
+        void this.handleHomeDoor(internal, msg.door);
+        break;
+      case "home_kick":
+        this.handleHomeKick(client, internal, String(msg.name ?? ""));
         break;
       case "quest_accept":
         this.handleQuestAccept(client, player, internal, msg.questId);
@@ -2570,7 +2608,13 @@ export class GameRoom extends Room<WorldState> {
     if (!BLOCKS[blockId] || blockId === 0) return;
     if (x < 1 || y < 1 || z < 1 || x >= this.map.size.x - 1 || y >= this.map.size.y - 1 || z >= this.map.size.z - 1)
       return;
-    if (dist(player.x, player.y, player.z, x + 0.5, y, z + 0.5) > 6) return;
+    if (dist(player.x, player.y, player.z, x + 0.5, y, z + 0.5) > BUILD_REACH) return;
+    let inSomeone = false;
+    this.state.players.forEach((p) => {
+      const fy = Math.floor(p.y + 0.01);
+      if (Math.floor(p.x) === x && Math.floor(p.z) === z && y >= fy && y <= fy + 1) inSomeone = true;
+    });
+    if (inSomeone) return this.buildNotice(client, internal, "Someone is standing there");
 
     // Consume from inventory
     const slotIdx = internal.inventory.findIndex((s) => {
@@ -2604,7 +2648,7 @@ export class GameRoom extends Room<WorldState> {
     if (y <= 0 || !Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) return;
     if (x < 0 || z < 0 || x >= this.map.size.x || y >= this.map.size.y || z >= this.map.size.z) return;
     if (!this.canBuildAt(client, internal, x, y, z)) return;
-    if (dist(player.x, player.y, player.z, x + 0.5, y, z + 0.5) > 6) return;
+    if (dist(player.x, player.y, player.z, x + 0.5, y, z + 0.5) > BUILD_REACH) return;
     const i = y * this.map.size.x * this.map.size.z + z * this.map.size.x + x;
     const prev = this.map.voxels[i];
     if (prev === 0) return;
@@ -2889,6 +2933,71 @@ export class GameRoom extends Room<WorldState> {
       return;
     }
     go();
+  }
+
+  private homeInfo(characterId: string): HomeInfo {
+    return { ownerId: this.housingOwnerId ?? "", ownerName: this.home?.ownerName ?? "", door: this.home?.door ?? "friends", mine: characterId === this.housingOwnerId };
+  }
+
+  /** Send someone in this home back to town, saved first. */
+  private sendHome(client: Client, text: string) {
+    client.send("notice", { text });
+    void this.persistPlayer(client.sessionId).then(() => client.send("transfer", { mapId: TOWN_MAP, atSpawn: true }));
+  }
+
+  /** Go to someone's home: an invite, a party member's, or an open one by name. */
+  private async handleHomeVisit(client: Client, player: PlayerState, internal: InternalPlayer, msg: { ownerId?: string; name?: string }) {
+    const say = (text: string) => client.send("notice", { text });
+    const now = Date.now();
+    if (player.dead) return say("You can't travel while you are down.");
+    if (now - (internal.hurtAt ?? 0) < PARTY_GOTO_COMBAT_MS) return say("You can't travel in the middle of a fight.");
+    const wait = HOME_VISIT_COOLDOWN_MS - (now - (internal.homeVisitAt ?? 0));
+    if (wait > 0) return say(`You can visit again in ${Math.ceil(wait / 1000)}s.`);
+    // looking a name up is cheap, but not free: one question a second
+    if (now - (internal.homeAskAt ?? 0) < 1000) return;
+    internal.homeAskAt = now;
+    const owner = msg.ownerId ? await homeOwner(String(msg.ownerId)) : await homeOwnerByName(String(msg.name ?? ""));
+    if (!owner) return say("There's no one by that name.");
+    if (this.mapId === "housing" && this.housingOwnerId === owner.id) return say(owner.id === internal.characterId ? "You're already home." : `You're already at ${owner.name}'s home.`);
+    const refusal = await visitRefusal(owner.id, internal.characterId);
+    if (refusal) return say(refusal);
+    if (!this.internals.has(client.sessionId)) return;
+    internal.homeVisitAt = Date.now();
+    await this.persistPlayer(client.sessionId);
+    client.send("transfer", { mapId: "housing", housingOwnerId: owner.id, atSpawn: true });
+  }
+
+  /** The owner changed who may come in: tell everyone here, and walk out anyone no longer welcome. */
+  private async handleHomeDoor(internal: InternalPlayer, door: unknown) {
+    if (this.mapId !== "housing" || !this.home || internal.characterId !== this.housingOwnerId) return;
+    if (!isHomeDoor(door)) return;
+    await setDoor(internal.characterId, door);
+    this.home.door = door;
+    for (const c of this.clients) {
+      const them = this.internals.get(c.sessionId);
+      if (them) c.send("home_info", this.homeInfo(them.characterId));
+    }
+    for (const c of [...this.clients]) {
+      const them = this.internals.get(c.sessionId);
+      if (!them || them.characterId === this.housingOwnerId) continue;
+      if (await visitRefusal(this.housingOwnerId!, them.characterId)) this.sendHome(c, `${this.home.ownerName} closed their home to visitors.`);
+    }
+  }
+
+  /** The owner asked a visitor to leave. Their invite goes with them. */
+  private handleHomeKick(client: Client, internal: InternalPlayer, name: string) {
+    if (this.mapId !== "housing" || !this.home || internal.characterId !== this.housingOwnerId) return;
+    const want = name.trim().toLowerCase();
+    for (const c of this.clients) {
+      const them = this.internals.get(c.sessionId);
+      const p = this.state.players.get(c.sessionId);
+      if (!them || !p || them.characterId === this.housingOwnerId || p.name.toLowerCase() !== want) continue;
+      revokePass(this.housingOwnerId, them.characterId);
+      this.sendHome(c, `${this.home.ownerName} asked you to leave their home.`);
+      client.send("notice", { text: `${p.name} was sent back to town.` });
+      return;
+    }
+    client.send("notice", { text: `${name} isn't here.` });
   }
 
   /** Travel to a party member's map (and channel). Not into a home or the raid, not mid-fight, and not past a hard gear gate. */
