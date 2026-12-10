@@ -53,8 +53,11 @@ export function App() {
   const setCharacters = useStore((s) => s.setCharacters);
   const setScreen = useStore((s) => s.setScreen);
 
+  // bumped to ask again when the server couldn't be reached
+  const [meTry, setMeTry] = useState(0);
   useEffect(() => {
     if (!token) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     fetchMe(token)
       .then((data) => {
         setCharacters(data.characters);
@@ -67,8 +70,10 @@ export function App() {
       // not: a guest has no password, so dropping their token would lose the account for good.
       .catch((e) => {
         if (e instanceof SessionExpired) useStore.getState().logout();
+        else retry = setTimeout(() => setMeTry((n) => n + 1), 3000);
       });
-  }, [token, setCharacters, setScreen]);
+    return () => clearTimeout(retry);
+  }, [token, setCharacters, setScreen, meTry]);
 
   if (import.meta.env.DEV && location.hash.startsWith("#gallery")) return <Gallery />;
   if (screen === "game") return <GameView />;
