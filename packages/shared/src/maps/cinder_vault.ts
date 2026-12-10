@@ -17,8 +17,8 @@ const ASH = 26;
 const GOLD = 15;
 
 /** Vault monsters are forge-hardened: tougher and harder-hitting than their kin on the ridge outside. */
-const VAULT_HP = 3;
-const VAULT_ATK = 1.35;
+const VAULT_HP = 2.5;
+const VAULT_ATK = 1.25;
 const VAULT_REWARD = 2;
 
 function vaultMob(id: string, type: string, x: number, z: number, level: number, wander = 2): MobSpawnDef {
@@ -112,7 +112,8 @@ export function buildCinderVault(): MapDef {
   // great bellows (cloth on wood frames) along the north wall, and the drake that tends them
   room(10, 80, 50, 100, 9, COBBLE);
   door(44, 48, 80);
-  for (const x of [14, 22, 30]) {
+  // two on each side, clear of the exit to the forge in the middle
+  for (const x of [14, 20, 35, 41]) {
     fillBox(map, x, 2, 95, x + 4, 4, 98, 19);
     fillBox(map, x, 5, 95, x + 4, 5, 98, 4);
     fillBox(map, x + 2, 2, 94, x + 2, 2, 94, DARK);
@@ -181,7 +182,7 @@ export function buildCinderVault(): MapDef {
       // already a field elite outside: hardened, not tripled
       ...(() => {
         const b = mobStats("cinder_drake", 14);
-        return { hp: Math.round(b.hp * 1.8), atk: Math.round(b.atk * 1.25), xp: b.xp * 2, shards: b.shards * 2 };
+        return { hp: Math.round(b.hp * 1.8), atk: Math.round(b.atk * 1.1), xp: b.xp * 2, shards: b.shards * 2 };
       })(),
     },
   ];
@@ -199,8 +200,8 @@ export function buildCinderVault(): MapDef {
       wander: 2,
       respawnMs: 999999,
       level: 15,
-      hp: 24000,
-      atk: 62,
+      hp: 18000,
+      atk: 46,
       def: 16,
       xp: 3000,
       shards: 900,
