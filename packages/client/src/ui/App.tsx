@@ -63,7 +63,11 @@ export function App() {
         // the server knows best: a guest saved in another tab is no longer a guest here either
         if (data.user.guest !== useStore.getState().guest) useStore.setState({ guest: data.user.guest });
       })
-      .catch(() => useStore.getState().logout());
+      // log out only when the token is no good. A server that is down or restarting (a deploy) must
+      // not: a guest has no password, so dropping their token would lose the account for good.
+      .catch((e) => {
+        if (e instanceof SessionExpired) useStore.getState().logout();
+      });
   }, [token, setCharacters, setScreen]);
 
   if (import.meta.env.DEV && location.hash.startsWith("#gallery")) return <Gallery />;
