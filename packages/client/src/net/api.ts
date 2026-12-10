@@ -60,8 +60,10 @@ export async function fetchMe(token: string) {
   const res = await fetch(`${API}/api/auth/me`, {
     headers: { Authorization: `Bearer ${token}` },
   });
+  // only the server saying no ends the session; a server that is down or restarting does not
+  if (res.status === 401) throw new SessionExpired();
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Unauthorized");
+  if (!res.ok) throw new Error(data.error || "Couldn't reach the server");
   return data as {
     user: { id: string; email: string | null; guest: boolean };
     characters: {
