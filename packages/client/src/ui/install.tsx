@@ -25,6 +25,15 @@ window.addEventListener("appinstalled", () => {
   changed();
 });
 
+/** Inside another site's page (itch.io and the like): installing from a frame isn't possible. */
+export const embedded = (() => {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+})();
+
 /** Already running as the installed app. */
 export const runningInstalled = () =>
   matchMedia("(display-mode: standalone)").matches ||
@@ -49,10 +58,10 @@ export function useInstall() {
     return () => void listeners.delete(f);
   }, []);
   const installed = runningInstalled();
-  const manual = !installed && !saved && appleMobile();
+  const manual = !installed && !embedded && !saved && appleMobile();
   return {
     /** Something to show: a prompt to open, or Share-menu steps. */
-    available: !installed && (!!saved || manual),
+    available: !installed && !embedded && (!!saved || manual),
     manual,
     async install() {
       if (!saved) return;
