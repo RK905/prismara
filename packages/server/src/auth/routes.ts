@@ -14,6 +14,8 @@ import {
 import { prisma } from "../db.js";
 import { safe } from "../safe.js";
 import { inviterFor } from "../invites.js";
+import { tooMany } from "../ratelimit.js";
+import { randomBytes } from "node:crypto";
 
 const JWT_SECRET = process.env.JWT_SECRET || "lumerus-dev-secret";
 
@@ -40,9 +42,16 @@ export async function liveSession(token: string | undefined): Promise<TokenPaylo
   return payload;
 }
 
-export function signToken(payload: TokenPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
+/** A guest has no password to log back in with, so their token lasts a year instead of a week. */
+export function signToken(payload: TokenPayload, guest = false): string {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: guest ? "365d" : "7d" });
 }
+
+/** Guests get a placeholder address no mail can reach, so the email column stays unique and filled. */
+const GUEST_DOMAIN = "guest.lumerus.invalid";
+const isGuestEmail = (email: string) => email.endsWith(`@${GUEST_DOMAIN}`);
+/** Shortest password for a new account or a saved guest. */
+const MIN_PASSWORD = 8;
 
 export function verifyToken(token: string): TokenPayload | null {
   try {
@@ -82,7 +91,7 @@ authRouter.post("/register", safe(async (req, res) => {
     .trim()
     .toLowerCase();
   const password = String(req.body.password || "");
-  if (!email.includes("@") || password.length < 4) {
+  if (!email.includes("@") || isGuestEmail(email) || password.length < 4) {
     res.status(400).json({ error: "Invalid email or password (min 4 chars)" });
     return;
   }
@@ -103,13 +112,72 @@ authRouter.post("/register", safe(async (req, res) => {
   res.json({ token, user: { id: user.id, email: user.email } });
 }));
 
+/**
+ * "Play now": an account with no email or password, so a new player is in the game in one
+ * click. It is a real account (characters, gems, invites all work) until the player saves it
+ * with an email and password. Still needs the age and terms box, like any sign-up.
+ */
+authRouter.post("/guest", safe(async (req, res) => {
+  if (req.body.agreed !== true) {
+    res.status(400).json({ error: "Confirm you're 13 or older and agree to the Terms and Privacy Policy to play." });
+    return;
+  }
+  if (tooMany(`guest-ip:${req.ip}`, 6)) {
+    res.status(429).json({ error: "Too many new guests from here. Try again in an hour, or create an account." });
+    return;
+  }
+  const secret = randomBytes(24).toString("hex");
+  const email = `${randomBytes(9).toString("hex")}@${GUEST_DOMAIN}`;
+  // a random password nobody is told: logging in by password is refused for guests anyway
+  const passwordHash = await bcrypt.hash(secret, 10);
+  const invitedById = await inviterFor(req.body.invite);
+  const user = await prisma.user.create({ data: { email, passwordHash, guest: true, termsAcceptedAt: new Date(), invitedById } });
+  const token = signToken({ userId: user.id, email: user.email }, true);
+  res.json({ token, user: { id: user.id, email: null, guest: true } });
+}));
+
+/** Turn a guest into a full account: give it an email and password. Everything on it stays. */
+authRouter.post("/save", safe(async (req, res) => {
+  const payload = await account(req, res);
+  if (!payload) return;
+  const email = String(req.body.email || "")
+    .trim()
+    .toLowerCase();
+  const password = String(req.body.password || "");
+  if (!email.includes("@") || email.length > 254 || isGuestEmail(email)) {
+    res.status(400).json({ error: "Enter a real email address." });
+    return;
+  }
+  if (password.length < MIN_PASSWORD) {
+    res.status(400).json({ error: `Choose a password of at least ${MIN_PASSWORD} characters.` });
+    return;
+  }
+  if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
+    res.status(409).json({ error: "That email already has an account. Use another one." });
+    return;
+  }
+  const passwordHash = await bcrypt.hash(password, 10);
+  // only a guest can be saved, and only once: a second request finds guest already false
+  const done = await prisma.user.updateMany({
+    where: { id: payload.userId, guest: true },
+    // the year-long guest token stops working; the new one below is issued a moment after
+    data: { email, passwordHash, guest: false, passwordChangedAt: new Date(Date.now() - 1000) },
+  });
+  if (done.count !== 1) {
+    res.status(400).json({ error: "This account is already saved." });
+    return;
+  }
+  const token = signToken({ userId: payload.userId, email });
+  res.json({ token, user: { id: payload.userId, email, guest: false } });
+}));
+
 authRouter.post("/login", safe(async (req, res) => {
   const email = String(req.body.email || "")
     .trim()
     .toLowerCase();
   const password = String(req.body.password || "");
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+  if (!user || user.guest || !(await bcrypt.compare(password, user.passwordHash))) {
     res.status(401).json({ error: "Invalid credentials" });
     return;
   }
@@ -124,8 +192,9 @@ authRouter.get("/me", safe(async (req, res) => {
     where: { userId: payload.userId },
     orderBy: { createdAt: "asc" },
   });
+  const me = await prisma.user.findUnique({ where: { id: payload.userId }, select: { email: true, guest: true } });
   res.json({
-    user: { id: payload.userId, email: payload.email },
+    user: { id: payload.userId, email: me?.guest ? null : me?.email ?? payload.email, guest: !!me?.guest },
     characters: characters.map((c) => ({
       id: c.id,
       name: c.name,

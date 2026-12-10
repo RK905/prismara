@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "../db.js";
 import { safe } from "../safe.js";
 import { sendMail } from "../mail/send.js";
+import { tooMany } from "../ratelimit.js";
 import { MIN_RESET_PASSWORD, signToken } from "./routes.js";
 
 /*
@@ -15,20 +16,6 @@ import { MIN_RESET_PASSWORD, signToken } from "./routes.js";
 const LINK_TTL_MS = 30 * 60_000;
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
 
-/** A few requests per address and per network an hour, so the form cannot be used to flood an inbox. */
-const asked = new Map<string, number[]>();
-function tooMany(key: string, max: number) {
-  const now = Date.now();
-  const recent = (asked.get(key) ?? []).filter((t) => now - t < 3600_000);
-  if (recent.length >= max) return true;
-  recent.push(now);
-  asked.set(key, recent);
-  return false;
-}
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, times] of asked) if (times.every((t) => now - t >= 3600_000)) asked.delete(key);
-}, 600_000).unref();
 
 const isLocal = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(url);
 

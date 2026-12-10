@@ -21,6 +21,30 @@ export async function register(email: string, password: string, agreed: boolean,
   return data as { token: string; user: { id: string; email: string } };
 }
 
+/** "Play now": a guest account, no email or password. */
+export async function playAsGuest(agreed: boolean, invite?: string | null) {
+  const res = await fetch(`${API}/api/auth/guest`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ agreed, ...(invite ? { invite } : {}) }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Could not start a guest game");
+  return data as { token: string; user: { id: string; email: null; guest: true } };
+}
+
+/** Give a guest account an email and password. Returns the new login token. */
+export async function saveAccount(token: string, email: string, password: string) {
+  const res = await fetch(`${API}/api/auth/save`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ email, password }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Could not save your account");
+  return data as { token: string; user: { id: string; email: string; guest: false } };
+}
+
 export async function login(email: string, password: string) {
   const res = await fetch(`${API}/api/auth/login`, {
     method: "POST",
@@ -39,7 +63,7 @@ export async function fetchMe(token: string) {
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Unauthorized");
   return data as {
-    user: { id: string; email: string };
+    user: { id: string; email: string | null; guest: boolean };
     characters: {
       id: string;
       name: string;

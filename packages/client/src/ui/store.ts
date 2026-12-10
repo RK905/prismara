@@ -23,6 +23,8 @@ export interface PickedPlayer {
 interface AppState {
   token: string | null;
   email: string | null;
+  /** Playing on a guest account: no email or password yet, so it lives only in this browser. */
+  guest: boolean;
   characters: {
     id: string;
     name: string;
@@ -109,7 +111,9 @@ interface AppState {
   /** The achievement just unlocked, for the banner. */
   achievementPop: { id: string; at: number } | null;
   showAchievement: (id: string) => void;
-  setAuth: (token: string, email: string) => void;
+  setAuth: (token: string, email: string | null, guest?: boolean) => void;
+  /** A guest saved their account: new token and email, same screen. */
+  savedAccount: (token: string, email: string) => void;
   setCharacters: (chars: AppState["characters"]) => void;
   setScreen: (s: AppState["screen"]) => void;
   selectCharacter: (id: string) => void;
@@ -135,6 +139,7 @@ interface AppState {
 export const useStore = create<AppState>((set) => ({
   token: localStorage.getItem("lumerus_token"),
   email: localStorage.getItem("lumerus_email"),
+  guest: localStorage.getItem("lumerus_guest") === "1",
   characters: [],
   selectedCharacterId: null,
   screen: localStorage.getItem("lumerus_token") ? "chars" : "auth",
@@ -196,10 +201,19 @@ export const useStore = create<AppState>((set) => ({
   showToast: (text) => set({ toast: { text, at: Date.now() } }),
   achievementPop: null,
   showAchievement: (id) => set({ achievementPop: { id, at: Date.now() } }),
-  setAuth: (token, email) => {
+  setAuth: (token, email, guest = false) => {
+    localStorage.setItem("lumerus_token", token);
+    if (email) localStorage.setItem("lumerus_email", email);
+    else localStorage.removeItem("lumerus_email");
+    if (guest) localStorage.setItem("lumerus_guest", "1");
+    else localStorage.removeItem("lumerus_guest");
+    set({ token, email, guest, screen: "chars" });
+  },
+  savedAccount: (token, email) => {
     localStorage.setItem("lumerus_token", token);
     localStorage.setItem("lumerus_email", email);
-    set({ token, email, screen: "chars" });
+    localStorage.removeItem("lumerus_guest");
+    set({ token, email, guest: false });
   },
   setCharacters: (characters) => set({ characters }),
   setScreen: (screen) => set({ screen }),
@@ -219,6 +233,7 @@ export const useStore = create<AppState>((set) => ({
   logout: () => {
     localStorage.removeItem("lumerus_token");
     localStorage.removeItem("lumerus_email");
+    localStorage.removeItem("lumerus_guest");
     set({
       token: null,
       email: null,

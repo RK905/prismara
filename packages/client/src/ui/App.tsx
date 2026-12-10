@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CLASS_LABELS, MAX_CHARS_PER_ACCOUNT, type ClassId, type Appearance } from "@lumerus/shared";
 import { EYE_COLORS, EYE_SHAPES, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, eyeColorOf, eyeShapeOf } from "../game/characters";
-import { ResetLinkExpired, SessionExpired, createCharacter, fetchInviteFrom, fetchMe, fetchWorldStats, login, register, requestPasswordReset, resetPassword, type WorldStats } from "../net/api";
+import { ResetLinkExpired, SessionExpired, createCharacter, fetchInviteFrom, fetchMe, fetchWorldStats, login, playAsGuest, register, requestPasswordReset, resetPassword, type WorldStats } from "../net/api";
 import { useStore } from "./store";
 import { GameView } from "./GameView";
 import { CharacterPreview } from "./CharacterPreview";
 import { Gallery } from "./Gallery";
 import { FullscreenIcon, useFullscreen } from "./fullscreen";
 import { LegalLink, LegalLinks } from "./legal";
+import { SaveAccount } from "./SaveAccount";
 
 /** An invite link (?invite=CODE) is kept until an account is made, and taken out of the address bar. */
 const INVITE_KEY = "lumerus.invite";
@@ -49,9 +50,15 @@ export function App() {
   useEffect(() => {
     if (!token) return;
     fetchMe(token)
-      .then((data) => setCharacters(data.characters))
+      .then((data) => {
+        setCharacters(data.characters);
+        // a brand-new account has nothing to pick: straight to making a character
+        if (!data.characters.length && useStore.getState().screen === "chars") setScreen("create");
+        // the server knows best: a guest saved in another tab is no longer a guest here either
+        if (data.user.guest !== useStore.getState().guest) useStore.setState({ guest: data.user.guest });
+      })
       .catch(() => useStore.getState().logout());
-  }, [token, setCharacters]);
+  }, [token, setCharacters, setScreen]);
 
   if (import.meta.env.DEV && location.hash.startsWith("#gallery")) return <Gallery />;
   if (screen === "game") return <GameView />;
@@ -81,8 +88,28 @@ function AuthScreen() {
   const [agreed, setAgreed] = useState(false);
   const [invite] = useState(() => localStorage.getItem(INVITE_KEY));
 
+  /** Which part of the form the error belongs to, so it shows next to the button that caused it. */
+  const [errorAt, setErrorAt] = useState<"guest" | "account">("account");
+
+  async function playNow() {
+    setErrorAt("guest");
+    if (!agreed) return setError("Tick the box to say you're 13 or older and agree to the Terms.");
+    setBusy(true);
+    setError("");
+    try {
+      const data = await playAsGuest(agreed, invite);
+      localStorage.removeItem(INVITE_KEY);
+      setAuth(data.token, null, true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(mode: "login" | "register") {
-    if (mode === "register" && !agreed) return setError("Tick the box below to create an account.");
+    setErrorAt(mode === "register" && !agreed ? "guest" : "account");
+    if (mode === "register" && !agreed) return setError("Tick the box above to create an account.");
     setBusy(true);
     setError("");
     try {
@@ -210,6 +237,21 @@ function AuthScreen() {
         <div className="panel">
           <h2>Enter the shard</h2>
           {invite && <InvitedBy code={invite} />}
+          <button className="btn play-now" disabled={busy} onClick={() => void playNow()}>
+            Play now
+            <small>No sign-up. Save your progress whenever you like.</small>
+          </button>
+          <label className="agree">
+            <input type="checkbox" checked={agreed} onChange={(e) => (setAgreed(e.target.checked), setError(""))} />
+            <span>
+              I'm 13 or older and agree to the <LegalLink to="terms">Terms of Service</LegalLink> and{" "}
+              <LegalLink to="privacy">Privacy Policy</LegalLink>.
+            </span>
+          </label>
+          {error && errorAt === "guest" && <div className="error">{error}</div>}
+          <div className="auth-or">
+            <span>or use an account</span>
+          </div>
           <div className="field">
             <label>Email</label>
             <input value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -222,20 +264,13 @@ function AuthScreen() {
               onChange={(e) => setPassword(e.target.value)}
             />
           </div>
-          {error && <div className="error">{error}</div>}
-          <button className="btn" disabled={busy} onClick={() => void submit("login")}>
+          {error && errorAt === "account" && <div className="error">{error}</div>}
+          <button className="btn secondary" disabled={busy} onClick={() => void submit("login")}>
             Login
           </button>
           <button className="btn secondary" disabled={busy} onClick={() => void submit("register")}>
             Create account
           </button>
-          <label className="agree">
-            <input type="checkbox" checked={agreed} onChange={(e) => (setAgreed(e.target.checked), setError(""))} />
-            <span>
-              New here? I'm 13 or older and agree to the <LegalLink to="terms">Terms of Service</LegalLink> and{" "}
-              <LegalLink to="privacy">Privacy Policy</LegalLink>.
-            </span>
-          </label>
           <button className="link-btn" onClick={() => (setView("forgot"), setError(""), setSent(""))}>
             Forgot password?
           </button>
@@ -303,6 +338,12 @@ function CharsScreen() {
   const setScreen = useStore((s) => s.setScreen);
   const logout = useStore((s) => s.logout);
   const email = useStore((s) => s.email);
+  const guest = useStore((s) => s.guest);
+  const [saving, setSaving] = useState(false);
+  const leave = () => {
+    if (guest && characters.length && !confirm("You're on a guest account. Logging out loses it for good unless you save it first. Log out anyway?")) return;
+    logout();
+  };
   const lobbyNotice = useStore((s) => s.lobbyNotice);
   const [pickedId, setPickedId] = useState<string | null>(null);
   const picked = characters.find((c) => c.id === pickedId) ?? characters[0];
@@ -330,7 +371,13 @@ function CharsScreen() {
       <aside className="lobby-panel">
         <header>
           <h2>Select Character</h2>
-          <span>{email}</span>
+          {guest ? (
+            <button className="guest-save" onClick={() => setSaving(true)}>
+              Guest · <b>Save your progress</b>
+            </button>
+          ) : (
+            <span>{email}</span>
+          )}
         </header>
         {lobbyNotice && <div className="error">{lobbyNotice}</div>}
         <div className="slot-list">
@@ -364,7 +411,7 @@ function CharsScreen() {
               <FullscreenIcon on={fullscreen.on} size={20} />
             </button>
           )}
-          <button className="btn icon secondary" onClick={logout} title="Log out">
+          <button className="btn icon secondary" onClick={leave} title="Log out">
             ⎋
           </button>
           <button className="btn" disabled={!picked} onClick={() => picked && selectCharacter(picked.id)}>
@@ -373,6 +420,7 @@ function CharsScreen() {
         </footer>
         <LegalLinks className="lobby-legal" />
       </aside>
+      {saving && <SaveAccount onClose={() => setSaving(false)} />}
     </div>
   );
 }

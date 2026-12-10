@@ -86,14 +86,15 @@ export interface InvitePayout {
  * character at INVITE_LEVEL or above. Safe to call as often as you like; it pays once.
  */
 export async function payInvite(userId: string): Promise<InvitePayout | null> {
-  const me = await prisma.user.findUnique({ where: { id: userId }, select: { invitedById: true, inviteCountedAt: true } });
-  if (!me?.invitedById || me.inviteCountedAt) return null;
+  const me = await prisma.user.findUnique({ where: { id: userId }, select: { invitedById: true, inviteCountedAt: true, guest: true } });
+  // a guest costs nothing to make, so it only counts once it's saved with an email
+  if (!me?.invitedById || me.inviteCountedAt || me.guest) return null;
   const grown = await prisma.character.count({ where: { userId, level: { gte: INVITE_LEVEL } } });
   if (!grown) return null;
 
   return prisma.$transaction(async (tx) => {
     // the write that claims the payout: a second call racing this one finds it already set
-    const claimed = await tx.user.updateMany({ where: { id: userId, inviteCountedAt: null, invitedById: { not: null } }, data: { inviteCountedAt: new Date() } });
+    const claimed = await tx.user.updateMany({ where: { id: userId, inviteCountedAt: null, invitedById: { not: null }, guest: false }, data: { inviteCountedAt: new Date() } });
     if (claimed.count !== 1) return null;
     const invitee = await tx.user.findUnique({ where: { id: userId }, select: { invitedById: true, cosmetics: true } });
     const inviter = invitee?.invitedById ? await tx.user.findUnique({ where: { id: invitee.invitedById }, select: { id: true, cosmetics: true } }) : null;
