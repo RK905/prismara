@@ -35,6 +35,8 @@ model User {
   invitees          User[]    @relation("Invites")
   /// When this account's invite paid out (a character reached the invite level). Set once.
   inviteCountedAt   DateTime?
+  /// May open the visitor stats page (/stats.html). Set by hand in the database.
+  admin             Boolean   @default(false)
 
   @@index([invitedById])
 }
@@ -159,4 +161,22 @@ model RaidLockout {
 model WorldStat {
   key   String @id
   value Int    @default(0)
+}
+
+/// One counted step for the visitor stats: a visit, a Play now click, a sign-up, a level reached.
+/// No cookies, IP addresses or names: `key` is a one-way hash (of the visitor's address and
+/// browser with a salt that changes every day, or of an account or character id), so a row
+/// counts someone without saying who. Rows older than 180 days are deleted.
+model Event {
+  id        Int      @id @default(autoincrement())
+  /// UTC day, YYYY-MM-DD
+  day       String
+  name      String
+  key       String
+  /// Where a visit came from: the referring site's host or a ?ref= tag. Visits only.
+  source    String?
+  createdAt DateTime @default(now())
+
+  @@unique([day, name, key])
+  @@index([name, key])
 }

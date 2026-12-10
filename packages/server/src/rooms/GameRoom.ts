@@ -22,6 +22,7 @@ import {
   type SeasonPhase,
   type Worn,
 } from "@lumerus/shared";
+import { LEVEL_STEPS, accountKey, characterKey, track, trackOnce } from "../analytics.js";
 import { tally } from "../stats.js";
 import { onInviteNews, payInvite, tellAccount } from "../invites.js";
 import { accountShop, buyListing, claimCalendar, shopState, type AccountShop } from "../shop/store.js";
@@ -701,6 +702,8 @@ export class GameRoom extends Room<WorldState> {
     });
 
     this.listenForInvites(client, player, this.internals.get(client.sessionId)!);
+    track("played", accountKey(character.userId));
+    trackOnce("entered", characterKey(character.id));
 
     // Defer personal payloads so clients can register onMessage handlers after join
     this.clock.setTimeout(() => {
@@ -1372,6 +1375,7 @@ export class GameRoom extends Room<WorldState> {
       this.broadcast("levelup", { sessionId, level: player.level });
       this.checkAchievements(sessionId);
       if (player.level === INVITE_LEVEL) void this.checkInvite(sessionId);
+      if (LEVEL_STEPS.includes(player.level)) trackOnce(`level_${player.level}`, characterKey(internal.characterId));
     }
   }
 

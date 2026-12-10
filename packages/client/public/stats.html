@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Lumerus visitor stats</title>
+    <link rel="icon" href="/icon.png" />
+    <link rel="stylesheet" href="/legal/legal.css" />
+    <style>
+      main { max-width: 1000px; }
+      .top, footer { max-width: 1000px; }
+      .range { display: flex; gap: 6px; margin: 0 0 20px; }
+      .range button { font: inherit; font-weight: 800; padding: 4px 14px; border-radius: 999px; border: 2px solid var(--edge); background: #fff; color: var(--ink); cursor: pointer; }
+      .range button[aria-pressed="true"] { background: var(--trim); border-color: var(--trim); color: #fff; }
+      .funnel { display: grid; gap: 6px; margin: 8px 0 4px; }
+      .step { display: grid; grid-template-columns: 210px 1fr 120px; align-items: center; gap: 12px; font-size: 0.95rem; }
+      .bar { height: 22px; border-radius: 6px; background: #efe8d6; overflow: hidden; }
+      .bar span { display: block; height: 100%; background: var(--trim); border-radius: 6px; }
+      .num { font-variant-numeric: tabular-nums; font-weight: 800; text-align: right; }
+      .num small { font-weight: 600; color: var(--muted); }
+      .scroll { overflow-x: auto; }
+      td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+      .muted { color: var(--muted); }
+      .note { font-size: 0.9rem; color: var(--muted); }
+      @media (max-width: 620px) { .step { grid-template-columns: 1fr 90px; } .bar { grid-column: 1 / -1; grid-row: 2; } }
+    </style>
+  </head>
+  <body>
+    <div class="top"><a class="brand" href="/">LUMERUS</a><a class="play" href="/">Play</a></div>
+    <main>
+      <h1>Visitor stats</h1>
+      <p class="updated" id="when">Loading…</p>
+      <div id="out"></div>
+    </main>
+    <script>
+      const API = "";
+      const out = document.getElementById("out");
+      const when = document.getElementById("when");
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      const pct = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "–");
+      let days = 30;
+
+      async function load() {
+        const token = localStorage.getItem("lumerus_token");
+        if (!token) return say("Log in to the game first, on this browser, with an admin account. Then reload this page.");
+        when.textContent = "Loading…";
+        const res = await fetch(`${API}/api/visits/report?days=${days}`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+        if (!res) return say("Couldn't reach the server.");
+        if (res.status === 403) return say("This account can't see the stats. Log in to the game with an admin account, then reload.");
+        if (!res.ok) return say("Something went wrong loading the stats.");
+        show(await res.json());
+      }
+      function say(text) {
+        when.textContent = "";
+        out.innerHTML = `<p>${esc(text)}</p>`;
+      }
+
+      function show({ days: rows, sources }) {
+        const sum = (f) => rows.reduce((n, r) => n + (f(r) ?? 0), 0);
+        // retention only over the days that have had their next day (or week) already
+        const made = (f) => rows.filter((r) => f(r) !== null).reduce((n, r) => n + r.guests + r.signups, 0);
+        const t = {
+          visitors: sum((r) => r.visitors),
+          clicks: sum((r) => r.playClicks),
+          accounts: sum((r) => r.guests + r.signups),
+          characters: sum((r) => r.characters),
+          entered: sum((r) => r.entered),
+          l3: sum((r) => r.levels[3]),
+          l5: sum((r) => r.levels[5]),
+          l10: sum((r) => r.levels[10]),
+        };
+        const steps = [
+          ["Visited", t.visitors],
+          ["Pressed Play now", t.clicks],
+          ["Made an account", t.accounts],
+          ["Made a character", t.characters],
+          ["Entered the world", t.entered],
+          ["Reached level 3", t.l3],
+          ["Reached level 5", t.l5],
+          ["Reached level 10", t.l10],
+        ];
+        const top = Math.max(1, ...steps.map((s) => s[1]));
+        const funnel = steps
+          .map(([label, n], i) => `<div class="step"><span>${label}</span><div class="bar"><span style="width:${(n / top) * 100}%"></span></div><span class="num">${n}${i ? ` <small>${pct(n, steps[i - 1][1])}</small>` : ""}</span></div>`)
+          .join("");
+
+        const d1 = sum((r) => r.backNextDay), d1of = made((r) => r.backNextDay);
+        const d7 = sum((r) => r.backWeekLater), d7of = made((r) => r.backWeekLater);
+        const guests = sum((r) => r.guests), saved = sum((r) => r.saved);
+
+        const table = rows
+          .map((r) => `<tr><td>${r.day}</td><td class="n">${r.visitors}</td><td class="n">${r.playClicks}</td><td class="n">${r.guests}</td><td class="n">${r.signups}</td><td class="n">${r.saved}</td><td class="n">${r.characters}</td><td class="n">${r.levels[3]}</td><td class="n">${r.levels[10]}</td><td class="n">${r.active}</td><td class="n">${r.backNextDay ?? '<span class="muted">–</span>'}</td><td class="n">${r.backWeekLater ?? '<span class="muted">–</span>'}</td></tr>`)
+          .join("");
+        const src = sources.length
+          ? `<table><tr><th>Came from</th><th class="n">Visitors</th></tr>${sources.map((s) => `<tr><td>${esc(s.source)}</td><td class="n">${s.visitors}</td></tr>`).join("")}</table>`
+          : `<p class="muted">No visits yet.</p>`;
+
+        when.textContent = `Last ${days} days, to ${rows[0]?.day ?? ""} (UTC)`;
+        out.innerHTML = `
+          <div class="range">${[7, 30, 90].map((n) => `<button data-days="${n}" aria-pressed="${n === days}">${n} days</button>`).join("")}</div>
+          <h2>Where people stop</h2>
+          <p class="note">Each step's percentage is of the step above it. Visitors are counted once per day, so someone who comes on two days counts twice.</p>
+          <div class="funnel">${funnel}</div>
+          <h2>Coming back</h2>
+          <ul>
+            <li>Played again the next day: <strong>${d1}</strong> of ${d1of} new accounts (${pct(d1, d1of)})</li>
+            <li>Played again a week later: <strong>${d7}</strong> of ${d7of} new accounts (${pct(d7, d7of)})</li>
+            <li>Guests who saved their account: <strong>${saved}</strong> (${guests} ${guests === 1 ? "guest" : "guests"} made in this time)</li>
+          </ul>
+          <h2>Where visitors came from</h2>
+          <p class="note">The linking site, or the tag on the link: add <code>?ref=name</code> to a link you post (for example <code>?ref=reddit</code>) to see it here.</p>
+          ${src}
+          <h2>Day by day</h2>
+          <div class="scroll"><table>
+            <tr><th>Day</th><th class="n">Visitors</th><th class="n">Play now</th><th class="n">Guests</th><th class="n">Sign-ups</th><th class="n">Saved</th><th class="n">Characters</th><th class="n">Lv 3</th><th class="n">Lv 10</th><th class="n">Played</th><th class="n">Back next day</th><th class="n">Back in 7 days</th></tr>
+            ${table}
+          </table></div>`;
+        for (const b of out.querySelectorAll("[data-days]")) b.onclick = () => ((days = Number(b.dataset.days)), load());
+      }
+      load();
+    </script>
+  </body>
+</html>

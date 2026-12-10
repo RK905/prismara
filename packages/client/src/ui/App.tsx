@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CLASS_LABELS, MAX_CHARS_PER_ACCOUNT, type ClassId, type Appearance } from "@lumerus/shared";
 import { EYE_COLORS, EYE_SHAPES, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, eyeColorOf, eyeShapeOf } from "../game/characters";
-import { ResetLinkExpired, SessionExpired, createCharacter, fetchInviteFrom, fetchMe, fetchWorldStats, login, playAsGuest, register, requestPasswordReset, resetPassword, type WorldStats } from "../net/api";
+import { ResetLinkExpired, SessionExpired, createCharacter, fetchInviteFrom, fetchMe, fetchWorldStats, countStep, login, playAsGuest, register, requestPasswordReset, resetPassword, type WorldStats } from "../net/api";
 import { useStore } from "./store";
 import { GameView } from "./GameView";
 import { CharacterPreview } from "./CharacterPreview";
@@ -15,11 +15,16 @@ const INVITE_KEY = "lumerus.invite";
 {
   const url = new URL(location.href);
   const code = url.searchParams.get("invite");
+  // a tagged link (?ref=crazygames, ?utm_source=reddit) says where a visit came from; an invite link counts as "invite"
+  const tag = url.searchParams.get("ref") || url.searchParams.get("utm_source") || (code ? "invite" : "");
+  countStep("visit", { ref: document.referrer, ...(tag ? { tag } : {}) });
+  for (const p of ["ref", "utm_source", "utm_medium", "utm_campaign"]) url.searchParams.delete(p);
   if (code) {
     localStorage.setItem(INVITE_KEY, code);
     url.searchParams.delete("invite");
-    history.replaceState(null, "", url.pathname + url.search + url.hash);
   }
+  const clean = url.pathname + url.search + url.hash;
+  if (clean !== location.pathname + location.search + location.hash) history.replaceState(null, "", clean);
 }
 
 /** Who invited you, shown over the sign-up form. Says nothing for a link that isn't valid. */
@@ -92,6 +97,7 @@ function AuthScreen() {
   const [errorAt, setErrorAt] = useState<"guest" | "account">("account");
 
   async function playNow() {
+    countStep("play_click");
     setErrorAt("guest");
     if (!agreed) return setError("Tick the box to say you're 13 or older and agree to the Terms.");
     setBusy(true);

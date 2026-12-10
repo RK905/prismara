@@ -8,6 +8,7 @@ import { authRouter } from "./auth/routes.js";
 import { resetRouter } from "./auth/reset.js";
 import { designRouter } from "./designs/routes.js";
 import { inviteRouter } from "./invites.js";
+import { analyticsRouter } from "./analytics.js";
 import { GameRoom } from "./rooms/GameRoom.js";
 import { worldStats } from "./stats.js";
 import { safe } from "./safe.js";
@@ -27,6 +28,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/auth", resetRouter);
 app.use("/api/designs", designRouter);
 app.use("/api/invites", inviteRouter);
+app.use("/api/visits", analyticsRouter);
 
 const httpServer = createServer(app);
 
