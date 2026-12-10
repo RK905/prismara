@@ -16,6 +16,7 @@ import { safe } from "../safe.js";
 import { inviterFor } from "../invites.js";
 import { tooMany } from "../ratelimit.js";
 import { randomBytes } from "node:crypto";
+import { accountKey, characterKey, track } from "../analytics.js";
 
 const JWT_SECRET = process.env.JWT_SECRET || "lumerus-dev-secret";
 
@@ -108,6 +109,7 @@ authRouter.post("/register", safe(async (req, res) => {
   // a bad or stale invite code never blocks signing up: the account is made without it
   const invitedById = await inviterFor(req.body.invite);
   const user = await prisma.user.create({ data: { email, passwordHash, termsAcceptedAt: new Date(), invitedById } });
+  track("signup", accountKey(user.id));
   const token = signToken({ userId: user.id, email: user.email });
   res.json({ token, user: { id: user.id, email: user.email } });
 }));
@@ -132,6 +134,7 @@ authRouter.post("/guest", safe(async (req, res) => {
   const passwordHash = await bcrypt.hash(secret, 10);
   const invitedById = await inviterFor(req.body.invite);
   const user = await prisma.user.create({ data: { email, passwordHash, guest: true, termsAcceptedAt: new Date(), invitedById } });
+  track("guest", accountKey(user.id));
   const token = signToken({ userId: user.id, email: user.email }, true);
   res.json({ token, user: { id: user.id, email: null, guest: true } });
 }));
@@ -167,6 +170,7 @@ authRouter.post("/save", safe(async (req, res) => {
     res.status(400).json({ error: "This account is already saved." });
     return;
   }
+  track("saved", accountKey(payload.userId));
   const token = signToken({ userId: payload.userId, email });
   res.json({ token, user: { id: payload.userId, email, guest: false } });
 }));
@@ -267,6 +271,7 @@ authRouter.post("/characters", safe(async (req, res) => {
       shards: 50,
     },
   });
+  track("character", characterKey(character.id));
 
   res.json({
     character: {

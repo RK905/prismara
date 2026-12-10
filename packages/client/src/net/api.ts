@@ -216,3 +216,20 @@ export async function fetchInviteFrom(code: string): Promise<{ name: string | nu
   const data = await res.json();
   return { name: typeof data.name === "string" ? data.name : null };
 }
+
+/**
+ * Count a step for the visitor stats. No cookies and nothing kept in the browser; the server
+ * counts by a hash that changes every day. Never throws and never waits.
+ */
+export function countStep(e: "visit" | "play_click", extra?: { ref?: string; tag?: string }) {
+  try {
+    void fetch(`${API}/api/visits/event`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ e, ...extra }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    /* counting is never worth an error */
+  }
+}
