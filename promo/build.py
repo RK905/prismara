@@ -424,6 +424,37 @@ INV_SHORT = [
     B("si9", "Invites are live", ("i_lynx", 4.0, FIT), ("i_aura", 5.0, FIT)),
 ]
 
+# Coral Coast (PR #41): one video and a Short. rayen and Duskie fish off the pier; the derby was filmed on a rehearsal
+# clock (promo-server-derby) so one was running. c_derby10 is rayen hooking a 106 kg Moonscale Marlin.
+FISHBOX = "box:355:300:1209:680"
+FISHBOX_T = "box:560:340:800:480"  # tighter for the Short (its captions sit at the top)   # rayen, the reeling bar and the catch card (c_fish1, c_derby10)
+LOGBOX = "box:690:70:540:430"     # the Fish Log (c_log)
+RECBOX = "box:690:60:540:600"     # its Records tab, scrolled to the server records (c_records)
+DERBYTAB = "box:690:70:540:370"   # the Coral Derby tab: leaderboard and prizes (c_board)
+RODS = "box:690:330:540:330"      # the same tab's medal exchange: the rods
+DBANNER = "box:560:40:800:450"    # the live derby banner over the pier (c_board)
+CHAT = "box:0:860:460:210"        # chat: "rayen landed a 106 kg Moonscale Marlin!" (c_board)
+FISH = [
+    B("fc01", "New: Coral Coast", ("c_vista", 0.3)),
+    B("fc02", "Through the gate from Sunveil", ("c_arrive", 2.3), ("c_vista", 4.6)),
+    B("fc03", ["Cast  •  Hook", "Hold to keep the fish in the green"],
+      ("c_fish1", 2.6), ("c_fish1", 5.2, FISHBOX), ("c_fish1", 10.2, FISHBOX)),
+    B("fc04", ["19 kinds of fish", "Every catch is weighed"], ("c_log", 1.6, LOGBOX), ("c_dusk10", 6.2)),
+    B("fc05", ["Server records", "Your Fish Log"], ("c_board", 0.3, CHAT), ("c_records", 4.0, RECBOX)),
+    B("fc06", "Better rods, deeper water", ("c_derby10", 6.6, FISHBOX), ("c_board", 7.4, RODS)),
+    B("fc07", ["The Coral Derby", "Every 2 hours  •  20 minutes", "Prizes for everyone who weighs in"],
+      ("c_board", 0.3, DBANNER), ("c_derby10", 10.0, FISHBOX), ("c_board", 5.8, DERBYTAB)),
+]
+FISH_SHORT = [
+    B("sf1", "New:\nCoral Coast", ("c_vista", 0.3, FIT)),
+    B("fc03", ["Cast  •  Hook", "Hold to keep the fish\nin the green"],
+      ("c_fish1", 2.6, FISHBOX_T), ("c_fish1", 5.2, FISHBOX_T), ("c_fish1", 10.2, FISHBOX_T)),
+    B("fc05", ["Server records", "Your Fish Log"], ("c_board", 0.3, CHAT), ("c_log", 1.6, LOGBOX)),
+    B("fc07", ["The Coral Derby", "Every 2 hours", "Prizes for everyone"],
+      ("c_board", 0.3, DBANNER), ("c_derby10", 7.0, FISHBOX_T), ("c_board", 5.8, DERBYTAB)),
+    B("sf9", "Coral Coast\nis open now", ("c_vista", 3.0, FIT), ("c_arrive", 2.6, FIT)),
+]
+
 
 def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
     """A video cut to its voice lines: see DEVLOG. Over the end card: `last`, if given, then the
@@ -450,7 +481,7 @@ def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
     if last:
         voice.append((last, round(at, 2)))
         at += speech(last) + 0.4
-    if last not in ("dl21", "pb13", "iv08"):
+    if last not in ("dl21", "pb13", "iv08", "fc08"):
         voice.append(("cta", round(at, 2)))
     return {"size": (w, h), "shots": shots, "end": end, "tagline": tagline, "voice": voice, "cta": True,
             "overlays": overlays, "music_gain": 0.4, "music_from": music_from, "music_loop": loop}
@@ -477,6 +508,8 @@ VIDEOS = {
     "bounties-short": lambda: sequence(PB_BOUNTY, True, ("b_board", 2.0, 6.0), None, "New: the Bounty Board", 28),
     "invites": lambda: sequence(INV, False, ("i_aura", 0.2, 9.0), "iv08", "Invite a friend: you both get rewarded", 0),
     "invites-short": lambda: sequence(INV_SHORT, True, ("i_aura", 0.2, 6.0), None, "Invite a friend: you both get rewarded", 20),
+    "fishing": lambda: sequence(FISH, False, ("c_vista", 0.2, 8.0), "fc08", "New: Coral Coast", 0),
+    "fishing-short": lambda: sequence(FISH_SHORT, True, ("c_vista", 0.2, 6.0), None, "New: Coral Coast", 30),
 }
 # the trailer's YouTube thumbnail: (clip, second, headline, badge)
 THUMBS = {"xmas-trailer-thumb": ("xmas_aerial", 4.5, "Christmas\nin Lumerus", "FREE EVENT")}
