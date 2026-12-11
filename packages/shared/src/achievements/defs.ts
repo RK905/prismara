@@ -4,7 +4,7 @@
  */
 
 /** What is counted. Most are stored in progress.stats; level and quests are read off the character. */
-export type StatKey = "kill" | "kill_slime" | "kill_boss" | "raid" | "fish" | "gather" | "bounty" | "calendar" | "level" | "quests";
+export type StatKey = "kill" | "kill_slime" | "kill_boss" | "raid" | "fish" | "fish_species" | "fish_trophy" | "derby_win" | "gather" | "bounty" | "calendar" | "level" | "quests";
 
 export type AchievementCategory = "Combat" | "Life" | "Adventure";
 
@@ -43,6 +43,10 @@ export const ACHIEVEMENT_LIST: AchievementDef[] = [
   a("fish_10", "Angler", "Life", "fish", 10, "Catch 10 fish", 50),
   a("fish_100", "Master Angler", "Life", "fish", 100, "Catch 100 fish", 300),
   a("fish_1000", "Lord of the Lakes", "Life", "fish", 1000, "Catch 1,000 fish", 1500),
+  a("species_10", "Fish Finder", "Life", "fish_species", 10, "Catch 10 different kinds of fish", 300),
+  a("species_all", "Keeper of the Tides", "Life", "fish_species", 19, "Catch every kind of fish in the Fish Log", 2500),
+  a("trophy_10", "Trophy Hunter", "Life", "fish_trophy", 10, "Land 10 trophy-sized fish", 600),
+  a("derby_1", "Derby Champion", "Life", "derby_win", 1, "Win a Coral Derby", 500),
   a("gather_100", "Prospector", "Life", "gather", 100, "Break 100 ore veins", 200),
   a("gather_1000", "Mountain Mover", "Life", "gather", 1000, "Break 1,000 ore veins", 1200),
   a("level_10", "Rising Star", "Adventure", "level", 10, "Reach level 10", 200),

@@ -119,10 +119,12 @@ import { Tutorial, tutorialWanted } from "./Tutorial";
 import { SaveAccount } from "./SaveAccount";
 import { CashShop, type CashTab, Countdown, GemIcon } from "./CashShop";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
+import { CatchCard, DerbyBanner, FishingGame, FishLogWindow } from "./Fishing";
 
 const MAP_SUBTITLES: Record<string, string> = {
   solhaven: "Town of the Prism Core",
   sunveil: "Field · Recommended Lv 1–8",
+  coral_coast: "Beach · Fishing for every level · Coral Derby every 2 hours",
   housing: "Your Homestead",
   guild_house: "Members only",
   hollow_prism: "Dungeon · Party of up to 4",
@@ -224,6 +226,14 @@ function ItemTip({
       {item.heal && !item.description.includes("Restores") ? <span>Restores {item.heal} HP</span> : null}
       {item.classId && <span className={blocker === "Wrong class" ? "req bad" : "req"}>{CLASSES[item.classId].name} only</span>}
       {item.level && <span className={blocker?.startsWith("Requires") ? "req bad" : "req"}>Requires level {item.level}</span>}
+      {item.rod && (
+        <>
+          <span className="tip-stat">
+            Rod tier {item.rod.tier} · Reel +{Math.round((item.rod.power - 1) * 100)}% · Luck +{Math.round(item.rod.luck * 100)}%
+          </span>
+          <span className="req">Works from your bag at Fishing {item.rod.level}+</span>
+        </>
+      )}
       {item.description}
       {action && <i>{action}</i>}
     </span>
@@ -295,6 +305,8 @@ export function GameView() {
   const picked = useStore((s) => s.picked);
   const home = useStore((s) => s.home);
   const homeInvite = useStore((s) => s.homeInvite);
+  const fishLogTab = useStore((s) => s.fishLogTab);
+  const fishFight = useStore((s) => s.fishFight);
   const buildMode = useStore((s) => s.buildMode);
   const inputMode = useStore((s) => s.inputMode);
   const coresNpc = useStore((s) => s.coresNpc);
@@ -433,7 +445,7 @@ export function GameView() {
     const world = new World(canvas, minimap);
     worldRef.current = world;
     world.onMenu = (which) => (which === "bag" ? setShowInv((v) => !v) : setShowQuests((v) => !v));
-    if (import.meta.env.DEV) (window as any).__world = world;
+    if (import.meta.env.DEV) Object.assign(window, { __world: world, __store: useStore });
     void world.connect(token, characterId, "solhaven");
     const id = setInterval(() => {
       const v = world.getLocalVitals();
@@ -506,6 +518,10 @@ export function GameView() {
       }
       if (e.code === "KeyT") setShowTailor((v) => !v);
       if (e.code === "KeyY") setShowAchieve((v) => !v);
+      if (e.code === "KeyU") {
+        const st = useStore.getState();
+        st.setFishLogTab(st.fishLogTab ? null : "log");
+      }
       // P also accepts a party invite, so it only opens photo mode when none is waiting
       if (e.code === "KeyP" && !useStore.getState().partyInvite) {
         setPanel(null);
@@ -910,6 +926,7 @@ export function GameView() {
           {mapId !== "midnight_plaza" && <Countdown mapId={mapId} />}
           <RaidBanner />
           {mapId === "housing" && <HomeBar world={worldRef.current} send={sendToWorld} me={vitals.name} />}
+          <DerbyBanner mapId={mapId} me={vitals.name} onOpen={() => useStore.getState().setFishLogTab("derby")} />
           {homeInvite && (
             <div className="invite-card">
               <span>
@@ -1042,7 +1059,7 @@ export function GameView() {
               </div>
             </div>
           )}
-          {work?.kind === "fish" && !dialogue && (
+          {work?.kind === "fish" && !dialogue && !fishFight && (
             <button className={`interact-prompt fish ${work.bite ? "bite" : ""}`} key={work.bite ? "bite" : "wait"} onClick={() => worldRef.current?.interactNearest()}>
               <Hint k="E" pad="LB" /> {work.bite ? "Reel in!" : "Waiting for a bite…"}
             </button>
@@ -1589,6 +1606,9 @@ export function GameView() {
               <small>
                 Veins today: {gatheredToday} / {GATHER_DAILY_CAP} · Fish today: {fishToday} / {FISH_DAILY_CAP}
               </small>
+              <button className="life-log-btn" onClick={() => useStore.getState().setFishLogTab("log")}>
+                Fish Log (U)
+              </button>
             </div>
             <div className="life-skills">{(Object.keys(PROFESSIONS) as ProfessionId[]).map(lifeSkill)}</div>
           </div>
@@ -2181,6 +2201,9 @@ export function GameView() {
         {showTailor && <Tailor world={worldRef.current} outfit={look?.outfit ?? 0} onClose={() => setShowTailor(false)} />}
         {showCash && <CashShop key={cashTab ?? "shop"} initialTab={cashTab} send={sendToWorld} tryOn={(ids) => worldRef.current?.setTryOn(ids)} onClose={() => setShowCash(false)} />}
         {showBounty && <Bounties send={sendToWorld} onClose={() => setShowBounty(false)} />}
+        {fishLogTab && <FishLogWindow send={sendToWorld} mapId={mapId} onClose={() => useStore.getState().setFishLogTab(null)} />}
+        <FishingGame send={sendToWorld} />
+        <CatchCard />
         {showAchieve && <Achievements send={sendToWorld} level={vitals.level} onClose={() => setShowAchieve(false)} />}
         <AchievementBanner onOpen={() => setShowAchieve(true)} />
         {savingAccount && <SaveAccount onClose={() => setSavingAccount(false)} />}

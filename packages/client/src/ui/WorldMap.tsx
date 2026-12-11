@@ -9,7 +9,7 @@ interface Place {
   y: number;
   kind: Kind;
   /** The land it sits on, which sets the colour of its patch. */
-  land: "meadow" | "ember" | "frost";
+  land: "meadow" | "ember" | "frost" | "sand";
   /** Which place you walk in from. */
   from?: MapId;
 }
@@ -21,6 +21,7 @@ const PLACES: Place[] = [
   { id: "guild_house", x: 62, y: 226, kind: "home", land: "meadow", from: "solhaven" },
   { id: "hollow_prism", x: 236, y: 344, kind: "dungeon", land: "meadow", from: "solhaven" },
   { id: "sunveil", x: 274, y: 216, kind: "field", land: "meadow", from: "solhaven" },
+  { id: "coral_coast", x: 178, y: 160, kind: "field", land: "sand", from: "sunveil" },
   { id: "emberfall", x: 398, y: 158, kind: "field", land: "ember", from: "sunveil" },
   { id: "cinder_vault", x: 520, y: 214, kind: "dungeon", land: "ember", from: "emberfall" },
   { id: "frostmere", x: 420, y: 62, kind: "field", land: "frost", from: "emberfall" },
@@ -28,7 +29,7 @@ const PLACES: Place[] = [
 ];
 const BY_ID = Object.fromEntries(PLACES.map((p) => [p.id, p])) as Record<MapId, Place>;
 
-const LAND = { meadow: "#7ed56f", ember: "#f0955a", frost: "#bfe6f7" };
+const LAND = { meadow: "#7ed56f", ember: "#f0955a", frost: "#bfe6f7", sand: "#ffe7a3" };
 const KIND_LABEL: Record<Kind, string> = { town: "Town", field: "Field", dungeon: "Dungeon", raid: "Raid", home: "Home" };
 const RADIUS: Record<Kind, number> = { town: 19, field: 17, dungeon: 13, raid: 15, home: 11 };
 

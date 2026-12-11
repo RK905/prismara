@@ -37,6 +37,7 @@ export const BLOCKS: Record<number, BlockDef> = {
   24: { id: 24, name: "ember_leaves", solid: true, color: [0.9, 0.42, 0.16], face: 24, transparent: true },
   25: { id: 25, name: "frost_leaves", solid: true, color: [0.72, 0.9, 0.95], face: 25, transparent: true },
   26: { id: 26, name: "ash", solid: true, color: [0.42, 0.38, 0.38], face: 26 },
+  27: { id: 27, name: "coral", solid: true, color: [1, 0.5, 0.6], face: 27 },
   30: { id: 30, name: "chair", solid: true, color: [0.55, 0.35, 0.2], face: 4, furniture: true },
   31: { id: 31, name: "table", solid: true, color: [0.6, 0.4, 0.22], face: 4, furniture: true },
   32: { id: 32, name: "lamp", solid: true, color: [1, 0.95, 0.7], face: 17, furniture: true },

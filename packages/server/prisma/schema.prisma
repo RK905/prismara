@@ -181,3 +181,25 @@ model Event {
   @@unique([day, name, key])
   @@index([name, key])
 }
+
+/// The heaviest of each fish species anyone has landed.
+model FishRecord {
+  species     String   @id
+  weight      Float
+  characterId String
+  name        String
+  at          DateTime @default(now())
+}
+
+/// A Coral Derby prize waiting for its winner to come online.
+model DerbyPrize {
+  id          Int      @id @default(autoincrement())
+  characterId String
+  place       Int
+  shards      Int
+  medals      Int
+  goal        String
+  createdAt   DateTime @default(now())
+
+  @@index([characterId])
+}

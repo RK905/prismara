@@ -24,7 +24,7 @@ export const ROOM_CAPACITY = 64;
  * Channels: the two busy open maps run as several copies side by side. Everything else is a
  * private instance (a home, a guild hall, a dungeon, the raid) and has no channel.
  */
-export const CHANNEL_MAPS: readonly string[] = ["solhaven", "sunveil"];
+export const CHANNEL_MAPS: readonly string[] = ["solhaven", "sunveil", "coral_coast"];
 export const CHANNEL_COUNT = 4;
 export const hasChannels = (mapId: string) => CHANNEL_MAPS.includes(mapId);
 
@@ -45,7 +45,7 @@ export interface ChannelInfo {
 export const VOXEL_SIZE = 1;
 
 export type ClassId = "bladewarden" | "embermage" | "pathfinder" | "duskblade";
-export type MapId = "solhaven" | "sunveil" | "housing" | "guild_house" | "hollow_prism" | "emberfall" | "frostmere" | "cinder_vault" | "glass_cathedral" | "midnight_plaza";
+export type MapId = "solhaven" | "sunveil" | "housing" | "guild_house" | "hollow_prism" | "emberfall" | "frostmere" | "cinder_vault" | "glass_cathedral" | "midnight_plaza" | "coral_coast";
 
 export const CLASS_LABELS: Record<ClassId, string> = {
   bladewarden: "Bladewarden",
@@ -65,4 +65,5 @@ export const MAP_LABELS: Record<MapId, string> = {
   cinder_vault: "Cinder Vault",
   glass_cathedral: "Glass Cathedral",
   midnight_plaza: "Midnight Plaza",
+  coral_coast: "Coral Coast",
 };

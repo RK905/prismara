@@ -319,43 +319,13 @@ export function buffTotals(buffs: Record<string, number>, now: number): { atkPct
 export const FISHING_SPOT = "fishing_spot";
 /** PlayerState.anim while a line is in the water. */
 export const ANIM_FISHING = 6;
-export const FISH_DAILY_CAP = 50;
+export const FISH_DAILY_CAP = 80;
 /** A bite comes after a random wait in this range. */
 export const FISH_WAIT_MS: [number, number] = [2200, 5500];
 /** How long the player has to reel in once it bites. */
 export const FISH_BITE_MS = 1400;
 /** Character XP per catch, on top of fishing XP. */
 export const FISH_CHARACTER_XP = 4;
-
-export interface CatchDef {
-  /** Item caught, or null for a pouch of shards. */
-  itemId: string | null;
-  weight: number;
-  /** Fishing level needed; below it this entry is skipped. */
-  level: number;
-  xp: number;
-  shards?: [number, number];
-}
-
-export const CATCH_TABLE: CatchDef[] = [
-  { itemId: "sunfin", weight: 50, level: 1, xp: 5 },
-  { itemId: "pond_perch", weight: 28, level: 1, xp: 7 },
-  { itemId: null, weight: 10, level: 1, xp: 4, shards: [12, 28] },
-  { itemId: "shard_core", weight: 6, level: 1, xp: 4 },
-  { itemId: "prism_koi", weight: 6, level: 3, xp: 16 },
-];
-
-/** Pick a catch for this fishing level. `roll` is a number in [0, 1). */
-export function rollCatch(fishingXp: number, roll: number): CatchDef {
-  const level = professionLevel(fishingXp);
-  const pool = CATCH_TABLE.filter((c) => level >= c.level);
-  let at = roll * pool.reduce((n, c) => n + c.weight, 0);
-  for (const c of pool) {
-    at -= c.weight;
-    if (at < 0) return c;
-  }
-  return pool[0];
-}
 
 export function fishBlocker(caughtToday: number): string | null {
   return caughtToday >= FISH_DAILY_CAP ? "You've reached today's fishing limit" : null;

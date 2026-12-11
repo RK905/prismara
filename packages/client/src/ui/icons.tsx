@@ -74,6 +74,29 @@ const GLYPHS: Record<string, ReactElement> = {
       <circle cx="7.500" cy="11.200" r="1.100" fill="#24183a" />
     </>
   ),
+  rod: (
+    <>
+      <path d="M4 21 19 4" stroke="#8a5a2b" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M4 21 19 4" stroke="#c9995a" strokeWidth="1" strokeLinecap="round" />
+      <circle cx="8" cy="16.5" r="2.2" fill="#d8e2ee" stroke="#24183a" strokeWidth="1.2" />
+      <path d="M19 4c1.500 4 1.500 9 0 13" fill="none" stroke="#f4f8ff" strokeWidth="0.9" />
+      <path d="M19 17c-1.200 0-1.600 1.600-.400 2.200" fill="none" stroke="#24183a" strokeWidth="1.2" strokeLinecap="round" />
+    </>
+  ),
+  medal: (
+    <>
+      <path d="M8 2h3l2 6h-3zM16 2h-3l-2 6h3z" fill="#5cb6ff" stroke="#24183a" strokeWidth="1.2" strokeLinejoin="round" />
+      <circle cx="12" cy="15" r="6.500" fill="#ffd23f" stroke="#24183a" strokeWidth="1.400" />
+      <path d="M8.500 15c1.500-2 4.500-2.500 6.500-.800l1.500-1v3.600l-1.500-1c-2 1.700-5 1.200-6.500-.800z" fill="#ff9a5a" stroke="#24183a" strokeWidth="0.9" strokeLinejoin="round" />
+    </>
+  ),
+  boot: (
+    <>
+      <path d="M7 3h6v9l6 3c1.500.800 1.500 3 1.500 5H4.500l.500-5z" fill="#7a5a3a" stroke="#24183a" strokeWidth="1.400" strokeLinejoin="round" />
+      <path d="M5 17h15.500" stroke="#24183a" strokeWidth="1.200" />
+      <path d="M13 9l2 1M13 11.500l2.500 1.200" stroke="#c9a46a" strokeWidth="1.100" strokeLinecap="round" />
+    </>
+  ),
   dust: (
     <>
       <path d="M4 19c2-5 5-8 8-8s6 3 8 8z" fill="#b9a8ff" stroke="#3a2a6e" strokeWidth="1.4" strokeLinejoin="round" />

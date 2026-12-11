@@ -20,7 +20,7 @@ const EMISSIVE: Record<number, number> = { 7: 0.55, 15: 0.45, 17: 0.9, 23: 0.95,
 export type Theme = "meadow" | "cavern";
 
 /** Look of a map: which blocks ring it and how it is lit. Theme only decides the shape of the surroundings. */
-export type Biome = "meadow" | "cavern" | "ember" | "frost" | "forge" | "glass" | "night";
+export type Biome = "meadow" | "cavern" | "ember" | "frost" | "forge" | "glass" | "night" | "coast";
 
 let winterTown = false;
 /** While the town is dressed for winter its surroundings are snowed in too. */
@@ -43,6 +43,8 @@ export function biomeFor(mapId: string): Biome {
       return "frost";
     case "midnight_plaza":
       return "night";
+    case "coral_coast":
+      return "coast";
     default:
       return "meadow";
   }
@@ -120,10 +122,40 @@ export function buildVolume(map: MapDef, theme: Theme): ExtVolume {
   const under = biome === "forge" || biome === "ember" ? 22 : biome === "cavern" || biome === "glass" ? 16 : (biome === "frost" || biome === "night") ? 3 : 2;
   const needles = biome === "ember" ? 24 : (biome === "frost" || biome === "night") ? 25 : PINE;
   const trees: [number, number, number][] = [];
+  const voxel = (x: number, y: number, z: number) => map.voxels[y * map.size.x * map.size.z + z * map.size.x + x];
+  /**
+   * On the coast the border carries on whatever the edge is: open sea out to the horizon off the
+   * water, sand and dune grass with palms beside the land. True when it filled the column.
+   */
+  const coastBorder = (x: number, z: number): boolean => {
+    const cx = Math.max(0, Math.min(map.size.x - 1, x));
+    const cz = Math.max(0, Math.min(map.size.z - 1, z));
+    const d = Math.max(cx - x, x - cx, cz - z, z - cz);
+    if (voxel(cx, 2, cz) === WATER && !voxel(cx, 3, cz)) {
+      set(x, 0, z, 6);
+      set(x, 1, z, WATER);
+      set(x, 2, z, WATER);
+      return true;
+    }
+    const top = Math.min(6, floorAt(x, z) + (d > 3 ? Math.floor((d - 3) / 5) : 0));
+    for (let y = 0; y <= top; y++) set(x, y, z, y === top ? (d > 6 ? BORDER_GRASS : 6) : 3);
+    if (d > 2 && hash(x, 3, z, 77) < 0.035) {
+      const tall = 4 + Math.floor(hash(x, 4, z, 77) * 3);
+      for (let i = 1; i <= tall; i++) set(x, top + i, z, 4);
+      const crown = top + tall + 1;
+      set(x, crown, z, 5);
+      for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        set(x + ox, crown, z + oz, 5);
+        set(x + ox * 2, crown - 1, z + oz * 2, 5);
+      }
+    }
+    return true;
+  };
 
   for (let z = -BORDER; z < map.size.z + BORDER; z++) {
     for (let x = -BORDER; x < map.size.x + BORDER; x++) {
       if (x >= 0 && z >= 0 && x < map.size.x && z < map.size.z) continue;
+      if (biome === "coast" && coastBorder(x, z)) continue;
       const dx = x < 0 ? -x : x >= map.size.x ? x - map.size.x + 1 : 0;
       const dz = z < 0 ? -z : z >= map.size.z ? z - map.size.z + 1 : 0;
       const d = Math.max(dx, dz);

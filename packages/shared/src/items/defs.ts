@@ -1,3 +1,5 @@
+import { FISH_LIST, fishItemRarity } from "../fishing/species.js";
+
 export type ItemType = "weapon" | "armor" | "consumable" | "material" | "furniture" | "block" | "mount" | "tool";
 export type EquipSlot = "weapon" | "head" | "chest" | "legs" | "accessory";
 
@@ -26,6 +28,8 @@ export interface ItemDef {
   level?: number;
   /** Mount this item teaches when used. */
   mountId?: string;
+  /** A fishing rod: works from the bag, the best one your fishing level allows counts. */
+  rod?: { tier: number; power: number; luck: number; level: number };
   /** Gathering tool: works from the bag, the best one counts. `bonus` is the chance of an extra piece. */
   tool?: { profession: "mining" | "smithing"; bonus: number };
   /** Timed buff this consumable grants when used. */
@@ -561,39 +565,6 @@ export const ITEMS: Record<string, ItemDef> = {
     rarity: "rare",
     description: "Forged from prism ingots. It hums when danger is near.",
   },
-  sunfin: {
-    id: "sunfin",
-    name: "Sunfin",
-    type: "material",
-    stackable: true,
-    maxStack: MATERIAL_STACK,
-    value: 8,
-    rarity: "common",
-    description: "A small golden fish from the Sunveil pond. Borin pays for these.",
-    glyph: "fish",
-  },
-  pond_perch: {
-    id: "pond_perch",
-    name: "Pond Perch",
-    type: "material",
-    stackable: true,
-    maxStack: MATERIAL_STACK,
-    value: 14,
-    rarity: "common",
-    description: "A plump striped perch. Sells well.",
-    glyph: "fish",
-  },
-  prism_koi: {
-    id: "prism_koi",
-    name: "Prism Koi",
-    type: "material",
-    stackable: true,
-    maxStack: MATERIAL_STACK,
-    value: 90,
-    rarity: "rare",
-    description: "Its scales split the light. A collector's catch.",
-    glyph: "fish",
-  },
   shard_core: {
     id: "shard_core",
     name: "Shard Core",
@@ -1101,6 +1072,34 @@ export const ITEMS: Record<string, ItemDef> = {
     description: "A ring of woven frost.",
   },
 };
+
+const rod = (id: string, name: string, tier: number, power: number, luck: number, level: number, value: number, rarity: ItemDef["rarity"], description: string): ItemDef => ({
+  id, name, type: "tool", stackable: false, maxStack: 1, value, rarity, description, rod: { tier, power, luck, level }, glyph: "rod",
+});
+
+// fishing rods: keep one in the bag. Everyone fishes with a driftwood rod without one.
+Object.assign(ITEMS, {
+  bamboo_rod: rod("bamboo_rod", "Bamboo Rod", 2, 1.15, 0.1, 2, 300, "common", "Light and springy. Reaches the reef. Needs Fishing 2."),
+  coral_rod: rod("coral_rod", "Coral Rod", 3, 1.3, 0.2, 4, 1200, "uncommon", "Strong enough for deep water off the pier. Needs Fishing 4."),
+  tidecaller_rod: rod("tidecaller_rod", "Tidecaller Rod", 4, 1.5, 0.35, 7, 4000, "rare", "Fish seem to come to it. The only rod a Leviathan won't snap. Needs Fishing 7."),
+  leviathan_rod: rod("leviathan_rod", "Leviathan Rod", 5, 1.75, 0.5, 8, 6000, "epic", "Won in the Coral Derby. The best rod on the coast. Needs Fishing 8."),
+  derby_medal: {
+    id: "derby_medal", name: "Derby Medal", type: "material", stackable: true, maxStack: MATERIAL_STACK, value: 0, rarity: "rare",
+    description: "Won in the Coral Derby. Old Tully trades rods for these.", glyph: "medal",
+  },
+  old_boot: {
+    id: "old_boot", name: "Old Boot", type: "material", stackable: true, maxStack: MATERIAL_STACK, value: 1, rarity: "common",
+    description: "Not what you were hoping for.", glyph: "boot",
+  },
+} satisfies Record<string, ItemDef>);
+
+// every fish is an item too, built from the species table
+for (const sp of FISH_LIST) {
+  ITEMS[sp.id] = {
+    id: sp.id, name: sp.name, type: "material", stackable: true, maxStack: MATERIAL_STACK, value: sp.value,
+    rarity: fishItemRarity(sp.rarity), description: sp.description, glyph: "fish",
+  };
+}
 
 export function starterLoadout(classId: string): { itemId: string; qty: number }[] {
   const weapon =

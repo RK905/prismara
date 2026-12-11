@@ -9,6 +9,11 @@ export interface ShopDef {
 }
 
 export const SHOPS: Record<string, ShopDef> = {
+  marin: {
+    npcId: "marin",
+    name: "Marin's Tackle",
+    stock: ["bamboo_rod", "coral_rod", "tidecaller_rod"],
+  },
   borin: {
     npcId: "borin",
     name: "Borin's Goods",
