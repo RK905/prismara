@@ -6,6 +6,7 @@ import type { AssistantState } from "../professions/assistant.js";
 import { normalizeCores, type CoreState } from "../raid/defs.js";
 import type { Worn } from "../cashshop/defs.js";
 import { normalizeBounties, type BountyState } from "../bounties/defs.js";
+import { normalizeFishLog, type FishLog } from "../fishing/defs.js";
 
 /** Long-term character growth beyond level and gear. Stored as one JSON blob per character. */
 export interface CharacterProgress {
@@ -23,6 +24,8 @@ export interface CharacterProgress {
   buffs: Record<string, number>;
   /** Fish caught on `day` (a UTC day index). */
   fish: { day: number; count: number };
+  /** Every species landed: how many, the heaviest, and how many were trophy-sized. */
+  fishLog: FishLog;
   /** Saved scores by slot; an empty slot is null. */
   scores: ({ name: string; text: string } | null)[];
   /** Music XP earned on `day`, and the pieces already paid for that day. */
@@ -60,6 +63,7 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
     gather: { day: raw?.gather?.day ?? -1, count: raw?.gather?.count ?? 0 },
     buffs: { ...(raw?.buffs ?? {}) },
     fish: { day: raw?.fish?.day ?? -1, count: raw?.fish?.count ?? 0 },
+    fishLog: normalizeFishLog(raw?.fishLog),
     scores: Array.from({ length: 5 }, (_, i) => raw?.scores?.[i] ?? null),
     music: { day: raw?.music?.day ?? -1, xp: raw?.music?.xp ?? 0, played: [...(raw?.music?.played ?? [])] },
     assistant: raw?.assistant

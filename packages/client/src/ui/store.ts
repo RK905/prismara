@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { NOTHING_WORN, normalizeProgress, type CashShopState, type SeasonTheme } from "@lumerus/shared";
 import { coarsePointer, type InputMode } from "../game/input";
-import type { HomeInfo, QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, PartyInfo, RaidRecap, RaidStatus } from "@lumerus/shared";
+import type { DerbyInfo, FightParams, FishRarity, FishRecordInfo, HomeInfo, QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, PartyInfo, RaidRecap, RaidStatus } from "@lumerus/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -100,6 +100,21 @@ interface AppState {
   /** The Homestead you are in, whose it is and who may come in; null anywhere else. */
   home: HomeInfo | null;
   setHome: (h: HomeInfo | null) => void;
+  /** A fish on the line: the reeling game runs while this is set. */
+  fishFight: (FightParams & { difficulty: number; rarity: FishRarity; startedAt: number }) | null;
+  setFishFight: (f: AppState["fishFight"]) => void;
+  /** The last fish landed, for the catch card. */
+  fishCatch: FishCatch | null;
+  setFishCatch: (c: FishCatch | null) => void;
+  /** The Fish Log window and which tab it shows. */
+  fishLogTab: "log" | "records" | "derby" | null;
+  setFishLogTab: (t: AppState["fishLogTab"]) => void;
+  /** Server-wide records and the Coral Derby, as last sent. */
+  fishRecords: FishRecordInfo[];
+  derby: DerbyInfo | null;
+  setFishInfo: (records: FishRecordInfo[] | null, derby: DerbyInfo | null) => void;
+  /** Server clock minus ours, from the last derby message. */
+  derbySkew: number;
   /** Someone asked you over to their home. */
   homeInvite: { ownerId: string; from: string } | null;
   setHomeInvite: (i: { ownerId: string; from: string } | null) => void;
@@ -203,6 +218,21 @@ export const useStore = create<AppState>((set) => ({
   setBuildErase: (buildErase) => set({ buildErase }),
   home: null,
   setHome: (home) => set({ home }),
+  fishFight: null,
+  setFishFight: (fishFight) => set({ fishFight }),
+  fishCatch: null,
+  setFishCatch: (fishCatch) => set({ fishCatch }),
+  fishLogTab: null,
+  setFishLogTab: (fishLogTab) => set({ fishLogTab }),
+  fishRecords: [],
+  derby: null,
+  setFishInfo: (records, derby) =>
+    set((s) => ({
+      fishRecords: records ?? s.fishRecords,
+      derby: derby ?? s.derby,
+      derbySkew: derby ? derby.now - Date.now() : s.derbySkew,
+    })),
+  derbySkew: 0,
   homeInvite: null,
   setHomeInvite: (homeInvite) => set({ homeInvite }),
   party: null,
@@ -263,3 +293,15 @@ export const useStore = create<AppState>((set) => ({
     });
   },
 }));
+
+export interface FishCatch {
+  species: string;
+  weight: number;
+  trophy: boolean;
+  first: boolean;
+  best: boolean;
+  record: boolean;
+  derbyPlace: number | null;
+  xp: number;
+  at: number;
+}

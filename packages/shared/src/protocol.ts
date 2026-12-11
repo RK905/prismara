@@ -97,6 +97,12 @@ export type ClientMessage =
   | { type: "craft"; npcId: string; recipeId: string; qty: number }
   | { type: "craft_cancel" }
   | { type: "reel" }
+  /** The reeling game is over: you kept the fish in the zone long enough, or you didn't. */
+  | { type: "reel_end"; ok: boolean }
+  /** Ask for the server-wide fish records and the derby standings. */
+  | { type: "fish_info" }
+  /** Trade Derby Medals with Old Tully. */
+  | { type: "derby_buy"; itemId: string }
   | { type: "score_save"; slot: number; name: string; text: string }
   | { type: "score_delete"; slot: number }
   | { type: "perform"; slot: number }

@@ -9,6 +9,8 @@ import { Client, Room } from "colyseus.js";
 import {
   BUILD_REACH,
   type HomeInfo,
+  type DerbyInfo,
+  type FishRecordInfo,
   clampChannel,
   CLASSES,
   GRAVITY,
@@ -39,7 +41,11 @@ import {
   skillUnlocked,
   skillsUnlockedAt,
   GATHER_RANGE,
-  FISHING_SPOT,
+  FISH_SPOTS,
+  isFishingSpot,
+  spotBlocker,
+  bestRod,
+  professionLevel,
   ANIM_FISHING,
   castPoint,
   PERFORM_RANGE,
@@ -112,6 +118,7 @@ const SKY: Record<Biome, Look> = {
   cavern: { top: "#1a1240", horizon: "#6a4fa8", bottom: "#2a1f4a", fog: [22, 70], hemi: [0xb7a4ff, 0x2a1f4a, 1.2], sun: [0xd8c8ff, 1.4], motes: 0xb89cff, bloom: 0.55, clouds: false },
   ember: { top: "#5a2a3a", horizon: "#ffb27a", bottom: "#ffd9b0", fog: [34, 88], hemi: [0xffd9c0, 0x5a3a34, 1.45], sun: [0xffc48a, 2.2], motes: 0xff9a4a, bloom: 0.5, clouds: false },
   frost: { top: "#6fa8e8", horizon: "#e6f4ff", bottom: "#f6fbff", fog: [30, 82], hemi: [0xe6f3ff, 0x9fb4c8, 1.7], sun: [0xf2f8ff, 2.0], motes: 0xffffff, bloom: 0.38, clouds: true },
+  coast: { top: "#2f9bff", horizon: "#bff2ff", bottom: "#e6fbff", fog: [44, 120], hemi: [0xe0f6ff, 0xd9c08a, 1.65], sun: [0xfff2d8, 2.4], motes: 0xffffff, bloom: 0.3, clouds: true },
   night: { top: "#050818", horizon: "#2b2f72", bottom: "#0b1030", fog: [34, 110], hemi: [0xb4c0ff, 0x1c1c40, 1.25], sun: [0xcdd8ff, 1.3], motes: 0xffffff, bloom: 0.42, clouds: false },
   glass: { top: "#0c1638", horizon: "#86b8ff", bottom: "#182448", fog: [26, 78], hemi: [0xdcecff, 0x2a3558, 1.5], sun: [0xf0f6ff, 1.7], motes: 0xeaf4ff, bloom: 0.6, clouds: false },
   forge: { top: "#1c0c10", horizon: "#a8442a", bottom: "#2c1414", fog: [20, 66], hemi: [0xffb08a, 0x3a1a16, 1.15], sun: [0xffc8a0, 1.4], motes: 0xff8a3a, bloom: 0.62, clouds: false },
@@ -533,10 +540,23 @@ export class World {
       const store = useStore.getState();
       if (!msg.kind) {
         store.setWork(null);
+        store.setFishFight(null);
         if (msg.reason) store.showToast(msg.reason);
         return;
       }
       store.setWork({ kind: msg.kind, nodeId: msg.nodeId, recipeId: msg.recipeId, left: msg.left, bite: (msg as any).bite, ms: msg.ms ?? 1000, startedAt: performance.now() });
+    });
+    room.onMessage("fish_fight", (msg: any) => useStore.getState().setFishFight({ ...msg, startedAt: performance.now() }));
+    room.onMessage("fish_catch", (msg: any) => {
+      const store = useStore.getState();
+      store.setFishFight(null);
+      store.setFishCatch({ ...msg, at: Date.now() });
+    });
+    room.onMessage("fish_info", (msg: { records: FishRecordInfo[]; derby: DerbyInfo }) => useStore.getState().setFishInfo(msg.records, msg.derby));
+    room.onMessage("derby", (msg: DerbyInfo) => useStore.getState().setFishInfo(null, msg));
+    room.onMessage("fish_log", (msg: { tab: "log" | "records" | "derby" }) => {
+      useStore.getState().setFishLogTab(msg.tab);
+      room.send("fish_info", {});
     });
     room.onMessage("perform", (msg: { sessionId: string; by: string; name: string; text: string; instrument: Instrument; elapsed: number }) => {
       this.endPerformance(msg.sessionId);
@@ -931,7 +951,7 @@ export class World {
     state.nodes?.forEach((n: any, id: string) => {
       let g = this.nodeMeshes.get(id);
       if (!g) {
-        g = n.type === FISHING_SPOT ? makeFishingSpot() : makeOreNode(n.type, id);
+        g = isFishingSpot(n.type) ? makeFishingSpot(n.type) : makeOreNode(n.type, id);
         g.position.set(n.x, n.y, n.z);
         this.nodeMeshes.set(id, g);
         this.entityGroup.add(g);
@@ -957,14 +977,14 @@ export class World {
           const yule = n.role === "yule" ? { head: "yule_cap", chest: "yule_tunic", legs: "yule_leggings", weapon: "" } : {};
           const mesh = createCharacterMesh({
             ...yule,
-            classId: n.role === "vendor" ? "pathfinder" : n.role === "dungeon" ? "embermage" : "bladewarden",
+            classId: n.role === "vendor" || n.role === "angler" ? "pathfinder" : n.role === "dungeon" ? "embermage" : "bladewarden",
             skin: i % 3,
             hair: (i * 2 + 1) % 6,
             hairColor: (i * 3 + 2) % 8,
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "bounty" ? "Bounty Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : n.role === "yule" ? "Yulekeeper" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "bounty" ? "Bounty Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : n.role === "yule" ? "Yulekeeper" : n.role === "angler" ? "Tackle Shop" : n.role === "derby" ? "Coral Derby" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -1422,7 +1442,7 @@ export class World {
     this.velocity.y -= GRAVITY * dt;
     if (move.lengthSq() > 0.01) this.facing = Math.atan2(move.x, move.z);
 
-    if (this.onGround && !this.photo && ((this.keys.has("Space") && !typing) || this.input.jump)) {
+    if (this.onGround && !this.photo && !useStore.getState().fishFight && ((this.keys.has("Space") && !typing) || this.input.jump)) {
       this.velocity.y = PLAYER_JUMP_VELOCITY;
       this.onGround = false;
     }
@@ -1662,18 +1682,22 @@ export class World {
     let bestD = 3.2;
     const working = useStore.getState().work;
     // with a line in the water, E is the reel
-    if (working?.kind === "fish") return { kind: "node", id: working.nodeId ?? "", label: working.bite ? "Reel in!" : "Waiting for a bite… (E pulls the line early)" };
+    if (working?.kind === "fish") {
+      if (useStore.getState().fishFight) return null;
+      return { kind: "node", id: working.nodeId ?? "", label: working.bite ? "Hook it!" : "Waiting for a bite… (E pulls the line early)" };
+    }
     if (!working) {
       state.nodes?.forEach((n: any, id: string) => {
         if (!n.ready) return;
         const d = this.localPos.distanceTo(new THREE.Vector3(n.x, n.y, n.z));
-        if (n.type === FISHING_SPOT) {
+        if (isFishingSpot(n.type)) {
           // a line reaches further than an arm, so spots prompt from a little further out
           if (d < GATHER_RANGE + 0.6 && (best === null || d < bestD)) {
             bestD = d;
-            const fish = useStore.getState().progress.fish;
-            const blocker = fishBlocker(fish.day === utcDay(Date.now()) ? fish.count : 0);
-            best = { kind: "node", id, label: blocker ?? "Cast a line" };
+            const { progress, inventory } = useStore.getState();
+            const level = professionLevel(progress.professions.fishing ?? 0);
+            const blocker = fishBlocker(progress.fish.day === utcDay(Date.now()) ? progress.fish.count : 0) ?? spotBlocker(n.type, level, bestRod(inventory, level));
+            best = { kind: "node", id, label: blocker ?? `Cast a line: ${FISH_SPOTS[n.type].label}` };
           }
           return;
         }
@@ -1727,7 +1751,7 @@ export class World {
         this.entityGroup.add(k.line, k.bobber);
         this.tackle.set(id, k);
       }
-      const bite = local && !!work?.bite;
+      const bite = local && (!!work?.bite || !!useStore.getState().fishFight);
       if (local) this.facing = Math.atan2(cast.x - this.localPos.x, cast.z - this.localPos.z);
       k.rod.rotation.x = ROD_PITCH + (bite ? 0.2 + Math.sin(t * 30) * 0.07 : Math.sin(t * 1.7) * 0.02);
       const tip = k.tip.getWorldPosition(new THREE.Vector3());
@@ -2876,7 +2900,7 @@ function makeTackle(t0: number): Tackle {
  * the line lands. `userData.place(cast)` puts the parts where they belong once that place is
  * known, relative to the post. Spots never run dry.
  */
-function makeFishingSpot(): THREE.Group {
+function makeFishingSpot(type: string): THREE.Group {
   const g = new THREE.Group();
   const rings: THREE.Mesh[] = [];
   for (let i = 0; i < 3; i++) {
@@ -2900,7 +2924,8 @@ function makeFishingSpot(): THREE.Group {
   board.castShadow = true;
   const fish = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshLambertMaterial({ color: 0x4aa8ff }));
   fish.scale.set(1.6, 0.8, 0.25);
-  const tag = makeNameTag("Fishing Spot", { style: "portal" });
+  const spot = FISH_SPOTS[type];
+  const tag = makeNameTag(type === "fishing_spot" ? "Fishing Spot" : `${spot?.label ?? "Fishing"} Fishing`, { style: "portal" });
   tag.scale.multiplyScalar(0.7);
   const ore = new THREE.Group();
   ore.add(glint);

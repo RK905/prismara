@@ -2578,3 +2578,89 @@ kbd.pad { border-radius: 999px; }
 /* the tutorial card sits where invites and the home bar go: move them below it */
 .tutoring .hud-stack.top { top: 136px; }
 .mode-touch.building .home-bar { display: none; }
+
+/* ---------------------------------------------------------------- fishing */
+.fish-game {
+  position: fixed; left: 50%; bottom: 24%; transform: translateX(-50%); z-index: 40;
+  width: min(420px, calc(100vw - 32px)); padding: 12px 14px 10px; border-radius: 18px;
+  background: linear-gradient(180deg, rgba(26, 58, 92, 0.94), rgba(16, 32, 64, 0.94));
+  border: 2px solid #9be7ff; box-shadow: 0 0 0 4px rgba(16, 24, 56, 0.55), 0 14px 30px rgba(0, 20, 60, 0.45);
+  color: #fff; touch-action: none; user-select: none; cursor: pointer; animation: pop-in 0.25s ease-out;
+}
+.fish-game-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.fish-game-head b { font: 800 1rem var(--display); text-shadow: 0 2px 0 #10203f; }
+.fish-game-head small { font: 800 0.8rem var(--display); color: rgba(255, 255, 255, 0.7); font-variant-numeric: tabular-nums; }
+.fish-track { position: relative; height: 40px; border-radius: 12px; background: linear-gradient(180deg, #1d6fb8, #0f4682); box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.35); overflow: hidden; }
+.fish-zone { position: absolute; top: 3px; bottom: 3px; border-radius: 9px; background: rgba(111, 224, 138, 0.35); border: 2px solid #6fe08a; transition: background 0.12s; }
+.fish-track.inside .fish-zone { background: rgba(111, 224, 138, 0.6); box-shadow: 0 0 14px rgba(111, 224, 138, 0.7); }
+.fish-dot { position: absolute; top: 50%; transform: translate(-50%, -50%); display: grid; filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.35)); }
+.fish-meter { margin-top: 8px; height: 12px; border-radius: 99px; background: rgba(0, 0, 0, 0.4); overflow: hidden; }
+.fish-meter i { display: block; height: 100%; background: linear-gradient(90deg, #ffb23f, #ffe27a); }
+.fish-help { display: block; margin-top: 6px; text-align: center; font-size: 0.72rem; color: rgba(255, 255, 255, 0.75); }
+
+.catch-card {
+  position: fixed; left: 50%; top: max(34%, 270px); transform: translateX(-50%); z-index: 41;
+  display: flex; align-items: center; gap: 14px; padding: 14px 20px 14px 16px; border-radius: 20px;
+  background: linear-gradient(180deg, rgba(40, 30, 84, 0.96), rgba(24, 18, 56, 0.96));
+  border: 3px solid var(--r-common); box-shadow: 0 0 0 4px rgba(20, 12, 48, 0.55), 0 16px 34px rgba(10, 6, 40, 0.5);
+  color: #fff; cursor: pointer; animation: pop-in 0.3s ease-out;
+}
+.catch-card.r-uncommon { border-color: var(--r-uncommon); }
+.catch-card.r-rare { border-color: var(--r-rare); }
+.catch-card.r-epic { border-color: var(--r-epic); }
+.catch-card.r-legendary { border-color: #ffb23f; box-shadow: 0 0 0 4px rgba(20, 12, 48, 0.55), 0 0 40px rgba(255, 178, 63, 0.6); }
+.catch-card.trophy { background: linear-gradient(180deg, rgba(84, 58, 24, 0.96), rgba(48, 30, 16, 0.96)); }
+.catch-body { display: grid; gap: 2px; }
+.catch-body > small:first-child { font: 800 0.7rem var(--display); text-transform: uppercase; letter-spacing: 0.08em; }
+.catch-body b { font: 800 1.25rem var(--display); }
+.catch-weight { font: 800 1.05rem var(--display); color: #ffe27a; font-variant-numeric: tabular-nums; }
+.catch-weight em { font-style: normal; color: #ffb23f; margin-left: 4px; }
+.catch-tags { font-size: 0.78rem; color: #9be7ff; font-weight: 800; }
+.catch-xp { font-size: 0.72rem; color: rgba(255, 255, 255, 0.7); }
+
+.derby-banner {
+  display: grid; gap: 2px; justify-items: center; margin: 0 auto; padding: 6px 16px; border-radius: 14px; border: 2px solid #9be7ff;
+  background: rgba(16, 40, 80, 0.85); color: #fff; font: 700 0.78rem Nunito, sans-serif; cursor: pointer; pointer-events: auto;
+}
+.derby-banner b { font: 800 0.82rem var(--display); color: #9be7ff; }
+.derby-banner.live { border-color: #ffb23f; background: linear-gradient(180deg, rgba(120, 70, 20, 0.92), rgba(80, 40, 14, 0.92)); }
+.derby-banner.live b { color: #ffe27a; }
+.derby-banner small { font-size: 0.72rem; color: rgba(255, 255, 255, 0.85); }
+
+.life-log-btn { margin-left: auto; padding: 3px 10px; border-radius: 99px; border: 2px solid #9be7ff; background: rgba(16, 40, 80, 0.6); color: #fff; font: 800 0.7rem var(--display); cursor: pointer; text-transform: none; letter-spacing: 0; }
+
+.fishlog-window { width: min(500px, calc(100vw - 24px)); top: 84px; bottom: auto; left: 50%; right: auto; transform: translateX(-50%); animation: none; max-height: calc(100dvh - 110px); overflow-y: auto; }
+.fish-grid, .record-list { max-height: min(46vh, 380px); overflow-y: auto; padding-right: 2px; }
+.fish-grid { display: grid; align-content: start; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.fish-cell { position: relative; display: grid; justify-items: center; gap: 2px; padding: 8px 4px 6px; border-radius: 12px; border: 2px solid transparent; background: rgba(255, 255, 255, 0.07); color: #fff; cursor: pointer; }
+.fish-cell small { font: 800 0.64rem/1.15 var(--display); text-align: center; }
+.fish-cell.r-uncommon small { color: var(--r-uncommon); }
+.fish-cell.r-rare small { color: var(--r-rare); }
+.fish-cell.r-epic small { color: var(--r-epic); }
+.fish-cell.r-legendary small { color: #ffb23f; }
+.fish-cell.unknown small { color: rgba(255, 255, 255, 0.4); }
+.fish-cell.on { border-color: var(--trim); background: rgba(255, 215, 122, 0.12); }
+.fish-cell em { position: absolute; top: 3px; right: 6px; font-style: normal; color: #ffb23f; font-size: 0.8rem; }
+.fish-detail { display: grid; gap: 3px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.25); }
+.fish-detail b { font: 800 0.95rem var(--display); }
+.fish-detail small { font-size: 0.74rem; color: rgba(255, 255, 255, 0.8); }
+.fish-detail p { margin: 4px 0 0; font-size: 0.78rem; color: rgba(255, 255, 255, 0.9); }
+.record-list { display: grid; gap: 4px; }
+.record-row { display: grid; grid-template-columns: 34px 1fr auto; grid-template-rows: auto auto; align-items: center; column-gap: 8px; padding: 6px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); }
+.record-row svg { grid-row: span 2; }
+.record-name { font: 800 0.8rem var(--display); color: #fff; }
+.record-holder { font-size: 0.75rem; color: #ffe27a; text-align: right; }
+.record-row small { grid-column: 2 / 4; font-size: 0.68rem; color: rgba(255, 255, 255, 0.6); }
+.derby-board { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 4px; }
+.derby-board li { display: flex; gap: 6px; align-items: baseline; padding: 6px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.07); font: 800 0.82rem var(--display); color: #fff; }
+.derby-board li:first-child:not(.empty) { background: rgba(255, 194, 63, 0.18); }
+.derby-board li span { margin-left: auto; font: 700 0.75rem Nunito, sans-serif; color: rgba(255, 255, 255, 0.8); }
+.derby-board li.empty { color: rgba(255, 255, 255, 0.6); font-weight: 700; }
+
+/* short screens (phones on their side): the reeling game sits just above the skill bar */
+@media (max-height: 500px) {
+  .fish-game { bottom: 104px; padding: 8px 12px; }
+  .fish-track { height: 34px; }
+  .fish-help { display: none; }
+  .catch-card { top: 84px; padding: 10px 16px 10px 12px; }
+}

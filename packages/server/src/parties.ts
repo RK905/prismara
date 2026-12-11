@@ -272,6 +272,11 @@ export function presenceOf(characterId: string): PartyPresence | null {
   return online.get(characterId) ?? null;
 }
 
+/** Everyone online, wherever they are. */
+export function everyoneOnline(): IterableIterator<[string, PartyPresence]> {
+  return online.entries();
+}
+
 /** An online character by name, ignoring case. */
 export function findOnline(name: string): { characterId: string; presence: PartyPresence } | null {
   const want = String(name ?? "").trim().toLowerCase();

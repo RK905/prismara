@@ -29,6 +29,7 @@ import { accountShop, buyListing, claimCalendar, shopState, type AccountShop } f
 import { worldNow } from "../clock.js";
 import { guildChat, guildOnJoin, guildOnLeave, guildSeat, handleGuildMessage, isGuildMessage } from "../guilds.js";
 import {
+  everyoneOnline,
   partyAccept,
   partyAsk,
   partyChat,
@@ -42,6 +43,8 @@ import {
   partyOnLeave,
   partyPromote,
 } from "../parties.js";
+import { claimPrizes, derbyInfo, derbyWeighIn, offPrize, onPrize } from "../derby.js";
+import { allRecords, offerRecord } from "../fishrecords.js";
 import { homeInvite, homeOwner, homeOwnerByName, revokePass, setDoor, tellOwner, visitRefusal } from "../homes.js";
 import {
   applyHousingBlueprint,
@@ -84,8 +87,21 @@ import {
   FISH_BITE_MS,
   FISH_CHARACTER_XP,
   FISH_WAIT_MS,
-  FISHING_SPOT,
   ANIM_FISHING,
+  bestRod,
+  spotBlocker,
+  FISH_SPOTS,
+  isFishingSpot,
+  rollWeight,
+  isTrophy,
+  fightParams,
+  formatWeight,
+  DERBY_SHOP,
+  DERBY_MAP,
+  type Catch,
+  type FightParams,
+  type RodStats,
+  type Water,
   WATER,
   fishBlocker,
   MUSIC_DAILY_XP,
@@ -269,7 +285,19 @@ interface InternalPlayer {
   crafting?: { recipeId: string; npcId: string; left: number; nextAt: number };
   /** A line in the water. `biteUntil` is set once something bites. */
   lastBuildNotice?: number;
-  fishing?: { nodeId: string; biteAt: number; biteUntil?: number; x: number; z: number };
+  fishing?: {
+    nodeId: string;
+    biteAt: number;
+    biteUntil?: number;
+    x: number;
+    z: number;
+    water: Water;
+    rod: RodStats;
+    /** Once hooked: what is on the line, rolled by the server, and the fight that started. */
+    hooked?: { c: Catch; weight: number; startedAt: number; params: FightParams };
+  };
+  /** Stops Coral Derby prizes being paid into this room. */
+  prizeOff?: () => void;
   /** A piece being performed, and the XP it pays if it is finished. */
   performing?: { endsAt: number; xp: number; key: string; x: number; z: number };
   lastPerformAt?: number;
@@ -776,6 +804,12 @@ export class GameRoom extends Room<WorldState> {
       channel: this.channel,
       reachable: !this.housingOwnerId && !isRaidMap(this.mapId),
     });
+    // Coral Derby prizes: any waiting now, and any won while here
+    const payPrizes = () => void this.payDerbyPrizes(client.sessionId, character.id);
+    onPrize(character.id, payPrizes);
+    if (joined) joined.prizeOff = () => offPrize(character.id, payPrizes);
+    payPrizes();
+    if (this.mapId === DERBY_MAP) client.send("derby", derbyInfo());
     if (this.mapId === "housing" && this.home && this.housingOwnerId) {
       client.send("home_info", this.homeInfo(character.id));
       if (character.id !== this.housingOwnerId) {
@@ -803,6 +837,7 @@ export class GameRoom extends Room<WorldState> {
         await this.persistPlayer(client.sessionId);
         partyOnLeave(internal.characterId, client);
         internal.inviteOff?.();
+        internal.prizeOff?.();
         this.stopPerformance(client.sessionId, internal, false);
         guildOnLeave(internal.characterId, client);
         this.pushChat("system", "System", `${player.name} left`, player);
@@ -1035,6 +1070,15 @@ export class GameRoom extends Room<WorldState> {
         break;
       case "reel":
         this.handleReel(client, player, internal);
+        break;
+      case "reel_end":
+        void this.handleReelEnd(client, player, internal, msg.ok === true);
+        break;
+      case "fish_info":
+        void allRecords().then((records) => client.send("fish_info", { records, derby: derbyInfo() }));
+        break;
+      case "derby_buy":
+        this.handleDerbyBuy(client, player, internal, msg.itemId);
         break;
       case "score_save":
         this.handleScoreSave(client, internal, msg.slot, msg.name, msg.text);
@@ -1882,7 +1926,7 @@ export class GameRoom extends Room<WorldState> {
   private handleGather(client: Client, player: PlayerState, internal: InternalPlayer, nodeId: string) {
     if (player.dead || internal.gathering || internal.fishing) return;
     const node = this.state.nodes.get(nodeId);
-    if (node?.type === FISHING_SPOT) return this.handleCast(client, player, internal, nodeId);
+    if (node && isFishingSpot(node.type)) return this.handleCast(client, player, internal, nodeId);
     const type = node && NODE_TYPES[node.type];
     if (!node || !type || !node.ready) return;
     if (dist(player.x, player.y, player.z, node.x, node.y, node.z) > GATHER_RANGE) return;
@@ -2007,7 +2051,9 @@ export class GameRoom extends Room<WorldState> {
       client.send("notice", { text: "Stand on the bank to cast" });
       return;
     }
-    const blocker = fishBlocker(this.caughtToday(internal));
+    const level = professionLevel(internal.progress.professions.fishing ?? 0);
+    const rod = bestRod(internal.inventory, level);
+    const blocker = fishBlocker(this.caughtToday(internal)) ?? spotBlocker(node.type, level, rod);
     if (blocker) {
       client.send("notice", { text: blocker });
       return;
@@ -2015,10 +2061,10 @@ export class GameRoom extends Room<WorldState> {
     this.stopWork(client, internal);
     player.mount = "";
     const wait = FISH_WAIT_MS[0] + Math.random() * (FISH_WAIT_MS[1] - FISH_WAIT_MS[0]);
-    internal.fishing = { nodeId, biteAt: Date.now() + wait, x: player.x, z: player.z };
+    internal.fishing = { nodeId, biteAt: Date.now() + wait, x: player.x, z: player.z, water: FISH_SPOTS[node.type].water, rod };
     // everyone nearby sees the rod come out
     player.anim = ANIM_FISHING;
-    client.send("work", { kind: "fish", nodeId });
+    client.send("work", { kind: "fish", nodeId, rod: rod.tier });
   }
 
   /** What everyone else sees a player wearing: the weapon in the hand and the three armour pieces. */
@@ -2191,6 +2237,11 @@ export class GameRoom extends Room<WorldState> {
     const client = this.clients.find((c) => c.sessionId === sessionId);
     if (!client) return;
     if (Math.hypot(player.x - f.x, player.z - f.z) > 0.6) return this.stopWork(client, internal);
+    if (f.hooked) {
+      // the client says how the fight ended; one that never says is a lost fish
+      if (now - f.hooked.startedAt > f.hooked.params.maxMs + 5000) this.stopWork(client, internal, "The line snapped");
+      return;
+    }
     if (!f.biteUntil && now >= f.biteAt) {
       f.biteUntil = now + FISH_BITE_MS;
       client.send("work", { kind: "fish", nodeId: f.nodeId, bite: true, ms: FISH_BITE_MS });
@@ -2199,35 +2250,161 @@ export class GameRoom extends Room<WorldState> {
     }
   }
 
-  /** The player pulled the line. Only a pull during the bite window lands anything. */
+  /**
+   * The player pulled the line. Only a pull during the bite hooks anything. The server decides
+   * there and then what is on the line; a fish starts the reeling game, anything else comes
+   * straight up.
+   */
   private handleReel(client: Client, player: PlayerState, internal: InternalPlayer) {
     const f = internal.fishing;
-    if (!f) return;
+    if (!f || f.hooked) return;
     if (!f.biteUntil) return this.stopWork(client, internal, "Too early: nothing was on the line");
+    const level = professionLevel(internal.progress.professions.fishing ?? 0);
+    const c = rollCatch(f.water, level, f.rod, Math.random());
+    if (c.kind !== "fish") {
+      internal.fishing = undefined;
+      this.stowRod(client.sessionId);
+      client.send("work", { kind: null });
+      void this.landCatch(client, player, internal, c, 0);
+      return;
+    }
+    const params = fightParams(c.species.difficulty, f.rod, level);
+    f.hooked = { c, weight: rollWeight(c.species, f.rod, Math.random()), startedAt: Date.now(), params };
+    // the client learns how hard it fights and how rare it is, not what it is
+    client.send("fish_fight", { ...params, difficulty: c.species.difficulty, rarity: c.species.rarity });
+  }
+
+  /** The reeling game ended. A win that came too fast to be real is a lost fish. */
+  private async handleReelEnd(client: Client, player: PlayerState, internal: InternalPlayer, ok: boolean) {
+    const f = internal.fishing;
+    if (!f?.hooked) return;
+    const { c, weight, startedAt, params } = f.hooked;
+    const took = Date.now() - startedAt;
     internal.fishing = undefined;
     this.stowRod(client.sessionId);
+    if (!ok || took < params.minMs || took > params.maxMs + 3000) {
+      client.send("work", { kind: null, reason: ok ? "It slipped the hook" : "It got away" });
+      return;
+    }
     client.send("work", { kind: null });
+    await this.landCatch(client, player, internal, c, weight);
+  }
 
-    const c = rollCatch(internal.progress.professions.fishing ?? 0, Math.random());
-    if (c.itemId) {
+  /** Whatever came up out of the water goes in the bag, the log and the records. */
+  private async landCatch(client: Client, player: PlayerState, internal: InternalPlayer, c: Catch, weight: number) {
+    let xp = 4;
+    const stats: StatKey[] = ["fish"];
+    if (c.kind === "fish") {
+      const sp = c.species;
+      if (!this.addItem(internal, sp.id, 1)) {
+        client.send("notice", { text: "Your bag is full" });
+        return;
+      }
+      const log = internal.progress.fishLog;
+      const had = log[sp.id];
+      const entry = had ?? { n: 0, best: 0, trophies: 0 };
+      const trophy = isTrophy(sp, weight);
+      const best = weight > entry.best;
+      entry.n++;
+      if (best) entry.best = weight;
+      if (trophy) entry.trophies++;
+      log[sp.id] = entry;
+      if (!had) stats.push("fish_species");
+      if (trophy) stats.push("fish_trophy");
+      xp = sp.xp + (trophy ? Math.ceil(sp.xp / 2) : 0);
+      const derbyPlace = derbyWeighIn(internal.characterId, player.name, this.mapId, sp.id, weight);
+      const record = await offerRecord(sp.id, weight, internal.characterId, player.name).catch((err) => {
+        console.error("fish record failed", err);
+        return false;
+      });
+      // the player may have left while the record was checked
+      if (!this.internals.has(client.sessionId)) return;
+      client.send("fish_catch", { species: sp.id, weight, trophy, first: !had, best: best && !!had, record, derbyPlace, xp });
+      const what = `${formatWeight(weight)} ${sp.name}`;
+      if (sp.rarity === "legendary" || sp.rarity === "epic") {
+        // a legendary is news everywhere; an epic, to everyone on this beach
+        const line = { channel: "global", from: "Coral Coast", text: `${player.name} landed a ${what}!`, at: Date.now() };
+        if (sp.rarity === "legendary") for (const [, p] of everyoneOnline()) p.client.send("chat", line);
+        else for (const cl of this.clients) cl.send("chat", line);
+      } else if (record && trophy) {
+        // a record on a tiddler isn't news; a trophy-sized one is
+        this.pushChat("system", "System", `New record! ${player.name} landed a ${what}.`, player);
+      }
+    } else if (c.kind === "item") {
       if (!this.addItem(internal, c.itemId, 1)) {
         client.send("notice", { text: "Your bag is full" });
         return;
       }
       client.send("loot", { itemId: c.itemId, qty: 1 });
-    } else if (c.shards) {
-      const amount = c.shards[0] + Math.floor(Math.random() * (c.shards[1] - c.shards[0] + 1));
+    } else {
+      const amount = c.min + Math.floor(Math.random() * (c.max - c.min + 1));
       player.shards += amount;
-      client.send("notice", { text: `You hooked a pouch of ${amount} shards` });
+      client.send("notice", { text: `You hooked ${c.label} ${amount} shards` });
     }
     tally("fishCaught");
     internal.progress.fish.count = this.caughtToday(internal) + 1;
     this.bountyEvent(client.sessionId, "fish");
-    this.bumpStats(client.sessionId, ["fish"]);
-    this.grantProfessionXp(client, internal, "fishing", c.xp);
+    this.bumpStats(client.sessionId, stats);
+    this.grantProfessionXp(client, internal, "fishing", xp);
     this.grantXp(client.sessionId, player, internal, FISH_CHARACTER_XP);
     this.sendBag(client, player, internal);
     client.send("progress", internal.progress);
+  }
+
+  /** Pay any Coral Derby prizes waiting for this character. */
+  private async payDerbyPrizes(sessionId: string, characterId: string) {
+    const rows = await claimPrizes(characterId).catch((err) => {
+      console.error("derby prizes failed", err);
+      return [];
+    });
+    if (!rows.length) return;
+    const internal = this.internals.get(sessionId);
+    const player = this.state.players.get(sessionId);
+    const client = this.clients.find((c) => c.sessionId === sessionId);
+    if (!internal || !player || !client || internal.characterId !== characterId) {
+      // gone between the query and now: put them back for next time
+      await prisma.derbyPrize.createMany({ data: rows.map(({ place, shards, medals, goal }) => ({ characterId, place, shards, medals, goal })) });
+      return;
+    }
+    for (const r of rows) {
+      player.shards += r.shards;
+      // medals are a stack, so a full bag only fails when there is no stack and no room
+      if (!this.addItem(internal, "derby_medal", r.medals)) {
+        // no room: the medals wait for the next time the player arrives somewhere
+        await prisma.derbyPrize.create({ data: { characterId, place: 99, shards: 0, medals: r.medals, goal: r.goal } });
+        client.send("notice", { text: "Your bag is full: make room, and your Derby Medals will be handed over next time you travel." });
+      }
+      if (r.place === 99) continue;
+      const place = r.place === 1 ? "1st" : r.place === 2 ? "2nd" : r.place === 3 ? "3rd" : `${r.place}th`;
+      client.send("notice", { text: `Coral Derby (${r.goal}): you came ${place}! +${r.shards} shards, +${r.medals} Derby Medal${r.medals === 1 ? "" : "s"}` });
+      if (r.place === 1) this.bumpStats(sessionId, ["derby_win"]);
+    }
+    this.sendBag(client, player, internal);
+    void this.persistPlayer(sessionId);
+  }
+
+  /** Old Tully trades rods for Derby Medals. */
+  private handleDerbyBuy(client: Client, player: PlayerState, internal: InternalPlayer, itemId: string) {
+    const offer = DERBY_SHOP.find((o) => o.itemId === itemId);
+    if (!offer) return;
+    let near = false;
+    this.state.npcs.forEach((n) => {
+      if (n.role === "derby" && dist(player.x, player.y, player.z, n.x, n.y, n.z) <= 5) near = true;
+    });
+    if (!near) return;
+    const medals = internal.inventory.filter((sl) => sl.itemId === "derby_medal").reduce((n, sl) => n + sl.qty, 0);
+    if (medals < offer.medals) {
+      client.send("notice", { text: `That takes ${offer.medals} Derby Medals` });
+      return;
+    }
+    if (!this.addItem(internal, itemId, 1)) {
+      client.send("notice", { text: "Your bag is full" });
+      return;
+    }
+    this.takeItems(internal, "derby_medal", offer.medals);
+    client.send("loot", { itemId, qty: 1 });
+    this.sendBag(client, player, internal);
+    void this.persistPlayer(client.sessionId);
   }
 
   /* ------------------------------------------------------------------ music */
@@ -2398,6 +2575,10 @@ export class GameRoom extends Room<WorldState> {
         if (player && this.rollBounties(internal, player)) client.send("progress", internal.progress);
       }
       client.send("bounty_board", {});
+      return;
+    }
+    if (npc.role === "derby") {
+      client.send("fish_log", { tab: "derby" });
       return;
     }
     if (npc.role === "herald") {

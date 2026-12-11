@@ -204,6 +204,35 @@ export function buildSunveil(): MapDef {
   ].entries())
     map.nodes.push({ id: `fish_${i}`, type: "fishing_spot", position: { x, y: 4, z } });
 
+  // West gate to Coral Coast, past the pond: a level pad by the map's edge
+  {
+    // level with the highest ground around it, so the pad isn't sunk in a pit
+    let gy = 0;
+    for (let z = 61; z <= 67; z++)
+      for (let x = 1; x <= 8; x++) {
+        let y = highestSolidY(map, x, z);
+        while (y > 0 && [0, 4, 5, 11].includes(getSafe(map, x, y, z))) y--;
+        gy = Math.max(gy, y);
+      }
+    for (let z = 61; z <= 67; z++)
+      for (let x = 1; x <= 7; x++) {
+        for (let y = 1; y < gy; y++) if (getSafe(map, x, y, z) === 0) setVoxel(map, x, y, z, 2);
+        setVoxel(map, x, gy, z, 13);
+        for (let y = gy + 1; y <= gy + 7; y++) setVoxel(map, x, y, z, 0);
+      }
+    fillBox(map, 1, gy + 1, 62, 1, gy + 4, 66, 17);
+    fillBox(map, 1, gy + 1, 63, 1, gy + 3, 65, 0);
+    map.portals.push({
+      id: "to_coral_coast",
+      from: "sunveil",
+      to: "coral_coast",
+      position: { x: 2.5, y: gy + 1, z: 64.5 },
+      radius: 2.2,
+      spawnOnArrival: { x: 88.5, y: 4, z: 70.5 },
+      label: "Coral Coast",
+    });
+  }
+
   map.spawn = { x: 40, y: highestSolidY(map, 40, 60) + 1.1, z: 60 };
   return map;
 }

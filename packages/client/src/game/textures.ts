@@ -491,6 +491,19 @@ function painter(id: number, face: FaceKind): (ctx: CanvasRenderingContext2D, r:
           c.fillRect(r() * SIZE, r() * SIZE, 2, 2);
         }
       };
+    case 27: // coral: pink knobbly heads with pale polyp dots
+      return (c, r) => {
+        c.fillStyle = "#ff7f96";
+        c.fillRect(0, 0, SIZE, SIZE);
+        blotches(c, r, "#ffa3b4", 12, 8, 22, 0.55);
+        blotches(c, r, "#e0546f", 8, 6, 16, 0.45);
+        for (let i = 0; i < 70; i++) {
+          c.fillStyle = r() > 0.5 ? "rgba(255,240,220,0.8)" : "rgba(160,40,70,0.5)";
+          c.beginPath();
+          c.arc(r() * SIZE, r() * SIZE, 1.5 + r() * 1.5, 0, Math.PI * 2);
+          c.fill();
+        }
+      };
     default:
       return (c, r) => stone(c, r, "#b0a8c0", "rgba(0,0,0,0.2)");
   }
