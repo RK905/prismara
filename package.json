@@ -2,14 +2,15 @@
   "name": "lumerus",
   "private": true,
   "version": "0.1.0",
-  "description": "Lumerus — browser voxel MMO (MS2-style)",
+  "description": "Lumerus \u2014 browser voxel MMO (MS2-style)",
   "scripts": {
     "dev": "pnpm -r --parallel run dev",
     "dev:client": "pnpm --filter @lumerus/client dev",
     "dev:server": "pnpm --filter @lumerus/server dev",
     "build": "pnpm --filter @lumerus/shared build && pnpm --filter @lumerus/server build && pnpm --filter @lumerus/client build",
     "typecheck": "pnpm -r run typecheck",
-    "lint": "pnpm -r run typecheck"
+    "lint": "pnpm -r run typecheck",
+    "test": "pnpm --filter @lumerus/shared build && pnpm --filter @lumerus/server test"
   },
   "engines": {
     "node": ">=20"

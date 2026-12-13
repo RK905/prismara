@@ -68,7 +68,27 @@ import {
   mobRadius,
   PLAYER_BODY_RADIUS,
   pushOutOf,
+  BOOST_DRIFT_MS,
+  BOOST_PAD_MS,
+  DRIFT_EVERY_MS,
+  PAD_RADIUS,
+  RACE_ITEMS,
+  RACE_KART,
+  RACE_MOUNT,
+  SPIN_MS,
+  isRaceMap,
+  kartStats,
+  raceRoadBlocks,
+  trackLayout,
+  type RaceBoard,
+  type RaceItemId,
+  type RaceMapId,
+  type RaceQueueInfo,
+  type RaceResults,
+  type RaceStatus,
+  type TrackLayout,
 } from "@lumerus/shared";
+import { animateVehicle, createVehicleMesh, KART_COLORS, KartDriver, poseDriver, raceBlip, RaceScene } from "./kart";
 import { gameServerUrl, loadDesignImage } from "../net/api";
 import { playScore, type Playback } from "./audio";
 import { useStore } from "../ui/store";
@@ -95,6 +115,8 @@ export interface HudInfo {
   x: number;
   z: number;
   mounted: boolean;
+  /** The kart's dials while racing; null anywhere else. */
+  kart: { speed: number; top: number; wrongWay: boolean; charge: number; drifting: boolean; boosting: boolean } | null;
 }
 
 
@@ -127,7 +149,12 @@ const SKY: Record<Biome, Look> = {
 /** How far a rider sits above the ground. */
 const RIDE_HEIGHT = 0.5;
 /** Riders sit a little higher on the taller cash shop mounts. */
-const rideHeight = (mountId: string) => (MOUNTS[mountId]?.model === "reindeer" ? 0.62 : RIDE_HEIGHT);
+const rideHeight = (mountId: string) => (isVehicle(mountId) ? SEAT_HEIGHT : MOUNTS[mountId]?.model === "reindeer" ? 0.62 : RIDE_HEIGHT);
+/** Karts and the roadster: the rider sits down into them rather than up on them. */
+const isVehicle = (mountId: string) => MOUNTS[mountId]?.model === "kart" || MOUNTS[mountId]?.model === "car";
+const SEAT_HEIGHT = -0.12;
+/** The camera's field of view on foot; it opens out a little in a kart at speed. */
+const BASE_FOV = 42;
 
 /** Half-width of the player for wall collision. Must stay above the camera's side probes. */
 const BODY_RADIUS = 0.3;
@@ -241,6 +268,21 @@ export class World {
   targetId: string | null = null;
   targetUntil = 0;
   shake = 0;
+  /** Racing: the track we are on (null anywhere else), the kart we drive, and what is on the road. */
+  private raceLayout: TrackLayout | null = null;
+  private raceRoad = new Set<number>();
+  private raceMid = { x: 64, z: 64 };
+  private kart = new KartDriver();
+  private raceScene = new RaceScene();
+  private raceSlots = new Map<string, number>();
+  private raceSpun = new Set<string>();
+  /** Boosts and spins we know of before the server's next word (server clock). */
+  private raceBoostUntil = 0;
+  private raceSpinUntil = 0;
+  private raceDriftAt = 0;
+  private raceWrong = false;
+  private kartBoosting = false;
+  private frameDt = 0.016;
   camPitch = 0.62;
   /** A bump from a mob throwing us back: velocity that fades over `dur` seconds. */
   private knock: { vx: number; vz: number; t: number; dur: number } | null = null;
@@ -288,7 +330,7 @@ export class World {
     this.motes = this.makeMotes();
     this.scene.add(this.motes, this.clouds);
 
-    this.scene.add(this.terrainGroup, this.entityGroup, this.fxGroup, this.portalGroup, this.festive.group);
+    this.scene.add(this.terrainGroup, this.entityGroup, this.fxGroup, this.portalGroup, this.festive.group, this.raceScene.group);
 
     // Post: subtle bloom so glow blocks, drops and skill FX pop.
     this.composer = new EffectComposer(this.renderer);
@@ -464,7 +506,7 @@ export class World {
   /** The channel you are on, or were last on. Kept while you are in a dungeon so you come back to it. */
   channel = clampChannel("solhaven", localStorage.getItem("lumerus_channel")) ?? 1;
 
-  async connect(token: string, characterId: string, mapId: MapId = "solhaven", housingOwnerId?: string, fromMapId?: MapId, toChannel?: number) {
+  async connect(token: string, characterId: string, mapId: MapId = "solhaven", housingOwnerId?: string, fromMapId?: MapId, toChannel?: number, raceId?: string) {
     if (this.room) {
       this.room.leave();
       this.room = null;
@@ -476,8 +518,9 @@ export class World {
 
     // only the open maps have channels; a private instance must not be sent one
     const channel = clampChannel(mapId, toChannel ?? this.channel);
-    const room = await this.client.joinOrCreate("game", { token, characterId, mapId, housingOwnerId, fromMapId, channel });
+    const room = await this.client.joinOrCreate("game", { token, characterId, mapId, housingOwnerId, fromMapId, channel, raceId });
     this.room = room;
+    this.enterRace(isRaceMap(mapId) ? mapId : null);
     this.localId = room.sessionId;
     useStore.getState().setMapId(mapId);
 
@@ -725,17 +768,40 @@ export class World {
       this.buildMinimapBase();
     });
 
-    room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string; channel?: number; atSpawn?: boolean }) => {
+    room.onMessage("race", (msg: RaceStatus) => {
+      useStore.getState().setRace(msg);
+      this.raceSlots.clear();
+      this.raceSpun.clear();
+      for (const r of msg.racers) {
+        this.raceSlots.set(r.id, r.slot);
+        if (r.spun) this.raceSpun.add(r.id);
+      }
+    });
+    room.onMessage("race_place", (msg: { x: number; y: number; z: number; yaw: number }) => {
+      this.localPos.set(msg.x, msg.y + 0.05, msg.z);
+      this.kart.place(msg.x, msg.z, msg.yaw);
+      this.facing = msg.yaw;
+      this.yaw = msg.yaw + Math.PI;
+    });
+    room.onMessage("race_fx", (msg: { kind: string; id: string; by?: string; item?: RaceItemId; place?: number }) => this.onRaceFx(msg));
+    room.onMessage("race_results", (msg: RaceResults) => useStore.getState().setRaceResults(msg));
+    room.onMessage("race_open", (msg: { trackId: RaceMapId }) => useStore.getState().setRallyOpen(msg.trackId));
+    room.onMessage("race_info", (msg: { board: RaceBoard | null; queue: RaceQueueInfo | null }) => useStore.getState().setRaceInfo(msg.board, msg.queue ?? undefined));
+    room.onMessage("race_queue", (msg: RaceQueueInfo) => useStore.getState().setRaceInfo(undefined, msg));
+
+    room.onMessage("transfer", async (msg: { mapId: MapId; housingOwnerId?: string; channel?: number; atSpawn?: boolean; raceId?: string }) => {
       const { token: t, selectedCharacterId } = useStore.getState();
       if (!t || !selectedCharacterId) return;
       // arriving through a gate puts you at that gate; a revive puts you at the map's own spawn
       try {
-        await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, msg.atSpawn ? undefined : mapId, msg.channel);
+        await this.connect(t, selectedCharacterId, msg.mapId, msg.housingOwnerId, msg.atSpawn ? undefined : mapId, msg.channel, msg.raceId);
       } catch (err) {
         // the door shut while we were on the way (a home locked, a room gone): land in town, not nowhere
         const why = err instanceof Error && err.message ? err.message : "You couldn't get there.";
         useStore.getState().showToast(why);
-        await this.connect(t, selectedCharacterId, "solhaven");
+        // a race that left without us: back beside the marshal we signed up with
+        if (msg.raceId) await this.connect(t, selectedCharacterId, mapId, undefined, msg.mapId);
+        else await this.connect(t, selectedCharacterId, "solhaven");
       }
     });
     room.onMessage("home_info", (msg: HomeInfo) => useStore.getState().setHome(msg));
@@ -825,11 +891,78 @@ export class World {
   }
 
   /** Stand where the server has us: on arrival, and whenever we have drifted too far from it. */
-  private placeLocal(p: { x: number; y: number; z: number }) {
-    if (this.localPos.lengthSq() !== 0 && this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z)) <= 3) return;
+  private placeLocal(p: { x: number; y: number; z: number; yaw?: number }) {
+    // a kart runs well ahead of the server's last word on it, so it is given far more rope
+    const first = this.localPos.lengthSq() === 0;
+    if (!first && this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z)) <= (this.raceLayout ? 12 : 3)) return;
     this.localPos.set(p.x, p.y, p.z);
     this.velocity.set(0, 0, 0);
+    if (this.raceLayout) {
+      const heading = first ? (p.yaw ?? 0) : this.kart.heading;
+      this.kart.place(p.x, p.z, heading);
+      if (first) {
+        this.facing = heading;
+        this.yaw = heading + Math.PI;
+      }
+      return;
+    }
     this.faceOpenSpace();
+  }
+
+  /** Arriving on a track, or leaving one: set the road furniture up, or clear it away. */
+  private enterRace(trackId: RaceMapId | null) {
+    const store = useStore.getState();
+    store.setRace(null);
+    store.setRaceResults(null);
+    this.raceSlots.clear();
+    this.raceSpun.clear();
+    this.raceBoostUntil = this.raceSpinUntil = this.raceDriftAt = 0;
+    this.raceWrong = false;
+    this.kartBoosting = false;
+    this.kart.place(0, 0, 0);
+    this.raceScene.clear();
+    this.raceLayout = trackId ? trackLayout(trackId) : null;
+    this.camera.fov = BASE_FOV;
+    this.camera.updateProjectionMatrix();
+    if (!trackId || !this.raceLayout) return;
+    store.setRallyOpen(null);
+    store.setDialogue(null);
+    this.raceRoad = new Set(raceRoadBlocks(trackId));
+    this.raceScene.build(this.raceLayout);
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const q of this.raceLayout.path) {
+      x0 = Math.min(x0, q.x);
+      x1 = Math.max(x1, q.x);
+      z0 = Math.min(z0, q.z);
+      z1 = Math.max(z1, q.z);
+    }
+    this.raceMid = { x: (x0 + x1) / 2, z: (z0 + z1) / 2 };
+  }
+
+  private onRaceFx(msg: { kind: string; id: string; by?: string; item?: RaceItemId; place?: number }) {
+    const store = useStore.getState();
+    const mine = msg.id === this.localId;
+    const nameOf = (id?: string) => store.race?.racers.find((r) => r.id === id)?.name;
+    const item = msg.item ? RACE_ITEMS[msg.item].name : "";
+    if (msg.kind === "pickup" && mine) raceBlip("item");
+    else if (msg.kind === "use" && mine) raceBlip(msg.item === "spark" ? "boost" : "item");
+    else if (msg.kind === "hit") {
+      if (mine) {
+        this.raceSpinUntil = Date.now() + store.raceSkew + SPIN_MS;
+        this.raceBoostUntil = 0;
+        this.shake = Math.max(this.shake, 0.25);
+        raceBlip("hit");
+        const by = msg.by && msg.by !== this.localId ? nameOf(msg.by) : null;
+        store.showToast(by ? `${by}'s ${item} got you!` : `You hit a ${item}!`);
+      } else if (msg.by === this.localId) store.showToast(`Your ${item} got ${nameOf(msg.id) ?? "someone"}!`);
+    } else if (msg.kind === "ward" && mine) store.showToast("Your Bubble Ward took the hit!");
+    else if (msg.kind === "finish" && mine) raceBlip("finish");
+  }
+
+  /** Use the item in hand, or put the kart back on the road. */
+  raceAction(action: "item" | "reset" | "exit") {
+    if (!this.raceLayout) return;
+    this.send({ type: action === "item" ? "race_item" : action === "reset" ? "race_reset" : "race_exit" });
   }
 
   private syncFromState() {
@@ -984,7 +1117,7 @@ export class World {
             eyes: 0,
             outfit: (i + 3) % 6,
             name: n.name,
-            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "bounty" ? "Bounty Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : n.role === "yule" ? "Yulekeeper" : n.role === "angler" ? "Tackle Shop" : n.role === "derby" ? "Coral Derby" : "Guide",
+            title: n.role === "vendor" ? "Merchant" : n.role === "dungeon" ? "Dungeon Board" : n.role === "bounty" ? "Bounty Board" : n.role === "smith" ? "Smith" : n.role === "assistant" ? "Apprentice" : n.role === "cores" ? "Core Keeper" : n.role === "yule" ? "Yulekeeper" : n.role === "angler" ? "Tackle Shop" : n.role === "derby" ? "Coral Derby" : n.role === "race" ? "Rally Marshal" : "Guide",
             tagStyle: "npc",
           });
           mesh.position.set(n.x, n.y, n.z);
@@ -1029,6 +1162,7 @@ export class World {
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = this.clock.elapsedTime;
     this.frame++;
+    this.frameDt = dt;
     terrainUniforms.uTime.value = t;
     this.updatePad(dt);
     this.updateLocal(dt);
@@ -1038,6 +1172,7 @@ export class World {
     this.updateBuildAim();
     this.updateHurt(dt);
     this.updateAmbient(t);
+    if (this.raceLayout) this.raceScene.update(useStore.getState().race, t, dt, Date.now() + useStore.getState().raceSkew, this.playerMeshes);
     this.festive.update(dt, t, this.localPos, Date.now() + this.clockOffset);
     if (this.frame % 2 === 0) this.drawMinimap();
     this.composer.render();
@@ -1046,8 +1181,12 @@ export class World {
   /** Keep the mount model under a rider in step with their `mount` state. */
   private syncMount(id: string, rider: THREE.Group, t: number) {
     const want = (rider.userData.mountId as string) || "";
+    // every kart on the grid is its slot's colour
+    const slot = this.raceSlots.get(id) ?? 0;
+    const key = want === RACE_KART ? `${want}#${slot}` : want;
+    const vehicle = isVehicle(want);
     let mount = this.mountMeshes.get(id);
-    if (mount && mount.userData.mountId !== want) {
+    if (mount && mount.userData.mountId !== key) {
       this.entityGroup.remove(mount);
       this.mountMeshes.delete(id);
       mount = undefined;
@@ -1055,8 +1194,11 @@ export class World {
     const def = MOUNTS[want];
     if (!def) return;
     if (!mount) {
-      mount = createMountMesh(def.color, def.accent, def.model);
-      mount.userData.mountId = want;
+      mount =
+        def.model === "kart" || def.model === "car"
+          ? createVehicleMesh(want === RACE_KART ? KART_COLORS[slot % KART_COLORS.length] : def.color, def.accent, def.model)
+          : createMountMesh(def.color, def.accent, def.model);
+      mount.userData.mountId = key;
       mount.userData.last = rider.position.clone();
       this.mountMeshes.set(id, mount);
       this.entityGroup.add(mount);
@@ -1066,9 +1208,14 @@ export class World {
     last.copy(rider.position);
     mount.userData.moving = THREE.MathUtils.lerp(mount.userData.moving ?? 0, speed > 0.01 ? 1 : 0, 0.2);
     mount.position.set(rider.position.x, rider.position.y - rideHeight(want), rider.position.z);
+    const turned = Math.atan2(Math.sin(rider.rotation.y - (mount.rotation.y as number)), Math.cos(rider.rotation.y - mount.rotation.y));
     mount.rotation.y = rider.rotation.y;
     mount.visible = rider.visible;
-    animateMount(mount, mount.userData.moving, t);
+    if (!vehicle) return animateMount(mount, mount.userData.moving, t);
+    const dt = this.frameDt;
+    if (id === this.localId && this.raceLayout)
+      animateVehicle(mount, { moved: this.kart.moved, steer: this.kart.steer, drift: this.kart.drift, charge: this.kart.charge, boosting: this.kartBoosting }, t, dt);
+    else animateVehicle(mount, { moved: speed, steer: Math.max(-1, Math.min(1, -turned / Math.max(dt, 0.001) / 2.3)), drift: 0, charge: 0, boosting: !!this.raceLayout && speed / Math.max(dt, 0.001) > 16.5 }, t, dt);
   }
 
   acceptParty() {
@@ -1170,10 +1317,12 @@ export class World {
     if (me.mount) return this.send({ type: "mount", mountId: null });
     // the cash shop mount this character has picked, or else the first one it has learned
     const picked = store.cash.worn.mount && store.cash.owned.includes(store.cash.worn.mount) ? COSMETICS[store.cash.worn.mount]?.mountId : undefined;
-    const mountId = picked ?? store.progress.mounts[0];
+    // one chosen in the Rally window comes first of all
+    const fav = store.progress.favMount && store.progress.mounts.includes(store.progress.favMount) ? store.progress.favMount : undefined;
+    const mountId = fav ?? picked ?? store.progress.mounts.find((m) => !MOUNTS[m]?.raceOnly);
     if (!mountId) return store.showToast("You don't have a mount yet");
-    // a bought mount can be ridden from level 1
-    if (!picked && me.level < MOUNT_LEVEL) return store.showToast(`Riding requires level ${MOUNT_LEVEL}`);
+    // a bought mount can be ridden from level 1, and so can the car a hundred wins earned
+    if (!(picked && !fav) && mountId !== RACE_MOUNT && me.level < MOUNT_LEVEL) return store.showToast(`Riding requires level ${MOUNT_LEVEL}`);
     this.send({ type: "mount", mountId });
   }
 
@@ -1183,7 +1332,6 @@ export class World {
       const trying = id === this.localId ? this.tryOn : null;
       if (trying?.mountId) mesh.userData.mountId = trying.mountId;
       const riding = !mesh.userData.npc && !!mesh.userData.mountId;
-      if (!mesh.userData.npc) this.syncMount(id, mesh, t);
       if (!mesh.userData.npc) this.festive.syncAura(id, trying?.aura ?? mesh.userData.aura ?? "", mesh);
       if (id === this.localId) {
         mesh.position.copy(this.localPos);
@@ -1191,6 +1339,7 @@ export class World {
         // trying something on, the character turns slowly on the spot to show every side
         const moving = Math.hypot(this.velocity.x, this.velocity.z) > 0.1;
         if (trying && !moving) mesh.rotation.y = this.tryOnSpin += dt * 0.6;
+        else if (this.raceLayout) mesh.rotation.y = this.facing;
         else {
           mesh.rotation.y = lerpAngle(mesh.rotation.y, this.facing, 1 - Math.pow(0.0001, dt));
           this.tryOnSpin = mesh.rotation.y;
@@ -1216,10 +1365,16 @@ export class World {
         }
       } else if (mesh.userData.target) {
         mesh.position.lerp(mesh.userData.target, k);
-        mesh.rotation.y = lerpAngle(mesh.rotation.y, mesh.userData.yaw ?? 0, k);
+        // a racer who has been hit spins on the spot until they are let go
+        if (this.raceSpun.has(id)) mesh.rotation.y += dt * 15;
+        else mesh.rotation.y = lerpAngle(mesh.rotation.y, mesh.userData.yaw ?? 0, k);
         const a = mesh.userData.anim === 2 ? 0 : (mesh.userData.anim ?? 0);
         animateCharacter(mesh, riding && a === 1 ? 0 : a, t);
       }
+      if (mesh.userData.npc) continue;
+      if (riding && isVehicle(mesh.userData.mountId)) poseDriver(mesh, id === this.localId && this.raceLayout ? this.kart.steer : 0);
+      // after the rider has moved, so a fast kart is never a frame behind its driver
+      this.syncMount(id, mesh, t);
     }
     for (const mesh of this.mobMeshes.values()) {
       if (!mesh.visible || !mesh.userData.target) continue;
@@ -1393,6 +1548,7 @@ export class World {
     // not placed yet: the server has not said where we stand, so there is nothing to walk on
     if (this.localPos.lengthSq() === 0) return;
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "");
+    if (this.raceLayout) return this.updateKart(dt, typing, this.raceLayout);
 
     let ix = 0;
     let iz = 0;
@@ -1512,6 +1668,98 @@ export class World {
     });
   }
 
+  /** Driving on a track: the kart runs here every frame, and the server is told where it has got to. */
+  private updateKart(dt: number, typing: boolean, layout: TrackLayout) {
+    const map = this.map!;
+    const store = useStore.getState();
+    const race = store.race;
+    const now = Date.now() + store.raceSkew;
+    let steer = this.input.moveX;
+    let throttle = -this.input.moveZ;
+    if (!typing) {
+      if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) throttle += 1;
+      if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) throttle -= 1;
+      if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) steer -= 1;
+      if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) steer += 1;
+    }
+    // on a touch screen the kart drives itself forward: the stick steers, and pulled back it brakes
+    if (store.inputMode === "touch") throttle = this.input.moveZ > 0.55 ? -1 : 1;
+    steer = Math.max(-1, Math.min(1, steer));
+    throttle = Math.max(-1, Math.min(1, throttle));
+    const drift = (!typing && this.keys.has("Space")) || this.input.jump;
+    const me = race?.racers.find((r) => r.id === this.localId);
+    const held = !race || race.phase !== "racing" || now < race.goAt || (me?.finishMs ?? null) !== null;
+    const stats = kartStats(store.progress.racing.upgrades);
+    const y = layout.groundY;
+    const { x: sx, z: sz } = map.size;
+    const onRoad = (x: number, z: number) => this.raceRoad.has(map.voxels[(y - 1) * sx * sz + Math.floor(z) * sx + Math.floor(x)]);
+    const blocked = (x: number, z: number) => x < 0.5 || z < 0.5 || x > sx - 0.5 || z > sz - 0.5 || isSolidAt(map, x, y + 0.5, z) || !isSolidAt(map, x, y - 0.5, z);
+    const spun = Math.max(race?.me.spinUntil ?? 0, this.raceSpinUntil) > now;
+    if (spun) this.raceBoostUntil = 0;
+    let boosting = !spun && Math.max(race?.me.boostUntil ?? 0, this.raceBoostUntil) > now;
+    // a boost pad is felt the moment the wheels touch it; the server sees the same thing a beat later
+    if (!held && !spun)
+      for (const pad of layout.pads)
+        if (Math.hypot(pad.x - this.kart.x, pad.z - this.kart.z) < PAD_RADIUS && this.raceBoostUntil < now + 400) {
+          if (!boosting) raceBlip("boost");
+          this.raceBoostUntil = now + BOOST_PAD_MS * stats.boostTime;
+          boosting = true;
+        }
+    this.kart.update(dt, { throttle, steer, drift }, { stats, grip: layout.grip, onRoad, blocked, boosting, spun, held });
+    if (this.kart.driftBoost && now - this.raceDriftAt >= DRIFT_EVERY_MS) {
+      this.raceDriftAt = now;
+      this.raceBoostUntil = Math.max(this.raceBoostUntil, now + BOOST_DRIFT_MS * stats.boostTime);
+      this.send({ type: "race_drift" });
+      raceBlip("boost");
+    }
+    this.kartBoosting = boosting;
+    this.raceWrong = this.raceScene.wrongWay(this.kart.x, this.kart.z, this.kart.heading) && this.kart.speed > 2 && !held;
+    this.localPos.set(this.kart.x, y + 0.05, this.kart.z);
+    this.velocity.set(Math.sin(this.kart.course) * this.kart.speed, 0, Math.cos(this.kart.course) * this.kart.speed);
+    this.onGround = true;
+    // the nose swings into a drift, and right round when the kart is spun
+    this.facing = spun ? this.kart.heading + ((Math.max(race?.me.spinUntil ?? 0, this.raceSpinUntil) - now) / SPIN_MS) * Math.PI * 4 : this.kart.heading - this.kart.drift * 0.32;
+
+    const nowMs = performance.now();
+    const p = this.localPos;
+    const key = `${p.x.toFixed(2)},${p.z.toFixed(2)},${this.facing.toFixed(2)}`;
+    if (key !== this.lastMoveKey && nowMs - this.lastMoveSent >= MOVE_SEND_MS - 4) {
+      this.lastMoveSent = nowMs;
+      this.lastMoveKey = key;
+      this.send({ type: "move", seq: ++this.seq, x: p.x, y: p.y, z: p.z, yaw: this.facing, vx: this.velocity.x, vz: this.velocity.z });
+    }
+  }
+
+  /** Behind the kart and a little above, swinging round after it; the view opens out with speed. */
+  private updateKartCamera(dt: number) {
+    const top = kartStats(useStore.getState().progress.racing.upgrades).topSpeed;
+    const fast = Math.max(0, Math.min(1.4, this.kart.speed / top));
+    this.yaw = lerpAngle(this.yaw, this.kart.heading + Math.PI - this.kart.drift * 0.12, 1 - Math.pow(0.004, dt));
+    const fov = BASE_FOV + 9 * fast + (this.kartBoosting ? 7 : 0);
+    if (Math.abs(this.camera.fov - fov) > 0.05) {
+      this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 5);
+      this.camera.updateProjectionMatrix();
+    }
+    const pitch = 0.3;
+    const dist = 7.2 - fast * 0.6;
+    const target = this.localPos.clone().add(new THREE.Vector3(0, 1.5, 0));
+    const dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(this.yaw) * Math.cos(pitch));
+    this.camDistance = dist;
+    this.camPitch = pitch;
+    const self = this.playerMeshes.get(this.localId);
+    if (self) self.visible = true;
+    this.camera.position.copy(target).addScaledVector(dir, dist);
+    if (this.shake > 0) {
+      this.shake -= dt;
+      this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.9;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.9;
+    }
+    // look a little way down the road, not at the driver's back
+    target.x += Math.sin(this.kart.heading) * 2.5;
+    target.z += Math.cos(this.kart.heading) * 2.5;
+    this.camera.lookAt(target);
+  }
+
   /** How far the camera can sit behind the player at this yaw before terrain blocks it. */
   private cameraClearance(yaw: number, pitch = this.pitch): number {
     if (!this.terrain) return this.distance;
@@ -1564,6 +1812,7 @@ export class World {
       this.camera.lookAt(tgt);
       return;
     }
+    if (this.raceLayout) return this.updateKartCamera(dt);
     const target = this.localPos.clone().add(new THREE.Vector3(0, 1.3, 0));
     // When a ledge or wall is behind the player, first lift the camera over it;
     // only zoom in if no higher angle clears it.
@@ -2470,6 +2719,7 @@ export class World {
     if (!ctx || !this.map || !this.minimapBase) return;
     const w = this.minimapCanvas.width;
     const h = this.minimapCanvas.height;
+    if (this.raceLayout) return this.drawRaceMinimap(ctx, w, h, this.raceLayout);
     const span = 40; // world units shown across
     const scale = w / span;
     ctx.save();
@@ -2524,6 +2774,60 @@ export class World {
     ctx.restore();
   }
 
+  /** On a track the map shows the whole circuit, north up, with every kart on it in its own colour. */
+  private drawRaceMinimap(ctx: CanvasRenderingContext2D, w: number, h: number, layout: TrackLayout) {
+    const scale = w / 122;
+    const px = (x: number) => w / 2 + (x - this.raceMid.x) * scale;
+    const pz = (z: number) => h / 2 + (z - this.raceMid.z) * scale;
+    ctx.save();
+    ctx.clearRect(0, 0, w, h);
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = "rgba(26,20,48,0.78)";
+    ctx.fillRect(0, 0, w, h);
+    const trace = () => {
+      ctx.beginPath();
+      layout.path.forEach((q, i) => (i ? ctx.lineTo(px(q.x), pz(q.z)) : ctx.moveTo(px(q.x), pz(q.z))));
+      ctx.closePath();
+    };
+    ctx.lineJoin = "round";
+    trace();
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.lineWidth = layout.halfWidth * 2 * scale + 3;
+    ctx.stroke();
+    trace();
+    ctx.strokeStyle = "#5b5670";
+    ctx.lineWidth = layout.halfWidth * 2 * scale;
+    ctx.stroke();
+    // the start line
+    const a = layout.path[0], b = layout.path[2];
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const nx = (-(b.z - a.z) / len) * (layout.halfWidth + 1.5), nz = ((b.x - a.x) / len) * (layout.halfWidth + 1.5);
+    ctx.strokeStyle = "#ffd23f";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(px(a.x - nx), pz(a.z - nz));
+    ctx.lineTo(px(a.x + nx), pz(a.z + nz));
+    ctx.stroke();
+    const state = this.room?.state as any;
+    const dot = (x: number, z: number, color: string, r: number, ring: string) => {
+      ctx.fillStyle = color;
+      ctx.strokeStyle = ring;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px(x), pz(z), r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    };
+    const hex = (slot: number) => `#${KART_COLORS[slot % KART_COLORS.length].toString(16).padStart(6, "0")}`;
+    state?.players?.forEach((p: any, id: string) => {
+      if (id !== this.localId) dot(p.x, p.z, hex(this.raceSlots.get(id) ?? 0), 4, "rgba(20,10,30,0.85)");
+    });
+    dot(this.localPos.x, this.localPos.z, hex(this.raceSlots.get(this.localId) ?? 0), 5.5, "#fff");
+    ctx.restore();
+  }
+
   /* --------------------------------------------------------------- inputs */
 
   private clearEntities() {
@@ -2569,6 +2873,13 @@ export class World {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "")) return;
     this.keys.add(e.code);
     if (!e.repeat && !e.metaKey && !e.ctrlKey) this.input.used("kbm");
+    if (this.raceLayout) {
+      // on a track the keys drive: E or Shift throws the item, R puts the kart back on the road
+      if (e.repeat) return;
+      if (e.code === "KeyE" || e.code === "ShiftLeft" || e.code === "ShiftRight" || e.code === "KeyX") this.raceAction("item");
+      if (e.code === "KeyR") this.raceAction("reset");
+      return;
+    }
     const building = useStore.getState().buildMode;
     if (e.code === "KeyC" && !e.repeat) this.toggleBuildMode();
     if (building && e.code === "Escape") this.setBuildMode(false);
@@ -2618,6 +2929,11 @@ export class World {
     const dead = useStore.getState().dead;
     if (dead) {
       if (action === "jump") this.respawn();
+      return;
+    }
+    if (this.raceLayout) {
+      if (action === "interact" || action.startsWith("skill")) this.raceAction("item");
+      if (action === "cycle") this.raceAction("reset");
       return;
     }
     switch (action) {
@@ -2768,6 +3084,9 @@ export class World {
       x: this.localPos.x,
       z: this.localPos.z,
       mounted: !!me?.mount,
+      kart: this.raceLayout
+        ? { speed: Math.abs(this.kart.speed), top: kartStats(useStore.getState().progress.racing.upgrades).topSpeed, wrongWay: this.raceWrong, charge: this.kart.charge, drifting: this.kart.drift !== 0, boosting: this.kartBoosting }
+        : null,
     };
   }
 

@@ -1,4 +1,5 @@
 import { createEmptyMap, fillBox, fillFloor, setVoxel, type MapDef } from "./builder.js";
+import { plantRaceFlag, rallyMarshal } from "./racetrack.js";
 
 const GRASS = 1;
 const STONE = 3;
@@ -467,6 +468,10 @@ export function buildSolhaven(): MapDef {
       dialogue: ["The Hollow Prism cracks again.", "Gather a party of up to four — or brave it alone."],
     },
   ];
+
+  // the Rally Marshal, on the lawn beside the south road, under a chequered flag
+  map.npcs.push(rallyMarshal("Marshal Wren", 53.5, 2, 62.5, "Sunring Circuit"));
+  plantRaceFlag(map, 55, 2, 63);
 
   map.spawn = { x: 48.5, y: 2.1, z: 56.5 }; // south side of the plaza, looking at the Core
   return map;

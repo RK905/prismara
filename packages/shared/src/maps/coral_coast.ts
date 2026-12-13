@@ -1,3 +1,4 @@
+import { plantRaceFlag, rallyMarshal } from "./racetrack.js";
 import { createEmptyMap, fillBox, getVoxel, setVoxel, WATER, type MapDef } from "./builder.js";
 
 /**
@@ -271,6 +272,10 @@ export function buildCoralCoast(): MapDef {
       ],
     },
   ];
+  // the Rally Marshal, just inside the gate from Sunveil
+  const rallyY = topSolid(map, 84, 74) + 1;
+  map.npcs.push(rallyMarshal("Marshal Finn", 84.5, rallyY, 74.5, "Tidewind Loop"));
+  plantRaceFlag(map, 86, topSolid(map, 86, 75) + 1, 75);
   map.spawns = [];
 
   /* -------------------------------------------------------- fishing spots */

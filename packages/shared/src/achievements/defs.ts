@@ -4,7 +4,7 @@
  */
 
 /** What is counted. Most are stored in progress.stats; level and quests are read off the character. */
-export type StatKey = "kill" | "kill_slime" | "kill_boss" | "raid" | "fish" | "fish_species" | "fish_trophy" | "derby_win" | "gather" | "bounty" | "calendar" | "level" | "quests";
+export type StatKey = "kill" | "kill_slime" | "kill_boss" | "raid" | "fish" | "fish_species" | "fish_trophy" | "derby_win" | "race" | "race_win" | "gather" | "bounty" | "calendar" | "level" | "quests";
 
 export type AchievementCategory = "Combat" | "Life" | "Adventure";
 
@@ -56,6 +56,9 @@ export const ACHIEVEMENT_LIST: AchievementDef[] = [
   a("bounty_100", "Most Wanted", "Adventure", "bounty", 100, "Claim 100 bounties", 1000),
   a("calendar_7", "Regular", "Adventure", "calendar", 7, "Claim 7 login rewards", 100),
   a("calendar_28", "Faithful", "Adventure", "calendar", 28, "Claim 28 login rewards", 500),
+  a("race_1", "Rookie Racer", "Adventure", "race", 1, "Finish a kart race", 50),
+  a("race_win_10", "Podium Regular", "Adventure", "race_win", 10, "Win 10 kart races", 400),
+  a("race_win_100", "Champion of the Circuit", "Adventure", "race_win", 100, "Win 100 kart races", 2500),
 ];
 
 export const ACHIEVEMENTS: Record<string, AchievementDef> = Object.fromEntries(ACHIEVEMENT_LIST.map((d) => [d.id, d]));
