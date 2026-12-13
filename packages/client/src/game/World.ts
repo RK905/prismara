@@ -281,6 +281,8 @@ export class World {
   private raceSpinUntil = 0;
   private raceDriftAt = 0;
   private raceWrong = false;
+  /** Just back from a track: the camera has yet to be put where the marshal and their flag are in front of it. */
+  private backFromRace = false;
   private kartBoosting = false;
   private frameDt = 0.016;
   camPitch = 0.62;
@@ -521,6 +523,7 @@ export class World {
     const room = await this.client.joinOrCreate("game", { token, characterId, mapId, housingOwnerId, fromMapId, channel, raceId });
     this.room = room;
     this.enterRace(isRaceMap(mapId) ? mapId : null);
+    this.backFromRace = !!fromMapId && isRaceMap(fromMapId) && !isRaceMap(mapId);
     this.localId = room.sessionId;
     useStore.getState().setMapId(mapId);
 
@@ -906,6 +909,25 @@ export class World {
       }
       return;
     }
+    this.faceMarshal();
+    this.faceOpenSpace();
+  }
+
+  /**
+   * Back from a race you stand beside the Rally Marshal, whose flag would otherwise hang in
+   * front of the lens: put the camera on your far side from them, looking at you both.
+   */
+  private faceMarshal() {
+    if (!this.backFromRace || this.localPos.lengthSq() === 0) return;
+    let done = false;
+    (this.room?.state as any)?.npcs?.forEach((n: any) => {
+      if (done || n.role !== "race") return;
+      this.yaw = Math.atan2(this.localPos.x - n.x, this.localPos.z - n.z);
+      this.facing = this.yaw + Math.PI;
+      done = true;
+    });
+    if (!done) return;
+    this.backFromRace = false;
     this.faceOpenSpace();
   }
 
@@ -1549,6 +1571,8 @@ export class World {
     if (this.localPos.lengthSq() === 0) return;
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "");
     if (this.raceLayout) return this.updateKart(dt, typing, this.raceLayout);
+    // the marshal may not have been in the room's state yet when we were first placed
+    if (this.backFromRace) this.faceMarshal();
 
     let ix = 0;
     let iz = 0;

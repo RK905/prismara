@@ -2732,6 +2732,8 @@ kbd.pad { border-radius: 999px; }
 .race-chip b { color: #ffe27a; }
 
 .rally-window { width: min(480px, calc(100vw - 24px)); top: 84px; bottom: auto; left: 50%; right: auto; transform: translateX(-50%); animation: none; max-height: calc(100dvh - 110px); overflow-y: auto; }
+/* the coaching banner sits where the Rally window opens: it waits, keeping its place, until the window shuts */
+.game-root.rally-open .tutorial { display: none; }
 .rally-blurb { margin: -4px 2px 8px; }
 .rally-window .shop-head:not(:first-of-type) { margin-top: 14px; }
 .rally-queue li.empty { font-size: 0.76rem; }

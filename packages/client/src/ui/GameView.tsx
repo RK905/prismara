@@ -709,7 +709,7 @@ export function GameView() {
   const racing = isRaceMap(mapId);
 
   return (
-    <div className={`game-root mode-${inputMode} ${racing ? "racing" : ""} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""} ${photo ? "photo-mode" : ""} ${tutorial && !dead ? "tutoring" : ""} ${buildMode ? "building" : ""}`}>
+    <div className={`game-root mode-${inputMode} ${racing ? "racing" : ""} ${rallyOpen ? "rally-open" : ""} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""} ${photo ? "photo-mode" : ""} ${tutorial && !dead ? "tutoring" : ""} ${buildMode ? "building" : ""}`}>
       <canvas ref={canvasRef} />
       {tutorial && !dead && !racing && (
         <Tutorial world={worldRef.current} charId={characterId} touch={inputMode === "touch"} showMap={showMap} showInv={showInv} onClose={() => setTutorial(false)} />
