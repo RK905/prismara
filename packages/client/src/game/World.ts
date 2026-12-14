@@ -1993,7 +1993,9 @@ export class World {
     });
     state.portals?.forEach((p: any) => {
       const d = this.localPos.distanceTo(new THREE.Vector3(p.x, p.y, p.z));
-      if (d < p.radius + 1.2) {
+      // someone you are standing nearer to than the gate keeps the prompt: E must never send
+      // you through a gate when it is plainly them you walked up to
+      if (d < p.radius + 1.2 && !(best?.kind === "npc" && bestD < d)) {
         const { equipment, progress } = useStore.getState();
         const score = gearScore(equipment, progress.enchants);
         const gate = gearGateStatus(p.to, score);

@@ -23,6 +23,7 @@ import {
   TRACK_SPECS,
   advanceProgress,
   checkpointOf,
+  getMap,
   kartStats,
   kartTierTotal,
   kartUpgradeBlocker,
@@ -640,4 +641,21 @@ describe("a race", () => {
     assert.equal(r.paid[0].result.finishMs, null);
     assert.equal(r.paid[0].result.lapsDone, 0);
   });
+});
+
+describe("rally marshals", () => {
+  // the client's reach: E talks to someone within 3.2 blocks, and a gate prompts within its radius + 1.2
+  const TALK = 3.2;
+  const GATE = 1.2;
+  for (const home of Object.keys(TRACK_OF_HOME) as (keyof typeof TRACK_OF_HOME)[]) {
+    it(`${home}: nowhere within reach of the marshal is also within reach of a gate`, () => {
+      const map = getMap(home);
+      const marshal = map.npcs.find((n) => n.role === "race");
+      assert.ok(marshal, "the hub has a Rally Marshal");
+      for (const p of map.portals) {
+        const d = Math.hypot(p.position.x - marshal.position.x, p.position.y - marshal.position.y, p.position.z - marshal.position.z);
+        assert.ok(d >= TALK + p.radius + GATE, `${marshal.name} stands ${d.toFixed(1)} from the gate to ${p.label}`);
+      }
+    });
+  }
 });
