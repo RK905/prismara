@@ -36,7 +36,7 @@ const gameServer = new Server({
   transport: new WebSocketTransport({ server: httpServer }),
 });
 
-gameServer.define("game", GameRoom).filterBy(["mapId", "housingOwnerId", "channel"]);
+gameServer.define("game", GameRoom).filterBy(["mapId", "housingOwnerId", "channel", "raceId"]);
 
 /** Player counts per channel, straight from the matchmaker's room list. */
 app.get("/api/channels", safe(async (req, res) => {

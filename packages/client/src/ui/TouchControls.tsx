@@ -7,7 +7,7 @@ const REACH = 54; // how far the thumb travels for a full push, in px
  * On-screen controls for phones and tablets: a stick that appears under the left thumb, and the
  * buttons the keyboard has keys for. Skills stay on the hotbar, which the stylesheet moves next to these.
  */
-export function TouchControls({ world, canMount, mounted, building }: { world: World | null; canMount: boolean; mounted: boolean; building: boolean }) {
+export function TouchControls({ world, canMount, mounted, building, racing = false }: { world: World | null; canMount: boolean; mounted: boolean; building: boolean; racing?: boolean }) {
   const [stick, setStick] = useState<{ x: number; y: number; dx: number; dy: number } | null>(null);
   const finger = useRef<number | null>(null);
   const origin = useRef({ x: 0, y: 0 });
@@ -67,7 +67,17 @@ export function TouchControls({ world, canMount, mounted, building }: { world: W
         )}
       </div>
       <div className="touch-buttons">
-        {building && (
+        {racing && (
+          <>
+            <button className="touch-btn small" onClick={() => world?.raceAction("item")}>
+              Item
+            </button>
+            <button className="touch-btn jump drift" onPointerDown={hold(true)} onPointerUp={hold(false)} onPointerCancel={hold(false)} onPointerLeave={hold(false)} aria-label="Drift">
+              Drift
+            </button>
+          </>
+        )}
+        {!racing && building && (
           <>
             <button className="touch-btn small" onClick={() => world?.tryPlaceOrBreak(true)}>
               Place
@@ -77,16 +87,16 @@ export function TouchControls({ world, canMount, mounted, building }: { world: W
             </button>
           </>
         )}
-        {canMount && (
+        {!racing && canMount && (
           <button className={`touch-btn small ${mounted ? "on" : ""}`} onClick={() => world?.toggleMount()}>
             {mounted ? "Dismount" : "Mount"}
           </button>
         )}
-        <button className="touch-btn jump" onPointerDown={hold(true)} onPointerUp={hold(false)} onPointerCancel={hold(false)} onPointerLeave={hold(false)} aria-label="Jump">
+        {!racing && <button className="touch-btn jump" onPointerDown={hold(true)} onPointerUp={hold(false)} onPointerCancel={hold(false)} onPointerLeave={hold(false)} aria-label="Jump">
           <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 19V5M5 12l7-7 7 7" />
           </svg>
-        </button>
+        </button>}
       </div>
     </>
   );

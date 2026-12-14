@@ -11,6 +11,7 @@ import { buildCinderVault } from "./cinder_vault.js";
 import { buildGlassCathedral } from "./glass_cathedral.js";
 import { buildMidnightPlaza } from "./midnight_plaza.js";
 import { buildCoralCoast } from "./coral_coast.js";
+import { buildRaceTrack } from "./racetrack.js";
 
 const cache = new Map<MapId, MapDef>();
 
@@ -51,6 +52,12 @@ export function getMap(id: MapId): MapDef {
       case "coral_coast":
         map = buildCoralCoast();
         break;
+      case "race_solhaven":
+      case "race_coral":
+      case "race_ember":
+      case "race_frost":
+        map = buildRaceTrack(id);
+        break;
       default:
         throw new Error(`Unknown map: ${id}`);
     }
@@ -70,3 +77,4 @@ export * from "./guild_house.js";
 export * from "./festive.js";
 export * from "./midnight_plaza.js";
 export * from "./yule.js";
+export * from "./racetrack.js";

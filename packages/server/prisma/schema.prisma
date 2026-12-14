@@ -203,3 +203,25 @@ model DerbyPrize {
 
   @@index([characterId])
 }
+
+/// Kart racing: a character's career totals, for the leaderboard. Written whole after every race.
+model RaceStanding {
+  characterId String   @id
+  name        String
+  points      Int      @default(0)
+  wins        Int      @default(0)
+  races       Int      @default(0)
+  updatedAt   DateTime @updatedAt
+
+  @@index([points])
+  @@index([wins])
+}
+
+/// The fastest race anyone has run on each track.
+model RaceRecord {
+  trackId     String   @id
+  ms          Int
+  characterId String
+  name        String
+  at          DateTime @default(now())
+}

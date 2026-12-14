@@ -77,6 +77,8 @@ export class PositionSync {
   private lastPlayer = new Map<string, number[]>();
   private lastMob = new Map<string, number[]>();
   private views = new Map<string, View>();
+  /** A race: everyone sees everyone, wherever on the track they are, at full rate. */
+  seeAll = false;
 
   /** A player left the room. Their nid may be handed to someone else, so every view forgets it. */
   remove(sessionId: string) {
@@ -138,7 +140,7 @@ export class PositionSync {
         const dx = p.x - me.x;
         const dz = p.z - me.z;
         const d2 = dx * dx + dz * dz;
-        if (!self && d2 > (state === ABSENT ? ENTER2 : LEAVE2) && !(me.partyId && me.partyId === p.partyId)) {
+        if (!self && !this.seeAll && d2 > (state === ABSENT ? ENTER2 : LEAVE2) && !(me.partyId && me.partyId === p.partyId)) {
           if (state !== ABSENT) {
             seenPlayers[p.nid] = ABSENT;
             view.playerCount--;
@@ -148,7 +150,7 @@ export class PositionSync {
         }
         if (state === FRESH && !p.changed) continue;
         // close by: now. Further out, or one of the crowd: on this player's turn, so the load is spread over the ticks.
-        const every = self || state === ABSENT ? 1 : full && !full[p.nid] ? CROWD_EVERY : d2 <= NEAR2 ? 1 : INTEREST_FAR_EVERY;
+        const every = self || state === ABSENT || this.seeAll ? 1 : full && !full[p.nid] ? CROWD_EVERY : d2 <= NEAR2 ? 1 : INTEREST_FAR_EVERY;
         if (state === ABSENT) view.playerCount++;
         if (every === 1 || (tick + p.nid) % every === 0) {
           const q = p.q;
