@@ -455,6 +455,34 @@ FISH_SHORT = [
     B("sf9", "Coral Coast\nis open now", ("c_vista", 3.0, FIT), ("c_arrive", 2.6, FIT)),
 ]
 
+# Kart racing (PR #43): one video and a Short. rayen and Duskie race the four circuits; an autopilot drove the karts.
+# k_race2 is rayen's 100th win on Sunring Circuit, k_claim the Prism Roadster being claimed.
+RALLY = "box:690:70:540:680"      # the Lumerus Rally window: sign-up, garage, leaderboard
+CLAIM = "box:690:330:540:400"     # its Prism Roadster row: 100 / 100 wins and the Claim button (k_claim)
+RESULT = "box:680:350:560:560"    # the results card (k_race2)
+KART = [
+    B("kr01", "New: Kart Racing", ("k_race1", 36.8)),
+    B("kr02", ["Sign up with the Rally Marshal", "Up to 8 karts  •  NPC racers fill the grid"],
+      ("k_race2", 6.4, RALLY), ("k_race1", 39.0), ("k_race2", 44.2)),
+    B("kr03", ["Drift to charge a boost", "Boost pads", "Item boxes"],
+      ("k_race2", 56.0), ("k_ember", 18.4), ("k_coral", 12.4)),
+    B("kr04", ["Sunring Circuit", "Tidewind Loop", "Cinder Run", "Glacier Dash"],
+      ("k_race2", 92.6), ("k_coral", 40.4), ("k_ember", 30.4), ("k_frost", 30.4)),
+    B("kr05", ["Points and shards every race", "Upgrade your kart with shards"],
+      ("k_race2", 110.6, RESULT), ("k_garage", 4.0, RALLY), ("k_garage", 7.2, RALLY)),
+    B("kr06", "Global leaderboard  •  Track records", ("k_garage", 11.8, RALLY)),
+    B("kr07", ["Win 100 races", "The Prism Roadster"], ("k_claim", 3.3, CLAIM), ("k_roadster", 3.3)),
+]
+KART_SHORT = [
+    B("sk1", "New:\nKart Racing", ("k_race1", 36.8, FIT)),
+    B("kr03", ["Drift to charge\na boost", "Boost pads", "Item boxes"],
+      ("k_race2", 56.0, FIT), ("k_ember", 18.4, FIT), ("k_coral", 12.4, FIT)),
+    B("kr04", ["Sunring Circuit", "Tidewind Loop", "Cinder Run", "Glacier Dash"],
+      ("k_race2", 92.6, FIT), ("k_coral", 40.4, FIT), ("k_ember", 30.4, FIT), ("k_frost", 30.4, FIT)),
+    B("kr07", ["Win 100 races", "The Prism Roadster"], ("k_claim", 3.3, CLAIM), ("k_roadster", 3.3, FIT)),
+    B("sk9", "The Lumerus Rally\nis open now", ("k_race1", 39.0, FIT), ("k_frost", 12.0, FIT)),
+]
+
 
 def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
     """A video cut to its voice lines: see DEVLOG. Over the end card: `last`, if given, then the
@@ -481,7 +509,7 @@ def sequence(beats, tall, end, last, tagline, music_from=0, loop=False):
     if last:
         voice.append((last, round(at, 2)))
         at += speech(last) + 0.4
-    if last not in ("dl21", "pb13", "iv08", "fc08"):
+    if last not in ("dl21", "pb13", "iv08", "fc08", "kr08"):
         voice.append(("cta", round(at, 2)))
     return {"size": (w, h), "shots": shots, "end": end, "tagline": tagline, "voice": voice, "cta": True,
             "overlays": overlays, "music_gain": 0.4, "music_from": music_from, "music_loop": loop}
@@ -510,6 +538,8 @@ VIDEOS = {
     "invites-short": lambda: sequence(INV_SHORT, True, ("i_aura", 0.2, 6.0), None, "Invite a friend: you both get rewarded", 20),
     "fishing": lambda: sequence(FISH, False, ("c_vista", 0.2, 8.0), "fc08", "New: Coral Coast", 0),
     "fishing-short": lambda: sequence(FISH_SHORT, True, ("c_vista", 0.2, 6.0), None, "New: Coral Coast", 30),
+    "kart": lambda: sequence(KART, False, ("k_coral", 28.0, 8.0), "kr08", "New: Kart Racing", 15),
+    "kart-short": lambda: sequence(KART_SHORT, True, ("k_coral", 28.0, 6.0), None, "New: Kart Racing", 45),
 }
 # the trailer's YouTube thumbnail: (clip, second, headline, badge)
 THUMBS = {"xmas-trailer-thumb": ("xmas_aerial", 4.5, "Christmas\nin Lumerus", "FREE EVENT")}
