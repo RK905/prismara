@@ -45,8 +45,25 @@ import {
 } from "../parties.js";
 import { claimPrizes, derbyInfo, derbyWeighIn, offPrize, onPrize } from "../derby.js";
 import { allRecords, offerRecord } from "../fishrecords.js";
+import { offerTrackRecord, pendingRace, raceBoard, raceJoin, raceLeave, raceQueueInfo, raceReady, standingWrite, type PendingRace } from "../racing.js";
+import { RaceDirector } from "./race.js";
 import { homeInvite, homeOwner, homeOwnerByName, revokePass, setDoor, tellOwner, visitRefusal } from "../homes.js";
 import {
+  RACE_KART,
+  RACE_MOUNT,
+  RACE_NPC_ROLE,
+  TRACK_OF_HOME,
+  TRACK_SPECS,
+  isRaceMap,
+  kartUpgradeBlocker,
+  kartUpgradeCost,
+  raceReward,
+  raceRoadBlocks,
+  roadsterBlocker,
+  trackLayout,
+  type KartStatId,
+  type RaceHome,
+  type RaceMapId,
   applyHousingBlueprint,
   MAP_LABELS,
   gearGateStatus,
@@ -386,6 +403,9 @@ function rollDrops(type: string): { itemId: string; qty: number }[] {
   return out;
 }
 
+/** What a client may send from a race track. */
+const RACE_MESSAGES = new Set<ClientMessage["type"]>(["move", "chat", "race_item", "race_drift", "race_reset", "race_exit", "race_info", "title_set", "cash_sync"]);
+
 /** Where a knocked-out player wakes up. */
 const TOWN_MAP = "solhaven";
 
@@ -408,6 +428,9 @@ export class GameRoom extends Room<WorldState> {
   private housingTemplate: MapDef | null = null;
   /** Set on the raid map only. */
   private raid: RaidDirector | null = null;
+  /** Set on a race track only: the race this room was opened for, and who was sent to it. */
+  private race: RaceDirector | null = null;
+  private raceEntry: PendingRace | null = null;
   private positions = new PositionSync();
   private nextNid = 1;
   private freeNids: number[] = [];
@@ -462,7 +485,7 @@ export class GameRoom extends Room<WorldState> {
     }
   }
 
-  async onCreate(options: { mapId?: MapId; housingOwnerId?: string; channel?: number }) {
+  async onCreate(options: { mapId?: MapId; housingOwnerId?: string; channel?: number; raceId?: string }) {
     this.setState(new WorldState());
     this.mapId = (options.mapId || "solhaven") as MapId;
     this.housingOwnerId = options.housingOwnerId || null;
@@ -546,6 +569,8 @@ export class GameRoom extends Room<WorldState> {
     for (const spawn of map.spawns) {
       this.spawnMob(spawn);
     }
+
+    if (isRaceMap(this.mapId)) this.openRace(this.mapId, options.raceId);
 
     if (isRaidMap(this.mapId)) {
       this.raid = new RaidDirector({
@@ -655,6 +680,11 @@ export class GameRoom extends Room<WorldState> {
       if (refusal) throw new Error(refusal);
     }
     if (this.mapId === "midnight_plaza" && !hasHerald(seasonPhase(worldNow()))) throw new Error("Midnight Plaza is closed");
+    // a race room takes the racers its queue sent, and only until the lights start
+    if (this.race) {
+      if (!this.raceEntry?.entrants.some((e) => e.characterId === character.id)) throw new Error("You are not entered in this race");
+      if (this.race.phase !== "waiting") throw new Error("That race has already started");
+    }
     const shop = await accountShop(userId);
     this.claims.set(client.sessionId, claim);
     return { userId, character, shop };
@@ -729,6 +759,16 @@ export class GameRoom extends Room<WorldState> {
     player.outfit = appearance.outfit;
     this.showGear(player, equipment, progress.worn, shop.owned);
     player.honor = progress.title ? ACHIEVEMENTS[progress.title]?.title ?? "" : "";
+    if (this.race) {
+      // onto the grid, in a kart
+      const slot = this.race.join(client.sessionId, character.name, progress.racing.upgrades, Date.now());
+      if (!slot) throw new Error("That race has already started");
+      player.x = slot.x;
+      player.z = slot.z;
+      player.y = this.race.layout.groundY + 0.01;
+      player.yaw = slot.yaw;
+      player.mount = RACE_KART;
+    }
     this.state.players.set(client.sessionId, player);
 
     this.internals.set(client.sessionId, {
@@ -802,7 +842,7 @@ export class GameRoom extends Room<WorldState> {
       player,
       mapId: this.mapId,
       channel: this.channel,
-      reachable: !this.housingOwnerId && !isRaidMap(this.mapId),
+      reachable: !this.housingOwnerId && !isRaidMap(this.mapId) && !this.race,
     });
     // Coral Derby prizes: any waiting now, and any won while here
     const payPrizes = () => void this.payDerbyPrizes(client.sessionId, character.id);
@@ -836,6 +876,9 @@ export class GameRoom extends Room<WorldState> {
       if (internal && player) {
         await this.persistPlayer(client.sessionId);
         partyOnLeave(internal.characterId, client);
+        // walking away from the Rally Marshal's hub gives up your place in the queue
+        raceLeave(internal.characterId);
+        this.race?.leave(client.sessionId);
         internal.inviteOff?.();
         internal.prizeOff?.();
         this.stopPerformance(client.sessionId, internal, false);
@@ -924,9 +967,46 @@ export class GameRoom extends Room<WorldState> {
       return;
     }
 
+    // on a track there is only driving, talking and the race itself
+    if (this.race && !RACE_MESSAGES.has(msg.type)) return;
+
     switch (msg.type) {
       case "move":
-        this.handleMove(client.sessionId, player, internal, msg);
+        if (this.race) this.handleRaceMove(player, internal, msg);
+        else this.handleMove(client.sessionId, player, internal, msg);
+        break;
+      case "race_join":
+        this.handleRaceJoin(client, player, internal, msg.trackId);
+        break;
+      case "race_leave":
+        raceLeave(internal.characterId);
+        break;
+      case "race_ready":
+        raceReady(internal.characterId);
+        break;
+      case "race_info":
+        void this.sendRaceInfo(client, internal, msg.trackId);
+        break;
+      case "race_upgrade":
+        this.handleRaceUpgrade(client, player, internal, msg.stat);
+        break;
+      case "race_redeem":
+        this.handleRaceRedeem(client, internal);
+        break;
+      case "mount_pick":
+        this.handleMountPick(client, player, internal, msg.mountId);
+        break;
+      case "race_item":
+        this.race?.useItem(client.sessionId, Date.now());
+        break;
+      case "race_drift":
+        this.race?.drift(client.sessionId, Date.now());
+        break;
+      case "race_reset":
+        this.race?.reset(client.sessionId, Date.now());
+        break;
+      case "race_exit":
+        if (this.race) this.sendRacerHome(client.sessionId);
         break;
       case "skill":
         if (!player.dead) this.handleSkill(client.sessionId, player, internal, msg);
@@ -1312,6 +1392,16 @@ export class GameRoom extends Room<WorldState> {
   /** Where a player joining from another map appears: just inside the gate that leads back there. */
   private arrivalPoint(fromMapId?: string): { x: number; y: number; z: number } {
     const spawn = this.map.spawn;
+    if (fromMapId && isRaceMap(fromMapId) && TRACK_SPECS[fromMapId].home === this.mapId) {
+      // back from a race: beside the Rally Marshal who sent you
+      const marshal = this.map.npcs.find((n) => n.role === RACE_NPC_ROLE);
+      if (marshal)
+        for (const [ox, oz] of [[-1.6, 1.2], [1.6, 1.2], [0, 2], [-2, -1], [2, -1]]) {
+          const x = marshal.position.x + ox, z = marshal.position.z + oz;
+          const y = this.groundY(x, z, marshal.position.y);
+          if (Math.abs(y - marshal.position.y) <= 1 && !isSolidAt(this.map, x, y + 0.5, z) && !isSolidAt(this.map, x, y + 1.5, z)) return { x, y, z };
+        }
+    }
     const gate = fromMapId ? this.map.portals.find((p) => p.to === fromMapId) : undefined;
     if (!gate) return spawn;
     const dx = spawn.x - gate.position.x;
@@ -1821,9 +1911,9 @@ export class GameRoom extends Room<WorldState> {
     // a cash shop mount belongs to the account; any other has to be learned by the character
     const cash = Object.values(COSMETICS).find((c) => c.mountId === mountId);
     const has = cash ? internal.cosmetics.includes(cash.id) : internal.progress.mounts.includes(mountId);
-    if (player.dead || !def || !has) return;
-    // a bought mount can be ridden from level 1
-    if (!cash && player.level < MOUNT_LEVEL) {
+    if (player.dead || !def || !has || def.raceOnly) return;
+    // a bought mount can be ridden from level 1, and so can the roadster: a hundred wins is licence enough
+    if (!cash && mountId !== RACE_MOUNT && player.level < MOUNT_LEVEL) {
       client.send("notice", { text: `Riding requires level ${MOUNT_LEVEL}` });
       return;
     }
@@ -2222,6 +2312,8 @@ export class GameRoom extends Room<WorldState> {
     if (kind !== "outfit" && kind !== "mount" && kind !== "aura") return;
     if (id !== null && (COSMETICS[id]?.kind !== kind || !internal.cosmetics.includes(id))) return;
     internal.progress.worn[kind] = id;
+    // picking a cash shop mount makes it the one V calls again
+    if (kind === "mount" && id) internal.progress.favMount = null;
     if (kind === "mount" && player.mount && MOUNTS[player.mount]?.itemId === "") player.mount = "";
     this.showGear(player, internal.equipment, internal.progress.worn, internal.cosmetics);
     void this.syncCash(client, player, internal);
@@ -2579,6 +2671,13 @@ export class GameRoom extends Room<WorldState> {
     }
     if (npc.role === "derby") {
       client.send("fish_log", { tab: "derby" });
+      return;
+    }
+    if (npc.role === RACE_NPC_ROLE) {
+      const trackId = TRACK_OF_HOME[this.mapId as RaceHome];
+      if (!trackId || !internal) return;
+      client.send("race_open", { trackId });
+      void this.sendRaceInfo(client, internal, trackId);
       return;
     }
     if (npc.role === "herald") {
@@ -3076,6 +3175,217 @@ export class GameRoom extends Room<WorldState> {
     void this.persistPlayer(sessionId);
   }
 
+  /* ---------------------------------------------------------------- racing */
+
+  /** This room is a race: find the field the queue sent, and set the track up for it. */
+  private openRace(trackId: RaceMapId, raceId: string | undefined) {
+    const entry = pendingRace(raceId, trackId);
+    if (!entry) throw new Error("That race has already left");
+    this.raceEntry = entry;
+    this.setMetadata({ mapId: this.mapId, raceId });
+    this.maxClients = entry.entrants.length;
+    this.positions.seeAll = true;
+    const layout = trackLayout(trackId);
+    const road = new Set(raceRoadBlocks(trackId));
+    const floor = layout.groundY - 1;
+    const send = (sid: string, type: string, msg: unknown) => this.clients.find((c) => c.sessionId === sid)?.send(type, msg);
+    this.race = new RaceDirector(
+      {
+        addBot: (id, bot, x, z, yaw) => {
+          const p = new PlayerState();
+          p.nid = this.freeNids.pop() ?? this.nextNid++;
+          p.id = id;
+          p.name = bot.name;
+          p.classId = bot.classId;
+          p.level = 1;
+          [p.skin, p.hair, p.hairColor, p.outfit] = bot.look;
+          p.x = x;
+          p.y = layout.groundY + 0.01;
+          p.z = z;
+          p.yaw = yaw;
+          p.mount = RACE_KART;
+          p.honor = "NPC Racer";
+          this.state.players.set(id, p);
+        },
+        moveBot: (id, x, z, yaw, moving) => {
+          const p = this.state.players.get(id);
+          if (!p) return;
+          p.x = x;
+          p.z = z;
+          p.yaw = yaw;
+          p.anim = moving ? 1 : 0;
+        },
+        send,
+        place: (sid, x, z, yaw) => {
+          const p = this.state.players.get(sid);
+          if (!p) return;
+          p.x = x;
+          p.z = z;
+          p.yaw = yaw;
+          send(sid, "race_place", { x, y: layout.groundY, z, yaw });
+        },
+        onRoad: (x, z) => road.has(getVoxel(this.map, Math.floor(x), floor, Math.floor(z))),
+        pay: (sid, result) => this.payRace(sid, result),
+        sendHome: (sid) => this.sendRacerHome(sid),
+        lock: () => void this.lock(),
+      },
+      layout,
+      entry.entrants.length,
+      Date.now(),
+    );
+  }
+
+  /** Driving on a track: the race decides how far the kart may have come, the map what is in its way. */
+  private handleRaceMove(player: PlayerState, internal: InternalPlayer, msg: Extract<ClientMessage, { type: "move" }>) {
+    const race = this.race;
+    if (!race || msg.seq < internal.seq || !Number.isFinite(msg.x) || !Number.isFinite(msg.z)) return;
+    internal.seq = msg.seq;
+    const before = { x: player.x, z: player.z };
+    const to = race.move(player.id, msg.x, msg.z, msg.yaw, Date.now());
+    let nx = Math.max(0.5, Math.min(this.map.size.x - 0.5, to.x));
+    let nz = Math.max(0.5, Math.min(this.map.size.z - 0.5, to.z));
+    // a kart cannot be inside a block, nor over water or a drop
+    const y = race.layout.groundY;
+    if (isSolidAt(this.map, nx, y + 0.5, nz) || !isSolidAt(this.map, nx, y - 0.5, nz)) {
+      nx = before.x;
+      nz = before.z;
+    }
+    if (nx !== to.x || nz !== to.z) race.correct(player.id, nx, nz);
+    player.x = nx;
+    player.z = nz;
+    player.y = y + 0.05;
+    player.yaw = msg.yaw;
+    internal.lastMoveAt = Date.now();
+    player.anim = Math.hypot(nx - before.x, nz - before.z) > 0.02 ? 1 : 0;
+  }
+
+  private handleRaceJoin(client: Client, player: PlayerState, internal: InternalPlayer, trackId: string) {
+    if (TRACK_OF_HOME[this.mapId as RaceHome] !== trackId || !isRaceMap(trackId)) return;
+    const marshal = this.state.npcs.find((n) => n.role === RACE_NPC_ROLE);
+    if (!marshal || dist(player.x, player.y, player.z, marshal.x, marshal.y, marshal.z) > 8) {
+      client.send("notice", { text: "Sign up with the Rally Marshal." });
+      return;
+    }
+    if (player.dead) return;
+    const sid = client.sessionId;
+    const refusal = raceJoin(trackId, {
+      characterId: internal.characterId,
+      name: player.name,
+      upgrades: internal.progress.racing.upgrades,
+      channel: this.channel,
+      ready: false,
+      // the save goes first, so the race room reads the kart as it is now
+      send: (type, msg) => {
+        const c = this.clients.find((x) => x.sessionId === sid);
+        if (!c) return;
+        if (type === "transfer") void this.persistPlayer(sid).then(() => c.send(type, msg));
+        else c.send(type, msg);
+      },
+    });
+    if (refusal) client.send("notice", { text: refusal });
+  }
+
+  private async sendRaceInfo(client: Client, internal: InternalPlayer, trackId?: string) {
+    const board = await raceBoard(internal.characterId).catch((err) => {
+      console.error("race board failed", err);
+      return null;
+    });
+    client.send("race_info", { board, queue: trackId && isRaceMap(trackId) ? raceQueueInfo(trackId, internal.characterId) : null });
+  }
+
+  private handleRaceUpgrade(client: Client, player: PlayerState, internal: InternalPlayer, stat: string) {
+    const racing = internal.progress.racing;
+    const blocker = kartUpgradeBlocker(racing.upgrades, stat, player.shards);
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    const cost = kartUpgradeCost(racing.upgrades, stat as KartStatId);
+    if (cost === null) return;
+    player.shards -= cost;
+    racing.upgrades[stat as KartStatId] += 1;
+    client.send("progress", internal.progress);
+    this.sendBag(client, player, internal);
+    void this.persistPlayer(client.sessionId);
+  }
+
+  private handleRaceRedeem(client: Client, internal: InternalPlayer) {
+    const blocker = roadsterBlocker(internal.progress.racing, internal.progress.mounts);
+    if (blocker) {
+      client.send("notice", { text: blocker });
+      return;
+    }
+    internal.progress.mounts.push(RACE_MOUNT);
+    internal.progress.favMount = RACE_MOUNT;
+    client.send("progress", internal.progress);
+    client.send("notice", { text: `The ${MOUNTS[RACE_MOUNT].name} is yours! Press V to drive it.` });
+    void this.persistPlayer(client.sessionId);
+  }
+
+  private handleMountPick(client: Client, player: PlayerState, internal: InternalPlayer, mountId: string | null) {
+    if (mountId !== null && (typeof mountId !== "string" || !internal.progress.mounts.includes(mountId))) return;
+    internal.progress.favMount = mountId;
+    if (player.mount) player.mount = "";
+    client.send("progress", internal.progress);
+    void this.persistPlayer(client.sessionId);
+  }
+
+  /** The flag has fallen: pay one racer, count the race, and put their career on the leaderboard in the same write. */
+  private async payRace(sid: string, result: { place: number; finishMs: number | null; lapsDone: number; humans: number }) {
+    const internal = this.internals.get(sid);
+    const player = this.state.players.get(sid);
+    const client = this.clients.find((c) => c.sessionId === sid);
+    const race = this.race;
+    if (!internal || !player || !race) return null;
+    const racing = internal.progress.racing;
+    const day = utcDay(Date.now());
+    if (racing.day !== day) {
+      racing.day = day;
+      racing.today = 0;
+    }
+    const finished = result.finishMs !== null;
+    const reward = raceReward({ place: result.place, finished, lapsDone: result.lapsDone, humans: result.humans, racesToday: racing.today });
+    const trackId = race.layout.id;
+    let best = false;
+    if (finished) {
+      racing.races += 1;
+      racing.today += 1;
+      if (!racing.best[trackId] || result.finishMs! < racing.best[trackId]) {
+        racing.best[trackId] = result.finishMs!;
+        best = true;
+      }
+    }
+    racing.points += reward.points;
+    if (reward.win) racing.wins += 1;
+    player.shards += reward.shards;
+    let saved = true;
+    try {
+      await this.persistWith(sid, [standingWrite(internal.characterId, player.name, racing)]);
+    } catch (err) {
+      // the character keeps what it won and the background saver writes it; the board catches up next race
+      console.error("race save failed", internal.characterId, err);
+      saved = false;
+    }
+    const record = finished && saved ? await offerTrackRecord(trackId, result.finishMs!, internal.characterId, player.name).catch(() => false) : false;
+    if (finished) this.bumpStats(sid, reward.win ? ["race", "race_win"] : ["race"]);
+    if (client && this.internals.has(sid)) {
+      client.send("progress", internal.progress);
+      this.sendBag(client, player, internal);
+    }
+    return { points: reward.points, shards: reward.shards, wins: racing.wins, totalPoints: racing.points, best, record };
+  }
+
+  /** Back to the hub the racer queued in, on the channel they left. */
+  private sendRacerHome(sid: string) {
+    const client = this.clients.find((c) => c.sessionId === sid);
+    const internal = this.internals.get(sid);
+    const race = this.race;
+    if (!client || !internal || !race) return;
+    const home = race.layout.home;
+    const entry = this.raceEntry?.entrants.find((e) => e.characterId === internal.characterId);
+    void this.persistPlayer(sid).then(() => client.send("transfer", { mapId: home, channel: clampChannel(home, entry?.channel ?? 1) }));
+  }
+
   private handlePortal(client: Client, player: PlayerState, portalId: string) {
     const portal = this.map.portals.find((p) => p.id === portalId);
     if (!portal) return;
@@ -3331,6 +3641,7 @@ export class GameRoom extends Room<WorldState> {
     }
 
     this.raid?.tick(now);
+    this.race?.tick(now, dt);
     this.positions.tick(this.state.tick, this.state.players, this.state.mobs, this.state.drops, this.clients);
 
     // Mob AI. Living players go into a coarse grid once, so a mob looks only at the cells around it.
@@ -3594,7 +3905,8 @@ export class GameRoom extends Room<WorldState> {
             level: player.level,
             xp: Math.floor(player.xp),
             shards: Math.floor(player.shards),
-            mapId: this.mapId,
+            // a race track is nowhere to be found standing: the character belongs to the hub it queued in
+            mapId: this.race ? this.race.layout.home : this.mapId,
             posX: player.x,
             posY: player.y,
             posZ: player.z,

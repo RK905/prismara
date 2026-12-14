@@ -27,3 +27,5 @@ export * from "./cashshop/defs.js";
 export * from "./calendar/defs.js";
 export * from "./achievements/defs.js";
 export * from "./invites/defs.js";
+export * from "./racing/defs.js";
+export * from "./racing/tracks.js";

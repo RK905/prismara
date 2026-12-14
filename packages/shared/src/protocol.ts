@@ -124,7 +124,23 @@ export type ClientMessage =
   | { type: "assistant_talk" }
   | { type: "assistant_job"; recipeId: string; qty: number }
   | { type: "assistant_cancel" }
-  | { type: "design_wear"; id: string | null };
+  | { type: "design_wear"; id: string | null }
+  /** Sign up with a Rally Marshal for their track, drop out again, or say you are ready to go now. */
+  | { type: "race_join"; trackId: string }
+  | { type: "race_leave" }
+  | { type: "race_ready" }
+  /** Ask for the leaderboard, and the queue of a track if one is named. */
+  | { type: "race_info"; trackId?: string }
+  | { type: "race_upgrade"; stat: string }
+  /** Claim the Prism Roadster, once the wins are there. */
+  | { type: "race_redeem" }
+  /** Which learned mount V calls; null goes back to the first one learned. */
+  | { type: "mount_pick"; mountId: string | null }
+  /** On the track: use the held item, cash in a charged drift, ask to be put back on the road, or go home early. */
+  | { type: "race_item" }
+  | { type: "race_drift" }
+  | { type: "race_reset" }
+  | { type: "race_exit" };
 
 export interface ChatEvent {
   channel: string;
@@ -157,4 +173,6 @@ export interface JoinOptions {
   housingOwnerId?: string;
   /** Map the player just left through a portal, so they arrive at the gate that leads back. */
   fromMapId?: MapId;
+  /** The race this join is for, on a race map. */
+  raceId?: string;
 }

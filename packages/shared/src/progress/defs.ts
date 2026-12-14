@@ -7,6 +7,7 @@ import { normalizeCores, type CoreState } from "../raid/defs.js";
 import type { Worn } from "../cashshop/defs.js";
 import { normalizeBounties, type BountyState } from "../bounties/defs.js";
 import { normalizeFishLog, type FishLog } from "../fishing/defs.js";
+import { normalizeRacing, type RacingState } from "../racing/defs.js";
 
 /** Long-term character growth beyond level and gear. Stored as one JSON blob per character. */
 export interface CharacterProgress {
@@ -16,6 +17,10 @@ export interface CharacterProgress {
   enchants: Partial<Record<EquipSlot, number>>;
   /** Mount ids the character has learned. */
   mounts: string[];
+  /** The learned mount V calls, or null for the first one learned. */
+  favMount: string | null;
+  /** Kart racing: upgrades bought, points, wins. */
+  racing: RacingState;
   /** Total XP per life skill. */
   professions: Record<string, number>;
   /** Veins broken on `day` (a UTC day index). A different day means the count is stale. */
@@ -59,6 +64,8 @@ export function normalizeProgress(raw: Partial<CharacterProgress> | null | undef
     skillRanks: { ...(raw?.skillRanks ?? {}) },
     enchants: { ...(raw?.enchants ?? {}) },
     mounts: [...(raw?.mounts ?? [])],
+    favMount: typeof raw?.favMount === "string" && raw.mounts?.includes(raw.favMount) ? raw.favMount : null,
+    racing: normalizeRacing(raw?.racing),
     professions: { ...(raw?.professions ?? {}) },
     gather: { day: raw?.gather?.day ?? -1, count: raw?.gather?.count ?? 0 },
     buffs: { ...(raw?.buffs ?? {}) },
@@ -296,7 +303,9 @@ export interface MountDef {
   /** Item that teaches it. Empty for a cash shop mount, which the account owns instead. */
   itemId: string;
   /** Which model to draw; the plain four-legged one when missing. */
-  model?: "reindeer";
+  model?: "reindeer" | "kart" | "car";
+  /** Only ever ridden on a race track; it cannot be learned or called anywhere else. */
+  raceOnly?: boolean;
   description: string;
 }
 
@@ -337,6 +346,27 @@ export const MOUNTS: Record<string, MountDef> = {
     itemId: "",
     model: "reindeer",
     description: "A red-nosed reindeer from the cash shop.",
+  },
+  race_kart: {
+    id: "race_kart",
+    name: "Rally Kart",
+    speedMul: 1,
+    color: 0xff5d73,
+    accent: 0xfff4d6,
+    itemId: "",
+    model: "kart",
+    raceOnly: true,
+    description: "The kart every racer is lent on the track.",
+  },
+  prism_roadster: {
+    id: "prism_roadster",
+    name: "Prism Roadster",
+    speedMul: 1.6,
+    color: 0x6a5cff,
+    accent: 0xffd97a,
+    itemId: "",
+    model: "car",
+    description: "A little open-top car, for winning 100 kart races. As fast as any other mount.",
   },
 };
 

@@ -1,4 +1,5 @@
 import { fillBox, setVoxel, type MapDef } from "./builder.js";
+import { plantRaceFlag, rallyMarshal } from "./racetrack.js";
 import { fieldSpawns, gate, genField, groundTop, levelPad, noise2, roadZ, scatterTrees, type FieldPalette } from "./fieldgen.js";
 
 const PAL: FieldPalette = { top: 26, under: 22, deep: 22, path: 10, trunk: 4, leaves: 24 };
@@ -97,6 +98,10 @@ export function buildEmberfall(): MapDef {
     ["copper_vein", 44, 66],
   ];
   map.nodes = veins.map(([type, x, z], i) => ({ id: `node_${i}`, type, position: { x: x + 0.5, y: groundTop(map, x, z, SKIP) + 1, z: z + 0.5 } }));
+
+  // the Rally Marshal waits on the gate pad, clear of the monsters
+  map.npcs.push(rallyMarshal("Marshal Cyndra", 42.5, southY, 74.5, "Cinder Run"));
+  plantRaceFlag(map, 43, southY, 72);
 
   map.spawn = { x: 40.5, y: groundTop(map, 40, 68, SKIP) + 1.1, z: 68.5 };
   return map;

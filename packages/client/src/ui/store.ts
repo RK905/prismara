@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { NOTHING_WORN, normalizeProgress, type CashShopState, type SeasonTheme } from "@lumerus/shared";
 import { coarsePointer, type InputMode } from "../game/input";
-import type { DerbyInfo, FightParams, FishRarity, FishRecordInfo, HomeInfo, QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, PartyInfo, RaidRecap, RaidStatus } from "@lumerus/shared";
+import type { RaceBoard, RaceMapId, RaceQueueInfo, RaceResults, RaceStatus, DerbyInfo, FightParams, FishRarity, FishRecordInfo, HomeInfo, QuestState, Appearance, CharacterProgress, ClassId, Equipment, GuildInfo, InventorySlot, LfgListing, MapId, PartyInfo, RaidRecap, RaidStatus } from "@lumerus/shared";
 
 export interface ChatMessage {
   channel: string;
@@ -115,6 +115,19 @@ interface AppState {
   setFishInfo: (records: FishRecordInfo[] | null, derby: DerbyInfo | null) => void;
   /** Server clock minus ours, from the last derby message. */
   derbySkew: number;
+  /** The race you are in, as last told; null off the track. */
+  race: RaceStatus | null;
+  /** Server clock minus ours, from the last race or queue message. */
+  raceSkew: number;
+  setRace: (r: RaceStatus | null) => void;
+  raceResults: RaceResults | null;
+  setRaceResults: (r: RaceResults | null) => void;
+  /** The Rally window: the track it is for when opened at a marshal, "any" from the menu. */
+  rallyOpen: RaceMapId | "any" | null;
+  setRallyOpen: (t: AppState["rallyOpen"]) => void;
+  raceBoard: RaceBoard | null;
+  raceQueue: RaceQueueInfo | null;
+  setRaceInfo: (board: RaceBoard | null | undefined, queue: RaceQueueInfo | null | undefined) => void;
   /** Someone asked you over to their home. */
   homeInvite: { ownerId: string; from: string } | null;
   setHomeInvite: (i: { ownerId: string; from: string } | null) => void;
@@ -233,6 +246,22 @@ export const useStore = create<AppState>((set) => ({
       derbySkew: derby ? derby.now - Date.now() : s.derbySkew,
     })),
   derbySkew: 0,
+  race: null,
+  raceSkew: 0,
+  setRace: (race) => set((s) => ({ race, raceSkew: race ? race.now - Date.now() : s.raceSkew })),
+  raceResults: null,
+  setRaceResults: (raceResults) => set({ raceResults }),
+  rallyOpen: null,
+  setRallyOpen: (rallyOpen) => set({ rallyOpen }),
+  raceBoard: null,
+  raceQueue: null,
+  setRaceInfo: (board, queue) =>
+    set((s) => ({
+      raceBoard: board ?? s.raceBoard,
+      // undefined leaves the queue as it was; a queue you are not in and nobody else is either is no queue
+      raceQueue: queue === undefined ? s.raceQueue : queue,
+      raceSkew: queue ? queue.now - Date.now() : s.raceSkew,
+    })),
   homeInvite: null,
   setHomeInvite: (homeInvite) => set({ homeInvite }),
   party: null,

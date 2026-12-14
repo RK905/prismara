@@ -102,6 +102,7 @@ import {
   BOUNTIES,
   WEEKLY_BOUNTIES,
   bountyProgress,
+  isRaceMap,
 } from "@lumerus/shared";
 import { HAIR_COLORS, SKIN_TONES, paintFace } from "../game/characters";
 import { World, type HudInfo } from "../game/World";
@@ -120,6 +121,7 @@ import { SaveAccount } from "./SaveAccount";
 import { CashShop, type CashTab, Countdown, GemIcon } from "./CashShop";
 import { ItemIcon, SkillIcon, SlotIcon } from "./icons";
 import { CatchCard, DerbyBanner, FishingGame, FishLogWindow } from "./Fishing";
+import { RaceHud, RaceQueueChip, RallyWindow } from "./Racing";
 
 const MAP_SUBTITLES: Record<string, string> = {
   solhaven: "Town of the Prism Core",
@@ -306,6 +308,7 @@ export function GameView() {
   const home = useStore((s) => s.home);
   const homeInvite = useStore((s) => s.homeInvite);
   const fishLogTab = useStore((s) => s.fishLogTab);
+  const rallyOpen = useStore((s) => s.rallyOpen);
   const fishFight = useStore((s) => s.fishFight);
   const buildMode = useStore((s) => s.buildMode);
   const inputMode = useStore((s) => s.inputMode);
@@ -423,7 +426,7 @@ export function GameView() {
     name: "",
     classId: "bladewarden" as ClassId,
   });
-  const [hud, setHud] = useState<HudInfo>({ prompt: null, target: null, xp: 0, xpNext: 1, cooldowns: [], x: 0, z: 0, mounted: false });
+  const [hud, setHud] = useState<HudInfo>({ prompt: null, target: null, xp: 0, xpNext: 1, cooldowns: [], x: 0, z: 0, mounted: false, kart: null });
   const [chatText, setChatText] = useState("");
   useEffect(() => {
     if (!showInv) {
@@ -507,6 +510,8 @@ export function GameView() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName ?? "")) return;
+      // on a track the keys drive the kart and nothing else
+      if (isRaceMap(useStore.getState().mapId)) return;
       if (e.code === "KeyI" || e.code === "KeyB") setShowInv((v) => !v);
       if (e.code === "KeyH") setShowKeys((v) => !v);
       if (e.code === "KeyL" || e.code === "KeyJ") setShowQuests((v) => !v);
@@ -701,16 +706,19 @@ export function GameView() {
     (bst.picks.length > 0 && openBounties.length === 0 && !bst.chestClaimed);
   const sheet = { base: statsFor(vitals.classId, vitals.level), gear: gearTotalsEnchanted(equipment, progress.enchants) };
 
+  const racing = isRaceMap(mapId);
+
   return (
-    <div className={`game-root mode-${inputMode} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""} ${photo ? "photo-mode" : ""} ${tutorial && !dead ? "tutoring" : ""} ${buildMode ? "building" : ""}`}>
+    <div className={`game-root mode-${inputMode} ${racing ? "racing" : ""} ${rallyOpen ? "rally-open" : ""} ${compact ? "compact" : ""} ${folded ? "folded" : ""} ${dead ? "is-dead" : ""} ${photo ? "photo-mode" : ""} ${tutorial && !dead ? "tutoring" : ""} ${buildMode ? "building" : ""}`}>
       <canvas ref={canvasRef} />
-      {tutorial && !dead && (
+      {tutorial && !dead && !racing && (
         <Tutorial world={worldRef.current} charId={characterId} touch={inputMode === "touch"} showMap={showMap} showInv={showInv} onClose={() => setTutorial(false)} />
       )}
       {photo && <PhotoMode world={worldRef.current} touch={inputMode === "touch"} onExit={() => setPhoto(false)} />}
       {inputMode === "touch" && !dead && (
         <TouchControls
           world={worldRef.current}
+          racing={racing}
           canMount={progress.mounts.length > 0}
           mounted={hud.mounted}
           building={!buildMode && (!!home?.mine || (mapId === "guild_house" && !!guild && guild.me.role !== "member"))}
@@ -908,6 +916,12 @@ export function GameView() {
               <path d="M19 8v6m-3-3h6" />
             </svg>
           </button>
+          <button className={`menu-btn ${rallyOpen ? "on" : ""}`} onClick={() => useStore.getState().setRallyOpen(rallyOpen ? null : "any")} title="Rally: your kart and the racing leaderboard" data-label="Rally">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 21V3M5 4h13l-2.500 4L18 12H5" />
+              <path d="M9.500 4v8M14 4v8M5 8h11" strokeWidth="1.400" />
+            </svg>
+          </button>
           <button className={`menu-btn ${showAchieve ? "on" : ""}`} onClick={() => setShowAchieve((v) => !v)} title="Achievements (Y)" data-label="Titles">
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="#fff">
               <path d="M6.500 3h11v5.500a5.500 5.500 0 0 1-11 0zM6.500 4.500H3c0 4 1.500 6 4.500 6.300M17.500 4.500H21c0 4-1.500 6-4.500 6.300M10 14h4l.800 4h-5.600zM7 19.500h10V22H7z" stroke="#fff" strokeWidth="1.200" strokeLinejoin="round" />
@@ -927,6 +941,7 @@ export function GameView() {
           <RaidBanner />
           {mapId === "housing" && <HomeBar world={worldRef.current} send={sendToWorld} me={vitals.name} />}
           <DerbyBanner mapId={mapId} me={vitals.name} onOpen={() => useStore.getState().setFishLogTab("derby")} />
+          {!racing && <RaceQueueChip send={sendToWorld} />}
           {homeInvite && (
             <div className="invite-card">
               <span>
@@ -2204,6 +2219,8 @@ export function GameView() {
         {fishLogTab && <FishLogWindow send={sendToWorld} mapId={mapId} onClose={() => useStore.getState().setFishLogTab(null)} />}
         <FishingGame send={sendToWorld} />
         <CatchCard />
+        {racing && <RaceHud world={worldRef.current} hud={hud} touch={inputMode === "touch"} />}
+        {rallyOpen && !racing && <RallyWindow send={sendToWorld} mapId={mapId} onClose={() => useStore.getState().setRallyOpen(null)} />}
         {showAchieve && <Achievements send={sendToWorld} level={vitals.level} onClose={() => setShowAchieve(false)} />}
         <AchievementBanner onOpen={() => setShowAchieve(true)} />
         {savingAccount && <SaveAccount onClose={() => setSavingAccount(false)} />}

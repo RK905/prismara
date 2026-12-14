@@ -45,7 +45,7 @@ export interface ChannelInfo {
 export const VOXEL_SIZE = 1;
 
 export type ClassId = "bladewarden" | "embermage" | "pathfinder" | "duskblade";
-export type MapId = "solhaven" | "sunveil" | "housing" | "guild_house" | "hollow_prism" | "emberfall" | "frostmere" | "cinder_vault" | "glass_cathedral" | "midnight_plaza" | "coral_coast";
+export type MapId = "solhaven" | "sunveil" | "housing" | "guild_house" | "hollow_prism" | "emberfall" | "frostmere" | "cinder_vault" | "glass_cathedral" | "midnight_plaza" | "coral_coast" | "race_solhaven" | "race_coral" | "race_ember" | "race_frost";
 
 export const CLASS_LABELS: Record<ClassId, string> = {
   bladewarden: "Bladewarden",
@@ -66,4 +66,8 @@ export const MAP_LABELS: Record<MapId, string> = {
   glass_cathedral: "Glass Cathedral",
   midnight_plaza: "Midnight Plaza",
   coral_coast: "Coral Coast",
+  race_solhaven: "Sunring Circuit",
+  race_coral: "Tidewind Loop",
+  race_ember: "Cinder Run",
+  race_frost: "Glacier Dash",
 };

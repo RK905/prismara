@@ -38,12 +38,15 @@ export function biomeFor(mapId: string): Biome {
     case "glass_cathedral":
       return "glass";
     case "emberfall":
+    case "race_ember":
       return "ember";
     case "frostmere":
+    case "race_frost":
       return "frost";
     case "midnight_plaza":
       return "night";
     case "coral_coast":
+    case "race_coral":
       return "coast";
     default:
       return "meadow";
