@@ -99,9 +99,12 @@ export function buildEmberfall(): MapDef {
   ];
   map.nodes = veins.map(([type, x, z], i) => ({ id: `node_${i}`, type, position: { x: x + 0.5, y: groundTop(map, x, z, SKIP) + 1, z: z + 0.5 } }));
 
-  // the Rally Marshal waits on the gate pad, clear of the monsters
-  map.npcs.push(rallyMarshal("Marshal Cyndra", 42.5, southY, 74.5, "Cinder Run"));
-  plantRaceFlag(map, 43, southY, 72);
+  // the Rally Marshal has a paved corner of their own east of the south gate: far enough from the
+  // gate that its prompt never reaches the marshal's, and out of reach of the nearest monsters
+  fillBox(map, 43, southY - 1, 76, 51, southY - 1, 79, PAL.path);
+  fillBox(map, 43, southY, 76, 51, southY + 6, 79, 0);
+  map.npcs.push(rallyMarshal("Marshal Cyndra", 47.5, southY, 77.5, "Cinder Run"));
+  plantRaceFlag(map, 46, southY, 79);
 
   map.spawn = { x: 40.5, y: groundTop(map, 40, 68, SKIP) + 1.1, z: 68.5 };
   return map;
