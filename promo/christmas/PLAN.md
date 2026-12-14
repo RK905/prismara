@@ -290,6 +290,21 @@ Render them by name: `python3 promo/build.py invites invites-short`.
 
 ---
 
+## Coral Coast fishing (update, PR #41)
+
+| File | Size | What it covers |
+| --- | --- | --- |
+| `lumerus-fishing.mp4` | 1920×1080, 51 s | The gate from Sunveil and the coast (pier, reef, beach); cast, hook and the reeling bar; the catch card; 19 species in the Fish Log; server records in chat and the Records tab; better rods and deep water; the Coral Derby live, with rayen's 106 kg Moonscale Marlin taking first and the leaderboard and prizes |
+| `lumerus-fishing-short.mp4` | 1080×1920 Short, 36 s | The same, shorter |
+
+Render them by name: `python3 promo/build.py fishing fishing-short`.
+
+**Before posting**, check that PR #41 is live on play.lumerus.app (it needs `prisma db push` on deploy for the fish record and derby prize tables), and that the numbers still hold: 19 species, a derby every 2 hours for 20 minutes, prizes for everyone who weighs in (50 shards and a medal).
+
+**The footage.** rayen (Leviathan Rod) and Duskie (Tidecaller Rod) fished the deep-water spots at the end of the pier in a copy of the dev database, both at Fishing 9. The derby was filmed on the server's rehearsal clock (`LUMERUS_NOW` set just after an even UTC hour) so one was running; every catch, record and leaderboard place in it is real play. The reeling bar, catch card, Fish Log and chat are box crops of the full frame.
+
+---
+
 ## How the footage was made
 
 All footage was recorded from a local build off the game canvas, with no HUD, no login screen and no shop or payment pages. The fights were filmed with the Bladewarden in the Yulekeeper set, on a copy of the dev database. The game ran in headless Chrome on the GPU at a steady 60 fps and was recorded at 30 fps. A hidden browser tab throttles the game to a few frames a second, which made the first Mage footage stutter. The ball drop was filmed on a rehearsal clock.
